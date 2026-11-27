@@ -621,9 +621,10 @@ final class DictationController {
         let audio = await Task.detached { Groq.upload(samples) }.value
         // Groq usually answers in under a second, even for a minute of audio. If nothing comes back
         // for a few seconds it's having trouble, and the Mac's own engine will be quicker.
-        // With Parakeet ready the Mac is as quick and nearly as good, so give up on Groq sooner.
+        // With Parakeet ready the Mac is as quick and nearly as good, so give up on Groq sooner, but not
+        // so soon that an ordinary slow answer (3 s now and then) is thrown away: falling back costs more.
         let seconds = Double(samples.count) / AudioRecorder.sampleRate
-        let timeout = LocalModels.shared.state(.parakeet) == .ready ? min(6, 2.5 + seconds * 0.05)
+        let timeout = LocalModels.shared.state(.parakeet) == .ready ? min(7, 4 + seconds * 0.05)
                                                                     : min(12, 5 + seconds * 0.1)
         if language == "auto" {
             return try await Groq.transcribeAuto(wav: audio.data, key: key, words: words, filename: audio.filename,

@@ -1,5 +1,6 @@
 import Foundation
 import NaturalLanguage
+import Synchronization
 
 nonisolated struct GroqError: LocalizedError {
     let message: String
@@ -25,14 +26,40 @@ nonisolated enum Groq {
     static let speechModel = "whisper-large-v3-turbo"
 
     /// One shared session so the TLS connection stays warm between dictations.
-    static let session: URLSession = {
+    static var session: URLSession { current.withLock { $0 } }
+    private static let current = Mutex(makeSession())
+
+    private static func makeSession() -> URLSession {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 20
         c.httpMaximumConnectionsPerHost = 4
         c.waitsForConnectivity = false
         c.urlCache = nil
         return URLSession(configuration: c)
-    }()
+    }
+
+    /// A request that goes unanswered usually means the warm connection died (the Mac slept, the Wi-Fi changed)
+    /// and every request after it would hang on it the same way. Start the next one on a fresh connection.
+    private static func replace(_ dead: URLSession) {
+        let replaced = current.withLock { s -> Bool in
+            guard s === dead else { return false }   // a parallel request already replaced it
+            s = makeSession()
+            return true
+        }
+        if replaced { dead.finishTasksAndInvalidate() }
+    }
+
+    /// One call with a hard deadline, on the shared session; replaces the session if the call times out.
+    private static func send(_ timeout: TimeInterval,
+                             _ work: @escaping @Sendable (URLSession) async throws -> (Data, URLResponse)) async throws -> (Data, URLResponse) {
+        let s = session
+        do {
+            return try await withDeadline(timeout) { try await work(s) }
+        } catch let e as URLError where e.code == .timedOut || e.code == .networkConnectionLost {
+            replace(s)
+            throw e
+        }
+    }
 
     /// Opens (or keeps open) the HTTPS connection while the user is still talking,
     /// so the real request doesn't pay for DNS + TLS after they stop.
@@ -102,7 +129,7 @@ nonisolated enum Groq {
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = timeout
 
-        let (data, resp) = try await withDeadline(timeout) { [req, body] in try await session.upload(for: req, from: body) }
+        let (data, resp) = try await send(timeout) { [req, body] s in try await s.upload(for: req, from: body) }
         GroqLimits.record(.speech, resp, data: data)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
@@ -123,13 +150,21 @@ nonisolated enum Groq {
     /// translate everything into Italian. Without it, mixed sentences get translated into English.
     /// So: if the plain run is English and the primed run came out Italian, the primer did that, use plain.
     static func transcribeAuto(wav: Data, key: String, words: [String], filename: String = "audio.wav", timeout: TimeInterval = 20) async throws -> (pick: Transcript, primed: Transcript?, plain: Transcript?) {
-        async let primedRun = try? transcribe(wav: wav, key: key, prompt: whisperPrompt(words: words, language: "auto"), language: "auto", filename: filename, timeout: timeout)
-        async let plainRun = try? transcribe(wav: wav, key: key, prompt: whisperPrompt(words: words, language: "plain"), language: "auto", filename: filename, timeout: timeout)
-        let (primed, plain) = await (primedRun, plainRun)
+        func run(_ primer: String) async -> Result<Transcript, Error> {
+            do { return .success(try await transcribe(wav: wav, key: key, prompt: whisperPrompt(words: words, language: primer),
+                                                      language: "auto", filename: filename, timeout: timeout)) }
+            catch { return .failure(error) }
+        }
+        async let primedRun = run("auto")
+        async let plainRun = run("plain")
+        let (primedResult, plainResult) = await (primedRun, plainRun)
+        let primed = try? primedResult.get(), plain = try? plainResult.get()
         guard let primed else {
             if let plain { return (plain, nil, plain) }
-            // Both failed: run once more so the caller gets the real error.
-            return (try await transcribe(wav: wav, key: key, prompt: whisperPrompt(words: words, language: "auto"), language: "auto", filename: filename), nil, nil)
+            // Both failed: hand back the error now. Asking Groq a third time added up to 20 s before the
+            // Mac took over (dictations of a few seconds took 25 s), and if both just failed a third will too.
+            _ = try primedResult.get()
+            throw URLError(.unknown)
         }
         guard let plain else { return (primed, primed, nil) }
         // Plain is the default: the primer sometimes leaks words ("Sì", "Sip") or translates English
@@ -224,12 +259,12 @@ nonisolated enum Groq {
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         req.timeoutInterval = timeout
 
-        var (data, resp) = try await withDeadline(timeout) { [req] in try await session.data(for: req) }
+        var (data, resp) = try await send(timeout) { [req] s in try await s.data(for: req) }
         var code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 429, let wait = retryAfter(data, resp), wait <= 3 {
             // The free tier's per-minute limit: it usually clears within a second, so wait once and retry.
             try await Task.sleep(for: .seconds(wait + 0.2))
-            (data, resp) = try await withDeadline(timeout) { [req] in try await session.data(for: req) }
+            (data, resp) = try await send(timeout) { [req] s in try await s.data(for: req) }
             code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         }
         GroqLimits.record(.cleanup, resp, data: data)
