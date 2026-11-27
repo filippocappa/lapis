@@ -49,6 +49,9 @@ nonisolated enum Groq {
         if replaced { dead.finishTasksAndInvalidate() }
     }
 
+    /// For when Groq lost a race to the Mac: it was hanging, so don't send the next request down the same connection.
+    static func dropConnection() { replace(session) }
+
     /// One call with a hard deadline, on the shared session; replaces the session if the call times out.
     private static func send(_ timeout: TimeInterval,
                              _ work: @escaping @Sendable (URLSession) async throws -> (Data, URLResponse)) async throws -> (Data, URLResponse) {
@@ -149,21 +152,39 @@ nonisolated enum Groq {
     /// primer. The primer keeps mixed sentences mixed, but on some plain English clips it makes Whisper
     /// translate everything into Italian. Without it, mixed sentences get translated into English.
     /// So: if the plain run is English and the primed run came out Italian, the primer did that, use plain.
-    static func transcribeAuto(wav: Data, key: String, words: [String], filename: String = "audio.wav", timeout: TimeInterval = 20) async throws -> (pick: Transcript, primed: Transcript?, plain: Transcript?) {
-        func run(_ primer: String) async -> Result<Transcript, Error> {
+    /// `grace`: once one run is back, how much longer to wait for the other before going with the one there is.
+    /// nil waits for both (the demo compares them).
+    static func transcribeAuto(wav: Data, key: String, words: [String], filename: String = "audio.wav", timeout: TimeInterval = 20,
+                               grace: Duration? = nil) async throws -> (pick: Transcript, primed: Transcript?, plain: Transcript?) {
+        @Sendable func run(_ primer: String) async -> Result<Transcript, Error> {
             do { return .success(try await transcribe(wav: wav, key: key, prompt: whisperPrompt(words: words, language: primer),
                                                       language: "auto", filename: filename, timeout: timeout)) }
             catch { return .failure(error) }
         }
-        async let primedRun = run("auto")
-        async let plainRun = run("plain")
-        let (primedResult, plainResult) = await (primedRun, plainRun)
-        let primed = try? primedResult.get(), plain = try? plainResult.get()
+        var primedResult: Result<Transcript, Error>?, plainResult: Result<Transcript, Error>?
+        await withTaskGroup(of: (primed: Bool, result: Result<Transcript, Error>)?.self) { group in
+            group.addTask { (true, await run("auto")) }
+            group.addTask { (false, await run("plain")) }
+            var waiting = false
+            while let next = await group.next() {
+                guard let next else { break }   // the grace ran out
+                if next.primed { primedResult = next.result } else { plainResult = next.result }
+                if primedResult != nil, plainResult != nil { break }
+                // One slow request shouldn't hold up the dictation when the other already answered.
+                if let grace, !waiting, case .success = next.result {
+                    waiting = true
+                    group.addTask { try? await Task.sleep(for: grace); return nil }
+                }
+            }
+            group.cancelAll()
+        }
+        let primed = try? primedResult?.get(), plain = try? plainResult?.get()
         guard let primed else {
             if let plain { return (plain, nil, plain) }
             // Both failed: hand back the error now. Asking Groq a third time added up to 20 s before the
             // Mac took over (dictations of a few seconds took 25 s), and if both just failed a third will too.
-            _ = try primedResult.get()
+            _ = try primedResult?.get()
+            _ = try plainResult?.get()
             throw URLError(.unknown)
         }
         guard let plain else { return (primed, primed, nil) }
@@ -453,6 +474,46 @@ nonisolated enum GroqLimits {
                                        prompt: nil, language: "en")
     }
 }
+
+/// Runs `first`, and if it hasn't finished after `delay` (or fails before then) starts `backup` alongside it.
+/// Whichever succeeds first wins and the other is cancelled; it throws only if both fail.
+/// For Groq: it's quick nearly every time, and when it isn't, waiting out a timeout costs more than
+/// doing the same work on the Mac in parallel.
+nonisolated func hedge<T: Sendable>(after delay: Duration,
+                                    _ first: @escaping @Sendable () async throws -> T,
+                                    backup: @escaping @Sendable () async throws -> T) async throws -> T {
+    typealias Outcome = HedgeOutcome<T>
+    return try await withThrowingTaskGroup(of: Outcome.self) { group in
+        defer { group.cancelAll() }
+        group.addTask { do { return .first(.success(try await first())) } catch { return .first(.failure(error)) } }
+        group.addTask { try? await Task.sleep(for: delay); return .timer }
+        var backupStarted = false
+        var firstError: Error?, backupError: Error?
+        func startBackup() {
+            guard !backupStarted else { return }
+            backupStarted = true
+            group.addTask { do { return .backup(.success(try await backup())) } catch { return .backup(.failure(error)) } }
+        }
+        while let outcome = try await group.next() {
+            switch outcome {
+            case .first(.success(let value)), .backup(.success(let value)):
+                return value
+            case .first(.failure(let error)):
+                firstError = error
+                if backupError != nil { throw error }
+                startBackup()
+            case .backup(.failure(let error)):
+                backupError = error
+                if let firstError { throw firstError }
+            case .timer:
+                if firstError == nil { startBackup() }
+            }
+        }
+        throw firstError ?? backupError ?? CancellationError()
+    }
+}
+
+nonisolated private enum HedgeOutcome<T: Sendable>: Sendable { case first(Result<T, Error>), backup(Result<T, Error>), timer }
 
 /// A hard limit on a whole network call. URLRequest's own timeout only counts silence between packets, so on a
 /// broken Wi-Fi a connection that keeps retrying can go on for half a minute (it did: 30 s instead of 5).
