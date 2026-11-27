@@ -33,17 +33,23 @@ enum Claude {
     /// The names that were misheard in `transcript`, and who each of `labels` ("Person 1"…) is.
     /// `names` are spellings known to be right (the people in the call and the Dictionary); `people` are
     /// the people known to be in the call, besides the one recording.
+    /// `recorder`: for a meeting in the room, the name of whoever recorded it, who is then one of the labels
+    /// rather than "You".
     static func review(transcript: String, title: String, names: [String], labels: [String], people: [String],
-                       key: String) async throws -> Review {
+                       recorder: String? = nil, key: String) async throws -> Review {
         let known = names.isEmpty ? "" : "\nNames and words known to be spelled right:\n" + names.joined(separator: "\n") + "\n"
         var who = ""
         if !labels.isEmpty {
             let list = people.isEmpty ? "The names of the people in the call aren't known."
                 : "The other people in the call: " + people.joined(separator: ", ") + "."
+            let voices = recorder.map {
+                "It was recorded in a room, so every voice, including \($0) who recorded it, was told apart by sound " +
+                "and labelled \(labels.joined(separator: ", ")). One of them is probably \($0)."
+            } ?? "\"You\" is the person who recorded the call. The other voices were told apart by sound and labelled " +
+                 "\(labels.joined(separator: ", "))."
             who = """
 
-            "You" is the person who recorded the call. The other voices were told apart by sound and labelled \
-            \(labels.joined(separator: ", ")). \(list) For each label, say who it is, but only when the transcript \
+            \(voices) \(list) For each label, say who it is, but only when the transcript \
             makes it clear: someone calls them by name and they answer, they introduce themselves, they're asked \
             something by name and reply, and so on. Prefer the names in the list. Two labels can be the same \
             person. If it isn't clear, leave the name empty: a wrong name is worse than none.

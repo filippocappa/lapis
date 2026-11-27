@@ -384,8 +384,10 @@ final class MeetingNotes {
         }
         let people = seen + invited.filter { !seen.contains($0) }
         do {
+            // In a room you're one of the voices: Claude can name you when someone calls you by name.
+            let recorder = service == Self.inPersonService ? (NSFullUserName().isEmpty ? nil : NSFullUserName()) : nil
             let review = try await Claude.review(transcript: plainTranscript(), title: title, names: knownNames,
-                                                 labels: labels, people: people, key: key)
+                                                 labels: labels, people: people, recorder: recorder, key: key)
             for s in review.speakers {
                 for i in lines.indices where lines[i].them && lines[i].speaker == s.label { lines[i].speaker = s.name }
             }
