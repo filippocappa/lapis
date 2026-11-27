@@ -26,6 +26,12 @@
     <string>$(APP_DISPLAY_NAME) listens to your meeting app, only when you choose to take notes, to write the transcript and recap.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Reads who's invited to a call, so their names are spelled right in your meeting notes.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <!-- A model you run yourself (Ollama, LM Studio) answers over plain http on this Mac or your network. -->
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>$(APP_DISPLAY_NAME) listens only while you dictate, to turn your voice into text.</string>
     <key>NSSpeechRecognitionUsageDescription</key>

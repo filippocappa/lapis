@@ -179,8 +179,10 @@ final class MeetingController {
         }
     }
 
-    func stop() {
-        guard isRecording else { return }
+    /// The notes are written after this returns; the task finishes once they're saved.
+    @discardableResult
+    func stop() -> Task<Void, Never>? {
+        guard isRecording else { return nil }
         hearingCheck?.cancel()
         ticker?.cancel()
         chunker?.cancel()
@@ -193,7 +195,7 @@ final class MeetingController {
         you = nil
         state = .idle
         log.notice("stopped taking notes")
-        guard let notes else { DictationController.shared.showMeeting(.stopped); return }
+        guard let notes else { DictationController.shared.showMeeting(.stopped); return nil }
         self.notes = nil
         let room = inPerson
         inPerson = false
@@ -202,7 +204,7 @@ final class MeetingController {
         let audio = callAudio
         callAudio = nil
         DictationController.shared.showMeeting(.writingNotes)
-        Task {
+        return Task {
             for t in waiting { await t.value }
             if let file = audio?.close() { await notes.tellVoicesApart(file) }
             notes.nameFromCaptions()

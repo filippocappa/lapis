@@ -296,7 +296,7 @@ final class DictationController {
 
         dropParts()
         let local = LocalModels.shared.active
-        if !isCommand, Prefs.localOnly || Keychain.groqKey == nil || !connectivity.isOnline { MacModel.prewarm() }
+        if !isCommand, Prefs.localOnly || Keychain.groqKey == nil || !connectivity.isOnline { LocalText.prewarm() }
         if let local {
             // Load the model while you talk, so it's ready when you stop: as the engine, or to race a slow Groq.
             // Unloaded after 10 minutes without dictating.
@@ -551,9 +551,9 @@ final class DictationController {
 
     /// Groq whenever it may be used (a key, online, not Only this Mac), even when the speech came from the Mac:
     /// a slow transcription says little about the cleanup model, and Apple's takes about a second a sentence
-    /// (11.5 s for a 36 s dictation on 27 Nov). Apple Intelligence on this Mac otherwise, or racing a slow Groq.
-    /// nil pastes the text as heard. `formatted` is true when Groq did it, which also handles "new line" and
-    /// the like; Apple's model only punctuates.
+    /// (11.5 s for a 36 s dictation on 27 Nov). The model on this Mac otherwise, or racing a slow Groq: Apple
+    /// Intelligence, or your own (Ollama and the like, see LocalText). nil pastes the text as heard. `formatted`
+    /// is true when Groq or your own model did it, which also handles "new line" and the like; Apple's only punctuates.
     private func clean(_ raw: String, speech engine: String, key: String?, style: CleanupStyle, tone: Tone,
                        entries: [VocabEntry], app: NSRunningApplication?) async -> (text: String, formatted: Bool)? {
         let groqAllowed = connectivity.isOnline && !(Prefs.localOnly && LocalModels.shared.active != nil)
@@ -565,9 +565,9 @@ final class DictationController {
                 return Cleanup.accept(cleaned, raw: raw).map { ($0, true) }
             }
             let mac: @Sendable () async throws -> (text: String, formatted: Bool)? = {
-                await MacModel.cleanup(raw).map { ($0, false) }
+                await LocalText.cleanup(raw, style: style, tone: tone, vocabulary: hints, appName: appName)
             }
-            MacModel.prewarm()
+            LocalText.prewarm()
             // Groq tidies a sentence in well under a second. If it hasn't after a little more, the Mac starts too,
             // and if neither is done by the deadline the text goes in as Whisper wrote it, already punctuated.
             let backupAfter = 1.2 + Double(raw.count) / 2000
@@ -580,7 +580,7 @@ final class DictationController {
                 return nil
             }
         }
-        return await MacModel.cleanup(raw).map { ($0, false) }
+        return await LocalText.cleanup(raw, style: style, tone: tone, vocabulary: entries.map(\.hint), appName: app?.localizedName)
     }
 
     /// Speech to text: Groq when there's a key and a connection, the Mac otherwise. With a speech model
@@ -610,7 +610,7 @@ final class DictationController {
                 do { return try await cloud() } catch {
                     if Task.isCancelled { return nil }
                     writingNote = "Groq is slow, using this Mac"
-                    MacModel.prewarm()
+                    LocalText.prewarm()
                     return try await transcribeOnDevice(samples, entries)
                 }
             }
@@ -656,7 +656,7 @@ final class DictationController {
     /// The Mac's side of the race with Groq.
     private func onDeviceBackup(_ samples: [Float]) async throws -> (Groq.Transcript, String) {
         writingNote = "Groq is slow, trying this Mac too"
-        MacModel.prewarm()   // if the Mac wins, the cleanup is done here as well
+        LocalText.prewarm()   // if the Mac wins, the cleanup is done here as well
         return try await transcribeOnDevice(samples, Vocabulary.all())
     }
 

@@ -29,7 +29,7 @@ and clean text is pasted at your cursor. It also takes meeting notes without a b
 - **Ask about the screen.** With nothing selected, `⌥⌥` and "reply saying Thursday works" writes the reply at your cursor, using what's on screen. Ask a question ("what does this error mean") and the answer shows in a small panel.
 - **Translate.** Double-tap right `⇧` and speak Italian to paste English, or the other way round.
 - **Fast.** Audio is compressed before upload, and long dictations are sent in parts at your natural pauses, so only the last bit is left when you stop.
-- **Online or fully on your Mac.** Groq's Whisper by default. Download Parakeet or Whisper large v3 turbo in Settings to run speech on the Mac, and Apple Intelligence cleans up the text there, as a backup or for everything.
+- **Online or fully on your Mac.** Groq's Whisper by default. Download Parakeet or Whisper large v3 turbo in Settings to run speech on the Mac, and the text is cleaned up there too, as a backup or for everything: by Apple Intelligence, or by your own model through [Ollama](https://ollama.com), LM Studio or anything else that answers OpenAI's chat API.
 - **Meeting notes, no bot.** Notices when Zoom, Meet, Teams, Webex, FaceTime, Slack or Discord starts a call and offers to take notes, or starts them by itself if you want. It hears the call app and your mic as two sides, writes the transcript as it goes, tells the other voices apart, and adds a recap (summary, decisions, action items, open questions) when the call ends. Names come out right more often: Parakeet checks your Dictionary, the people invited in Calendar and the names on Google Meet's video tiles against the audio, and Claude can fix misheard names after the call. In Google Meet with captions on, each sentence gets the name of who said it. Without captions, Claude works out who's who from the conversation. Voices you've named are recognised in later meetings. Fix any line of the transcript by hand, move it to another speaker, or merge two speakers. Export any meeting as Markdown, text or PDF.
 - **Meetings in the room.** For a meeting that isn't on the Mac (the office, a talk, a client's place), start **In Person** and leave the Mac on the table. It listens through the mic, tells the voices apart at the end (Person 1, Person 2…, or the names of voices it has met before) and writes the same transcript and recap as for a call.
 - **Transcribe a recording.** Drop an audio or video file on Meetings and it becomes a meeting with a transcript, speakers and a recap.
@@ -95,9 +95,17 @@ The screens use sample data. `make shots` makes them again.
 | Whisper large v3 turbo | This Mac | 630 MB download. 1 to 3 s per sentence, uses your Dictionary as hints. |
 | Apple speech | This Mac | Built in. Last resort when offline. |
 
-Cleanup and meeting recaps use a Groq language model, or **Apple Intelligence** on the Mac. Apple's model is lighter: punctuation and filler words, with your words kept as they are.
+Cleanup and meeting recaps use a Groq language model, or the text model on the Mac (**Settings → Speech → Text on this Mac**):
 
-**Settings → Speech → Speech goes to** picks *Groq first* (the Mac takes over when you're offline, Groq is slow or out of free requests) or *Only this Mac* (speech, cleanup and recaps never leave the Mac).
+| Text model | Where it runs | Notes |
+|---|---|---|
+| Groq (`qwen/qwen3.8-27b` by default) | Online | Default. Same key as speech. |
+| Apple Intelligence | This Mac | Built in on Macs that have it. Lighter: punctuation and filler words, your words kept as they are. |
+| Your own model | This Mac, or a machine you choose | Ollama, LM Studio, llama.cpp: any server with OpenAI's chat API. Gets the same cleanup instructions as Groq (tone per app, your Dictionary, "new line"). If it doesn't answer, Apple Intelligence does. |
+
+To use your own model with Ollama: install it, run `ollama pull qwen3:8b` (or any model your Mac can hold), pick **Your own model**, and press **Check**. The address is `http://localhost:11434/v1` unless you change it (LM Studio's is `http://localhost:1234/v1`). Long meetings are summarised in small parts, since a local server often reads only a few thousand tokens at a time. Commands (right ⌥) and translation still need Groq.
+
+**Settings → Speech → Speech goes to** picks *Groq first* (the Mac takes over when you're offline, Groq is slow or out of free requests) or *Only this Mac* (speech, cleanup and recaps never leave the Mac). With *Only this Mac*, a speech model downloaded and your own model or Apple Intelligence for the text, nothing goes over the internet; Claude's pass on meeting names and Ask are off.
 
 ## Install
 
@@ -133,15 +141,16 @@ right ⌘ ×2 ──▶ mic ──▶ compress ──▶ Groq Whisper ──▶ 
                           │              │
                           │              └─ slow or offline ─▶ Parakeet / Whisper on the Mac / Apple
                           │                                     then cleanup with Apple Intelligence
+                          │                                     or your own model (Ollama…)
                           └─ after 15 s, earlier parts are sent at each pause
 ```
 
 1. **Listen.** The mic records while you talk. After 15 seconds, the audio so far is sent at your next pause, so the end goes faster.
-2. **Transcribe.** Groq's Whisper gets the compressed audio. If it doesn't answer in time, or there's no internet, a local engine takes over and the pill says so. The limit is 2.5 to 6 seconds with Parakeet downloaded, 5 to 12 without, longer for longer dictations.
-3. **Clean up.** The text goes to a Groq language model with the tone set for the app you're in and your Dictionary. If the speech came from the Mac, or Groq fails, Apple Intelligence cleans it up on the Mac instead.
+2. **Transcribe.** Groq's Whisper gets the compressed audio. With a speech model on the Mac, if Groq hasn't answered after about 1.5 seconds the Mac starts too, and the first one done wins (the pill says so). Without one, Groq gets 5 to 12 seconds before Apple's speech takes over. With no internet the Mac does it straight away.
+3. **Clean up.** The text goes to a Groq language model with the tone set for the app you're in and your Dictionary. If Groq is slow the text model on the Mac (Apple Intelligence or your own) starts too after about a second; offline or with *Only this Mac*, it does it alone.
 4. **Paste.** It's pasted at your cursor and saved to History.
 
-Meetings use a Core Audio process tap to hear only the call app, plus the mic. Both sides are transcribed about every 25 seconds, with Parakeet on the Mac when it's downloaded (Groq otherwise), into a Markdown file in the meetings folder. In person there's no call app: only the mic, and every voice it hears goes through the same telling apart. A small CTC model checks the names from the Dictionary and Calendar against the audio of each piece. When the call ends, FluidAudio's speaker models tell apart the voices on the other side (from a temporary file, deleted right after). Voices you've named are kept as voice prints (numbers, not audio) and matched in later meetings. With an Anthropic key, Claude then fixes misheard names in the transcript, and the recap is written. No audio is saved.
+Meetings use a Core Audio process tap to hear only the call app, plus the mic. Both sides are transcribed about every 25 seconds, with Parakeet on the Mac when it's downloaded (Groq otherwise), into a Markdown file in the meetings folder. In person there's no call app: only the mic, and every voice it hears goes through the same telling apart. A small CTC model checks the names from the Dictionary and Calendar against the audio of each piece. When the call ends, FluidAudio's speaker models tell apart the voices on the other side (from a temporary file, deleted right after). Voices you've named are kept as voice prints (numbers, not audio) and matched in later meetings. With an Anthropic key, Claude then fixes misheard names in the transcript and says who Person 1, Person 2… are when the conversation makes it clear (someone is called by name, or introduces themselves). Then the recap is written from the named transcript, by Groq, your own model or Apple Intelligence. No audio is saved.
 
 ## Project structure
 
@@ -149,7 +158,7 @@ Meetings use a Core Audio process tap to hear only the call app, plus the mic. B
 |---|---|
 | `App/` | Entry point, menu bar and window setup |
 | `Core/` | Dictation and meeting controllers, live words, spoken formatting, backup, settings, stats, styles, permissions |
-| `Engine/` | Hotkeys, recording, Groq, Claude, local speech, Apple speech, system audio tap, call detection, Calendar, voices, screen reading, pasting |
+| `Engine/` | Hotkeys, recording, Groq, Claude, local speech, Apple speech, the text model on the Mac (Apple Intelligence or your own), system audio tap, call detection, Calendar, voices, screen reading, pasting |
 | `UI/Main/` | The main window pages |
 | `UI/Pill/` | The pill and the notch island |
 | `UI/Settings/` · `UI/Onboarding/` · `UI/MenuBar/` | Settings, first launch, menu bar menu |

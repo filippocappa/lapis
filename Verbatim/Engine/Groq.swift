@@ -239,8 +239,10 @@ nonisolated enum Groq {
 
     // MARK: Cleanup
 
+    /// `server` sends it to a model you run yourself instead (see LocalServer), with the same prompt.
     static func cleanup(_ raw: String, key: String, model: String, style: CleanupStyle, tone: Tone = .normal,
-                        vocabulary: [VocabHint], appName: String?) async throws -> String {
+                        vocabulary: [VocabHint], appName: String?,
+                        server: URL? = nil, timeout: TimeInterval = 6) async throws -> String {
         var system = Cleanup.systemPrompt
         if style == .polished { system += "\n" + Cleanup.polishedRule }
         if !vocabulary.isEmpty {
@@ -252,20 +254,23 @@ nonisolated enum Groq {
         if let appName { system += "\n\nThe text will be pasted into \(appName)." + (tone.rule == nil ? " Clean it the same way regardless." : "") }
 
         return try await chat(Cleanup.messages(system: system, raw: raw, note: tone.rule), key: key, model: model,
-                              maxTokens: raw.count + 600, timeout: 6)
+                              maxTokens: raw.count + 600, timeout: timeout, server: server)
     }
 
-    /// One chat completion. `json` asks for a JSON object back.
+    /// One chat completion. `json` asks for a JSON object back. `server` is another OpenAI-style address
+    /// (Ollama, LM Studio…) used instead of Groq; `key` may then be empty.
     static func chat(_ messages: [[String: String]], key: String, model: String, maxTokens: Int,
-                     timeout: TimeInterval, json: Bool = false) async throws -> String {
+                     timeout: TimeInterval, json: Bool = false, server: URL? = nil) async throws -> String {
         var payload: [String: Any] = [
             "model": model,
             "temperature": 0,
-            // Reasoning models spend part of this budget thinking, so leave plenty of room.
-            "max_completion_tokens": maxTokens,
             "messages": messages,
         ]
+        // Reasoning models spend part of this budget thinking, so leave plenty of room.
+        // Servers on your Mac know the older name better.
+        payload[server == nil ? "max_completion_tokens" : "max_tokens"] = maxTokens
         if json { payload["response_format"] = ["type": "json_object"] }
+        if let server { return try await localChat(payload, key: key, server: server, timeout: timeout) }
         if model.hasPrefix("openai/gpt-oss") {
             payload["reasoning_effort"] = "low"
             payload["include_reasoning"] = false
@@ -297,6 +302,29 @@ nonisolated enum Groq {
             let choices: [Choice]
         }
         return try JSONDecoder().decode(R.self, from: data).choices.first?.message.content ?? ""
+    }
+
+    /// The same request to a server you run yourself: its own connection (a slow model shouldn't drop
+    /// Groq's), no Groq limits to record, and any thinking the model writes out taken away.
+    private static func localChat(_ payload: [String: Any], key: String, server: URL, timeout: TimeInterval) async throws -> String {
+        var req = URLRequest(url: server.appendingPathComponent("chat/completions"))
+        req.httpMethod = "POST"
+        if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        req.timeoutInterval = timeout
+        let (data, resp) = try await withDeadline(timeout) { [req] in try await URLSession.shared.data(for: req) }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else {
+            throw GroqError(message: errorMessage(data) ?? "The model server said \(code)", status: code)
+        }
+        struct R: Decodable {
+            struct Choice: Decodable { struct M: Decodable { let content: String? }; let message: M }
+            let choices: [Choice]
+        }
+        let text = try JSONDecoder().decode(R.self, from: data).choices.first?.message.content ?? ""
+        return text.replacingOccurrences(of: #"(?s)<think>.*?</think>"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Seconds Groq asks us to wait, from the Retry-After header or "try again in 1.02s" / "in 874ms".

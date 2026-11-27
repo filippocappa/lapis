@@ -341,14 +341,27 @@ final class MeetingNotes {
         }
         await review()
         rememberVoices()
+        // Again, now that Claude has put names on the voices: the recap says "Sarah", not "Person 1".
+        let named = plainTranscript()
         let key = Keychain.groqKey
         var failure: Error?
-        if let key, !(Prefs.localOnly && MacModel.isAvailable) {
+        if let key, !(Prefs.localOnly && LocalText.isAvailable) {
             do {
-                write(recap: try await groqRecap(transcript, key: key))
+                write(recap: try await chatRecap(named, key: key, model: Prefs.cleanupModel))
                 return true
             } catch {
                 log.error("recap failed on Groq: \(error.localizedDescription, privacy: .public)")
+                failure = error
+            }
+        }
+        if LocalText.usesServer, let url = LocalServer.url {
+            do {
+                let started = Date()
+                write(recap: try await chatRecap(named, key: LocalServer.key, model: LocalServer.model, server: url))
+                log.notice("recap on your own model in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
+                return true
+            } catch {
+                log.error("recap failed on your own model: \(error.localizedDescription, privacy: .public)")
                 failure = error
             }
         }
@@ -356,7 +369,7 @@ final class MeetingNotes {
             do {
                 let started = Date()
                 let people = paragraphs.reduce(into: [String]()) { if !$0.contains($1.label) { $0.append($1.label) } }
-                write(recap: try await MacModel.recap(transcript, people: people))
+                write(recap: try await MacModel.recap(named, people: people))
                 log.notice("recap on this Mac in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
                 return true
             } catch {
@@ -364,7 +377,7 @@ final class MeetingNotes {
                 failure = error
             }
         }
-        let why = failure?.localizedDescription ?? "add a Groq key or turn on Apple Intelligence"
+        let why = failure?.localizedDescription ?? "add a Groq key, turn on Apple Intelligence or set up your own model"
         write(recap: "_The recap couldn't be written (\(why)). The transcript is below._")
         return false
     }
@@ -401,13 +414,17 @@ final class MeetingNotes {
         }
     }
 
-    /// Long calls are summarised in parts first, waiting a minute between parts to stay under Groq's per-minute token cap.
-    private func groqRecap(_ transcript: String, key: String) async throws -> String {
-        let model = Prefs.cleanupModel
+    /// The recap from Groq, or from your own model when `server` is set. Long calls are summarised in parts
+    /// first. On Groq the parts are big and a minute apart, for its per-minute token cap; your own model has no
+    /// cap but often a small window (a few thousand tokens in Ollama unless told otherwise), so its parts are small.
+    private func chatRecap(_ transcript: String, key: String, model: String, server: URL? = nil) async throws -> String {
+        let size = server == nil ? 14_000 : 6_000
+        let pause: Duration = server == nil ? .seconds(62) : .zero
+        let timeout: TimeInterval = server == nil ? 60 : 180
         var parts: [String] = []
         var current = ""
         for line in transcript.split(separator: "\n") {
-            if current.count + line.count > 14_000 { parts.append(current); current = "" }
+            if current.count + line.count > size { parts.append(current); current = "" }
             current += line + "\n"
         }
         if !current.isEmpty { parts.append(current) }
@@ -416,20 +433,20 @@ final class MeetingNotes {
         if parts.count > 1 {
             var notes: [String] = []
             for (i, p) in parts.enumerated() {
-                if i > 0 { try await Task.sleep(for: .seconds(62)) }
+                if i > 0 { try await Task.sleep(for: pause) }
                 notes.append(try await Groq.chat([
                     ["role": "system", "content": "You take notes on part of a meeting transcript. Write dense bullet points of everything discussed, decided and assigned, with who said it. Same language as the transcript. No preamble."],
                     ["role": "user", "content": p],
-                ], key: key, model: model, maxTokens: 1500, timeout: 60))
+                ], key: key, model: model, maxTokens: 1500, timeout: timeout, server: server))
             }
             source = notes.enumerated().map { "Part \($0.offset + 1):\n\($0.element)" }.joined(separator: "\n\n")
-            try await Task.sleep(for: .seconds(62))
+            try await Task.sleep(for: pause)
         }
         let recap = try await Groq.chat([
             ["role": "system", "content": """
             You write the recap of a meeting from its transcript (or from notes on its parts). "You" is the person who \
             recorded it. Everyone else is "Them", or "Person 1", "Person 2" and so on when their voices were told apart; \
-            use those labels for who said or will do what. Write in the meeting's language, in Markdown, with exactly these \
+            use those labels, or the names they were given, for who said or will do what. Write in the meeting's language, in Markdown, with exactly these \
             sections, leaving out any that would be empty:
             ### Summary
             3 to 6 bullet points.
@@ -440,8 +457,27 @@ final class MeetingNotes {
             Be specific and short. Don't invent anything that isn't in the text. No preamble.
             """],
             ["role": "user", "content": source],
-        ], key: key, model: model, maxTokens: 2000, timeout: 90)
-        return recap.trimmingCharacters(in: .whitespacesAndNewlines)
+        ], key: key, model: model, maxTokens: 2000, timeout: server == nil ? 90 : 180, server: server)
+        return Self.dropEmptySections(recap)
+    }
+
+    /// Models write "### Open questions" with nothing under it even when told to leave it out.
+    static func dropEmptySections(_ markdown: String) -> String {
+        var out: [Substring] = []
+        var heading: Substring?
+        for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("#") {
+                heading = line
+            } else if let h = heading, !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                if let last = out.last, !last.isEmpty { out.append("") }
+                out.append(h)
+                heading = nil
+                out.append(line)
+            } else if heading == nil {
+                out.append(line)
+            }
+        }
+        return out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: File

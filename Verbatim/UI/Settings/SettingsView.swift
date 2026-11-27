@@ -266,6 +266,7 @@ private struct SpeechSettings: View {
     @AppStorage(Prefs.Key.cleanupModel) private var model = Prefs.defaultCleanupModel
     @AppStorage(Prefs.Key.speechEngine) private var engine = "groq"
     @AppStorage(Prefs.Key.liveWords) private var liveWords = false
+    @AppStorage(Prefs.Key.localText) private var localText = LocalText.Kind.apple.rawValue
     @State private var models = LocalModels.shared
     @State private var inputs = Microphone.inputs()
     @State private var advanced = false
@@ -342,16 +343,21 @@ private struct SpeechSettings: View {
                     Text(Keychain.groqKey == nil ? "No key" : engine == "local" ? "Off" : "In use").foregroundStyle(.secondary)
                 }
                 ForEach(LocalModel.allCases) { LocalModelRow(model: $0) }
-                SettingsRow(symbol: "apple.intelligence", title: "Apple Intelligence",
-                            detail: MacModel.unavailableReason ?? "Cleans up text and writes meeting recaps on this Mac. Lighter than Groq: punctuation and filler words, your words stay as they are.") {
-                    Text(!MacModel.isAvailable ? "Off" : engine == "local" || Keychain.groqKey == nil ? "In use" : "Backup")
-                        .foregroundStyle(.secondary)
+                SettingsRow(symbol: localText == LocalText.Kind.server.rawValue ? "server.rack" : "apple.intelligence",
+                            title: "Text on this Mac", detail: localTextDetail) {
+                    Picker("", selection: $localText) {
+                        ForEach(LocalText.Kind.allCases) { Text($0.name).tag($0.rawValue) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 SettingsRow(symbol: "apple.logo", title: "Apple speech", detail: "Built into macOS, nothing to download. One language at a time.") {
                     Text(models.active == nil ? (Keychain.groqKey == nil || engine == "local" ? "In use" : "Backup") : "Last resort")
                         .foregroundStyle(.secondary)
                 }
             }
+
+            if localText == LocalText.Kind.server.rawValue { LocalServerGroup() }
 
             SettingsGroup(title: "Groq",
                           footer: "Speech goes to Groq's Whisper and comes back in a fraction of a second. Without a key, or offline, \(AppInfo.name) uses Apple's speech engine on this Mac.") {
@@ -378,10 +384,71 @@ private struct SpeechSettings: View {
 }
 
 extension SpeechSettings {
+    fileprivate var localTextDetail: String {
+        let role = engine == "local" || Keychain.groqKey == nil ? "Cleans up text and writes meeting recaps." : "Cleans up text and writes recaps when Groq is slow or out of reach."
+        if localText == LocalText.Kind.server.rawValue {
+            return "\(role) A model you run with Ollama, LM Studio or the like, cleaning up like Groq. Apple Intelligence if it doesn't answer."
+        }
+        return MacModel.unavailableReason ?? "\(role) Lighter than Groq: punctuation and filler words, your words stay as they are."
+    }
+
     fileprivate var enginesFooter: String {
         if engine == "local", models.active == nil { return "Download a model above to keep everything on this Mac. Until then, Groq is used." }
         if engine == "local" { return "Nothing leaves this Mac. Commands (right ⌥) still use Groq." }
-        return "Models on this Mac work offline and cost nothing. When Groq is down or out of free requests, Apple Intelligence cleans up the text instead."
+        return "Models on this Mac work offline and cost nothing. When Groq is down or out of free requests, the text model on this Mac cleans up instead."
+    }
+}
+
+/// Where your own model runs and which one, with a check that it answers.
+private struct LocalServerGroup: View {
+    @AppStorage(Prefs.Key.localServerURL) private var address = ""
+    @AppStorage(Prefs.Key.localServerModel) private var model = ""
+    @State private var found: [String] = []
+    @State private var status = ""
+    @State private var checking = false
+
+    var body: some View {
+        SettingsGroup(title: "Your own model",
+                      footer: "Anything that answers OpenAI's chat API works. With Ollama: install it, run “ollama pull qwen3:8b”, then Check. Nothing is sent anywhere else.") {
+            SettingsRow(symbol: "link", title: "Address") {
+                TextField("", text: $address, prompt: Text(LocalServer.defaultURL))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 240)
+            }
+            SettingsRow(symbol: "cpu", title: "Model", detail: status.isEmpty ? nil : status) {
+                HStack(spacing: 8) {
+                    if found.isEmpty {
+                        TextField("", text: $model, prompt: Text("qwen3:8b"))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 160)
+                    } else {
+                        Picker("", selection: $model) {
+                            if !found.contains(model) { Text(model.isEmpty ? "Pick one" : model).tag(model) }
+                            ForEach(found, id: \.self) { Text($0).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 160)
+                    }
+                    Button(checking ? "Checking…" : "Check") { Task { await check() } }
+                        .disabled(checking)
+                }
+            }
+        }
+        .task { await check(quietly: true) }
+    }
+
+    private func check(quietly: Bool = false) async {
+        guard let url = LocalServer.url else { status = "That address doesn't look right."; return }
+        checking = true
+        defer { checking = false }
+        do {
+            found = try await LocalServer.models(at: url)
+            if model.isEmpty, let first = found.first { model = first }
+            status = found.isEmpty ? "The server answers but has no models. Pull one first." : found.contains(model) ? "Ready." : "The server answers. Pick a model."
+        } catch {
+            found = []
+            if !quietly || !model.isEmpty { status = "No answer at \(url.absoluteString). Is the server running?" }
+        }
     }
 }
 

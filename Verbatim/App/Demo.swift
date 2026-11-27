@@ -115,6 +115,22 @@ enum Demo {
             Task { await testMeeting(URL(fileURLWithPath: folder)); exit(0) }
             return
         }
+        // -testInPerson 60 -meetingsFolder <folder>: takes notes in person for that many seconds with the real mic,
+        // stops, waits for the notes, prints them. Play a conversation near the Mac meanwhile.
+        let inPerson = d.double(forKey: "testInPerson")
+        if inPerson > 0 {
+            Task {
+                MeetingController.shared.startInPerson()
+                print("recording in person for \(Int(inPerson)) s")
+                try? await Task.sleep(for: .seconds(inPerson))
+                let t = Date()
+                await MeetingController.shared.stop()?.value
+                print("notes: \(String(format: "%.1f", Date().timeIntervalSince(t))) s after stop")
+                if let f = MeetingController.shared.lastFile { print((try? String(contentsOf: f, encoding: .utf8)) ?? "no file") }
+                exit(0)
+            }
+            return
+        }
         // -testCallPeople YES: prints the names read from a Meet window that's open now.
         if d.bool(forKey: "testCallPeople") {
             let app = MeetingWatcher.apps.first { $0.name == (d.string(forKey: "callApp") ?? "Safari") }!
@@ -328,12 +344,14 @@ enum Demo {
             }
             return
         }
-        // -testMacCleanup "a|b": cleans it up with Apple Intelligence and prints the result.
+        // -testMacCleanup "a|b": cleans it up with the text model on this Mac (Apple Intelligence, or your own
+        // with -localText server) and prints the result.
         if let text = d.string(forKey: "testMacCleanup") {
             Task {
                 for t in text.components(separatedBy: "|") {
                     let start = Date()
-                    let out = await MacModel.cleanup(t) ?? "(nil, pasted as heard)"
+                    let out = await LocalText.cleanup(t, style: .clean, tone: .normal, vocabulary: [], appName: nil)
+                        .map { "\($0.text)  [formatted: \($0.formatted)]" } ?? "(nil, pasted as heard)"
                     print(String(format: "%.2fs", Date().timeIntervalSince(start)), "|", out)
                 }
                 exit(0)
@@ -831,7 +849,10 @@ enum Demo {
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: MainView(shown: page).environment(controller).modelContainer(Store.container))
+            // -shotSettings YES: the Settings window instead, on the page -settingsTab names.
+            window.contentView = d.bool(forKey: "shotSettings")
+                ? NSHostingView(rootView: SettingsView().environment(controller))
+                : NSHostingView(rootView: MainView(shown: page).environment(controller).modelContainer(Store.container))
             // Behind the desktop picture: drawn and capturable, but never seen and never clicked.
             window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
             window.ignoresMouseEvents = true

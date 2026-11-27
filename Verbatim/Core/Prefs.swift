@@ -31,6 +31,9 @@ enum Prefs {
         static let liveWords = "liveWords"               // show what's heard in the pill while you talk (Parakeet)
         static let rememberVoices = "rememberVoices"     // name voices met in earlier meetings (VoiceBook)
         static let meetingsFolder = "meetingsFolder"     // where meeting notes are written; unset is Documents/Verbatim Meetings
+        static let localText = "localText"               // the text model on this Mac: "apple" or "server" (Ollama and the like)
+        static let localServerURL = "localServerURL"     // that server's OpenAI-style address, ending in /v1
+        static let localServerModel = "localServerModel" // the model to ask there, e.g. qwen3:8b
     }
 
     static let defaultCleanupModel = "qwen/qwen3.8-27b"

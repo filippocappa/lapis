@@ -2,6 +2,12 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 27 November 2026, your own model on the Mac, recaps with names
+
+- **Your own model for the text.** Settings → Speech → Text on this Mac now picks Apple Intelligence or **Your own model**: Ollama, LM Studio or anything else with OpenAI's chat API, at an address you set (`http://localhost:11434/v1` for Ollama). It cleans up dictation with the same instructions as Groq and writes meeting recaps, in small parts for small context windows. Check lists the server's models. If it doesn't answer, Apple Intelligence takes over. With Only this Mac and a speech model downloaded, nothing leaves the Mac.
+- **Recaps use the names.** The recap was written from the transcript before Claude named the voices, so tasks went to "Person 1" while the transcript said "Sarah". It's written after now. Empty sections ("Open questions" with nothing under it) are left out.
+- **In Person tested in a room.** Two voices played through the Mac's speakers for a minute: every sentence went to the right voice, Claude named both from the conversation, and the notes were ready 7 s after stopping.
+
 ## 27 November 2026, no more waiting on a slow Groq, meetings in the room, pick the notes folder
 
 - **A slow Groq no longer means a 25-second wait.** With English and Italian, when Groq didn't answer in time a third request went out with a 20 s timeout before the Mac took over. Now, if Groq hasn't answered after 1.5 s, the speech model on the Mac starts too and the first one done wins; the local model loads while you talk so it's ready. Cleanup works the same way: Apple's model joins after about a second, and past a short deadline the text goes in as Whisper wrote it.
