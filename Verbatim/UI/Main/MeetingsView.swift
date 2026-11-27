@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A meeting's notes file, read from Documents → Verbatim Meetings. The files are the record:
+/// A meeting's notes file, read from ~/Obsidian/Meetings (the Obsidian vault). The files are the record:
 /// they open in any Markdown app, and this page just shows them nicely.
 struct MeetingFile: Identifiable, Equatable {
     let url: URL

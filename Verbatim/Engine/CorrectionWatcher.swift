@@ -139,7 +139,9 @@ final class CorrectionWatcher {
 
     private static func locate(_ text: String, in value: String, near location: Int?) -> NSRange? {
         let ns = value as NSString
-        if let loc = location {
+        // The cursor position is from before the paste. If the field got shorter since (sent with Enter,
+        // cleared), it's past the end, and a range from there makes NSRegularExpression throw.
+        if let loc = location, loc <= ns.length {
             let from = max(0, loc - 2)
             let r = find(text, in: value, range: NSRange(location: from, length: ns.length - from), last: false)
             if r.location != NSNotFound && r.location - loc < 4 { return r }

@@ -2,7 +2,7 @@ import AppKit
 import os
 
 /// Meeting notes: while the call runs, both sides are transcribed in ~25 s pieces and written to a Markdown
-/// file in ~/Documents/Verbatim Meetings. When the call ends, the voices on the other side are told apart
+/// file in ~/Obsidian/Meetings (the Obsidian vault). When the call ends, the voices on the other side are told apart
 /// and a recap goes on top. No audio is kept.
 @MainActor
 final class MeetingNotes {
@@ -24,7 +24,7 @@ final class MeetingNotes {
         #if DEBUG
         if let f = UserDefaults.standard.string(forKey: "meetingsFolder") { return URL(fileURLWithPath: f, isDirectory: true) }
         #endif
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Verbatim Meetings", isDirectory: true)
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Obsidian/Meetings", isDirectory: true)
     }
     private let title: String
     private let started: Date

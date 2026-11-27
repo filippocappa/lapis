@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 23 November 2026, a crash after dictating
+
+- **Fixed a crash after dictating.** If the text field got shorter right after the paste (the message was sent with Enter, or the app cleared the field), Verbatim could quit a second or two later. It happened on 22 November at 17:16.
+
+## 21 November 2026, meeting notes live in the Obsidian vault
+
+- **Meetings moved to `~/Obsidian/Meetings`.** The notes are written into the Obsidian vault instead of Documents → Verbatim Meetings, so they sync with the rest of the vault (Remotely Save) and can be searched and linked in Obsidian. The Meetings page, Show Folder, Ask and Backup all use the new folder. Earlier meetings were moved there by hand.
+
 ## 13 November 2026, the screen assistant, recordings, asking your meetings, and voices
 
 - **Screenshots in the README.** Home, Meetings, Style and Stats, made from sample data. `make shots` makes them again without putting anything on screen.
