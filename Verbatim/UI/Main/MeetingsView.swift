@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A meeting's notes file, read from ~/Obsidian/Meetings (the Obsidian vault). The files are the record:
+/// A meeting's notes file, read from the meetings folder (Settings → Meetings). The files are the record:
 /// they open in any Markdown app, and this page just shows them nicely.
 struct MeetingFile: Identifiable, Equatable {
     let url: URL
@@ -70,10 +70,11 @@ struct MeetingsView: View {
                 ContentUnavailableView {
                     Label("No meetings yet", systemImage: "video")
                 } description: {
-                    Text("When a call starts in Zoom, Meet, Teams or another call app, \(AppInfo.name) offers to take notes. Each meeting gets a recap and a transcript here. You can also drop a recording here.")
+                    Text("When a call starts in Zoom, Meet, Teams or another call app, \(AppInfo.name) offers to take notes. For a meeting in the room, start In Person and leave the Mac on the table. Each meeting gets a recap and a transcript here. You can also drop a recording here.")
                 } actions: {
                     HStack {
                         Button("Take Notes Now") { controller.start() }
+                        Button("In Person") { controller.startInPerson() }
                         Button("Transcribe a Recording…") { importer.pick() }
                     }
                     .buttonStyle(.glass)
@@ -111,7 +112,15 @@ struct MeetingsView: View {
                 if controller.isRecording {
                     Button { controller.stop() } label: { Label("Stop Notes", systemImage: "stop.circle") }
                 } else {
-                    Button { controller.start() } label: { Label("Take Notes", systemImage: "record.circle") }
+                    Menu {
+                        Button("Call on This Mac") { controller.start() }
+                        Button("In Person") { controller.startInPerson() }
+                    } label: {
+                        Label("Take Notes", systemImage: "record.circle")
+                    } primaryAction: {
+                        controller.start()
+                    }
+                    .help("Click for a call on this Mac. Hold for a meeting in the room, heard through the mic.")
                 }
             }
             ToolbarItem {
@@ -190,8 +199,8 @@ private struct MeetingRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Group {
-                if meeting.service == MeetingNotes.recordingService {
-                    Image(systemName: "waveform")
+                if meeting.service == MeetingNotes.recordingService || meeting.service == MeetingNotes.inPersonService {
+                    Image(systemName: meeting.service == MeetingNotes.inPersonService ? "person.2.fill" : "waveform")
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 20, height: 20)
                         .background(.quaternary, in: .rect(cornerRadius: 5))

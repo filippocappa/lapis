@@ -31,7 +31,9 @@ and clean text is pasted at your cursor. It also takes meeting notes without a b
 - **Fast.** Audio is compressed before upload, and long dictations are sent in parts at your natural pauses, so only the last bit is left when you stop.
 - **Online or fully on your Mac.** Groq's Whisper by default. Download Parakeet or Whisper large v3 turbo in Settings to run speech on the Mac, and Apple Intelligence cleans up the text there, as a backup or for everything.
 - **Meeting notes, no bot.** Notices when Zoom, Meet, Teams, Webex, FaceTime, Slack or Discord starts a call and offers to take notes, or starts them by itself if you want. It hears the call app and your mic as two sides, writes the transcript as it goes, tells the other voices apart, and adds a recap (summary, decisions, action items, open questions) when the call ends. Names come out right more often: Parakeet checks your Dictionary, the people invited in Calendar and the names on Google Meet's video tiles against the audio, and Claude can fix misheard names after the call. In Google Meet with captions on, each sentence gets the name of who said it. Without captions, Claude works out who's who from the conversation. Voices you've named are recognised in later meetings. Fix any line of the transcript by hand, move it to another speaker, or merge two speakers. Export any meeting as Markdown, text or PDF.
+- **Meetings in the room.** For a meeting that isn't on the Mac (the office, a talk, a client's place), start **In Person** and leave the Mac on the table. It listens through the mic, tells the voices apart at the end (Person 1, Person 2…, or the names of voices it has met before) and writes the same transcript and recap as for a call.
 - **Transcribe a recording.** Drop an audio or video file on Meetings and it becomes a meeting with a transcript, speakers and a recap.
+- **Notes where you want them.** Each meeting is a plain Markdown file, in **Documents → Verbatim Meetings** unless you pick another folder in **Settings → Meetings**. Put it inside an Obsidian vault, iCloud Drive or Dropbox and the notes sync and can be searched there. Mine goes in an Obsidian vault synced across devices with the Remotely Save plugin; set yours up however you like.
 - **Ask your meetings.** "What did we decide about pricing?" Claude reads your notes and transcripts and answers with links to the meetings.
 - **Learns your words.** A Dictionary of names and terms, filled in by itself when you fix a word it got wrong.
 - **Words as you talk** (off by default). Your words appear in a card on the pill while you speak, grey until they settle, already formatted.
@@ -67,6 +69,7 @@ The screens use sample data. `make shots` makes them again.
 | Command | Double-tap right `⌥`, speak, tap right `⌥` |
 | Translate | Double-tap right `⇧`, speak, tap right `⇧` |
 | Take meeting notes | **Take Notes** on the call pill, or from the menu bar |
+| Notes for a meeting in the room | **In Person** in the menu bar, or hold **Take Notes** in Meetings |
 | Open Verbatim | Menu bar icon. Pages are `⌘1` to `⌘8`. |
 | Settings | `⌘,` |
 
@@ -138,7 +141,7 @@ right ⌘ ×2 ──▶ mic ──▶ compress ──▶ Groq Whisper ──▶ 
 3. **Clean up.** The text goes to a Groq language model with the tone set for the app you're in and your Dictionary. If the speech came from the Mac, or Groq fails, Apple Intelligence cleans it up on the Mac instead.
 4. **Paste.** It's pasted at your cursor and saved to History.
 
-Meetings use a Core Audio process tap to hear only the call app, plus the mic. Both sides are transcribed about every 25 seconds, with Parakeet on the Mac when it's downloaded (Groq otherwise), into a Markdown file in **~/Obsidian/Meetings**, inside the Obsidian vault, so the notes sync and are searchable there. A small CTC model checks the names from the Dictionary and Calendar against the audio of each piece. When the call ends, FluidAudio's speaker models tell apart the voices on the other side (from a temporary file, deleted right after). Voices you've named are kept as voice prints (numbers, not audio) and matched in later meetings. With an Anthropic key, Claude then fixes misheard names in the transcript, and the recap is written. No audio is saved.
+Meetings use a Core Audio process tap to hear only the call app, plus the mic. Both sides are transcribed about every 25 seconds, with Parakeet on the Mac when it's downloaded (Groq otherwise), into a Markdown file in the meetings folder. In person there's no call app: only the mic, and every voice it hears goes through the same telling apart. A small CTC model checks the names from the Dictionary and Calendar against the audio of each piece. When the call ends, FluidAudio's speaker models tell apart the voices on the other side (from a temporary file, deleted right after). Voices you've named are kept as voice prints (numbers, not audio) and matched in later meetings. With an Anthropic key, Claude then fixes misheard names in the transcript, and the recap is written. No audio is saved.
 
 ## Project structure
 

@@ -368,7 +368,11 @@ final class DictationController {
         let words = Vocabulary.promptWords(Vocabulary.all())
         let task = Task<Groq.Transcript?, Never> { [weak self] in
             guard let self else { return nil }
-            let t = try? await self.cloudTranscript(AudioRecorder.boost(part), key: key, words: words)
+            let t: Groq.Transcript?
+            do { t = try await self.cloudTranscript(AudioRecorder.boost(part), key: key, words: words) } catch {
+                if !Task.isCancelled { self.log.error("early part failed: \(error.localizedDescription, privacy: .public)") }
+                t = nil
+            }
             return t.flatMap { Cleanup.isHallucination($0.text) ? Groq.Transcript(text: "", language: $0.language) : $0 }
         }
         parts.append((start + at, task))
@@ -545,13 +549,15 @@ final class DictationController {
         }
     }
 
-    /// Groq when the speech came from Groq. Apple Intelligence on this Mac when the speech stayed on the Mac
-    /// (Only this Mac, offline, or Groq was slow) or when Groq's cleanup fails, e.g. out of free requests.
+    /// Groq whenever it may be used (a key, online, not Only this Mac), even when the speech came from the Mac:
+    /// a slow transcription says little about the cleanup model, and Apple's takes about a second a sentence
+    /// (11.5 s for a 36 s dictation on 27 Nov). Apple Intelligence on this Mac otherwise, or racing a slow Groq.
     /// nil pastes the text as heard. `formatted` is true when Groq did it, which also handles "new line" and
     /// the like; Apple's model only punctuates.
     private func clean(_ raw: String, speech engine: String, key: String?, style: CleanupStyle, tone: Tone,
                        entries: [VocabEntry], app: NSRunningApplication?) async -> (text: String, formatted: Bool)? {
-        if engine == "groq", let key {
+        let groqAllowed = connectivity.isOnline && !(Prefs.localOnly && LocalModels.shared.active != nil)
+        if groqAllowed, let key {
             let model = Prefs.cleanupModel, hints = entries.map(\.hint), appName = app?.localizedName
             let groq: @Sendable () async throws -> (text: String, formatted: Bool)? = {
                 let cleaned = try await Groq.cleanup(raw, key: key, model: model, style: style, tone: tone,
@@ -633,9 +639,10 @@ final class DictationController {
             } else if sent.isEmpty {
                 transcript = try await cloudTranscript(samples, key: key, words: words)
             } else {
-                // A part already failed, almost always because Groq is slow or down right now.
-                // Sending the whole clip again would only add another wait, so leave it to the Mac.
-                throw GroqError(message: "an early part didn't come back", status: 0)
+                // A part sent while you talked failed. Usually a one-off (the next dictation is fine), so send the
+                // whole clip; the Mac is racing it anyway. Giving up on Groq here sent the cleanup to the Mac too.
+                log.error("an early part didn't come back, sending the whole clip")
+                transcript = try await cloudTranscript(samples, key: key, words: words)
             }
             keyRejected = false
             return transcript

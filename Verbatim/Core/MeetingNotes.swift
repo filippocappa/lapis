@@ -2,7 +2,7 @@ import AppKit
 import os
 
 /// Meeting notes: while the call runs, both sides are transcribed in ~25 s pieces and written to a Markdown
-/// file in ~/Obsidian/Meetings (the Obsidian vault). When the call ends, the voices on the other side are told apart
+/// file in the meetings folder (Settings → Meetings). When the call ends, the voices on the other side are told apart
 /// and a recap goes on top. No audio is kept.
 @MainActor
 final class MeetingNotes {
@@ -20,11 +20,46 @@ final class MeetingNotes {
 
     let file: URL
 
+    /// Where the notes go: Documents → Verbatim Meetings unless another folder is picked in Settings → Meetings
+    /// (an Obsidian vault, iCloud Drive…, so the notes sync and are searchable there).
     static var folder: URL {
-        #if DEBUG
-        if let f = UserDefaults.standard.string(forKey: "meetingsFolder") { return URL(fileURLWithPath: f, isDirectory: true) }
-        #endif
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Obsidian/Meetings", isDirectory: true)
+        if let f = UserDefaults.standard.string(forKey: Prefs.Key.meetingsFolder), !f.isEmpty {
+            return URL(fileURLWithPath: (f as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return defaultFolder
+    }
+    static var defaultFolder: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Verbatim Meetings", isDirectory: true)
+    }
+
+    /// The meeting files in `folder`.
+    static func files(in folder: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "md" }
+    }
+
+    /// Points the notes at `new`, moving the meetings already written there when `move` is set.
+    /// A file with the same name already in the new folder is left where it was. Returns how many moved.
+    @discardableResult
+    static func changeFolder(to new: URL, move: Bool) -> Int {
+        let old = folder
+        var moved = 0
+        if move, old.standardizedFileURL != new.standardizedFileURL {
+            try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+            for url in files(in: old) {
+                let target = new.appending(path: url.lastPathComponent)
+                guard !FileManager.default.fileExists(atPath: target.path) else { continue }
+                if (try? FileManager.default.moveItem(at: url, to: target)) != nil { moved += 1 }
+            }
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = new.path.hasPrefix(home + "/") ? "~" + new.path.dropFirst(home.count) : new.path
+        if new.standardizedFileURL == defaultFolder.standardizedFileURL {
+            UserDefaults.standard.removeObject(forKey: Prefs.Key.meetingsFolder)
+        } else {
+            UserDefaults.standard.set(path, forKey: Prefs.Key.meetingsFolder)
+        }
+        return moved
     }
     private let title: String
     private let started: Date
@@ -51,6 +86,8 @@ final class MeetingNotes {
 
     /// The `service` of a meeting made from a recording instead of a call.
     static let recordingService = "recording"
+    /// The `service` of a meeting in a room, heard only through the mic.
+    static let inPersonService = "in-person"
     /// How long the recording is; for a call it's worked out from when the notes were last written.
     private let length: Double?
 

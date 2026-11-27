@@ -22,6 +22,8 @@ final class MeetingController {
     @ObservationIgnored private let watcher = MeetingWatcher()
     @ObservationIgnored private var them: SystemAudio?
     @ObservationIgnored private var you: AudioRecorder?
+    /// A meeting in a room: only the mic, and everyone it hears is told apart like the other side of a call.
+    @ObservationIgnored private var inPerson = false
     /// The call already offered, so ignoring the offer doesn't bring it back every 2 s.
     @ObservationIgnored private var offered: MeetingWatcher.Call?
     @ObservationIgnored private var hearingCheck: Task<Void, Never>?
@@ -68,7 +70,7 @@ final class MeetingController {
             log.notice("call ended")
             offered = nil
             DictationController.shared.dismissMeetingOffer()
-            if isRecording { stop() }
+            if isRecording, !inPerson { stop() }
         }
     }
 
@@ -129,6 +131,54 @@ final class MeetingController {
         }
     }
 
+    /// Notes for a meeting in the room, not on this Mac: a talk, a meeting at the office. Only the mic is heard,
+    /// and the voices are told apart at the end (Person 1, Person 2…, or the names of voices met before),
+    /// the same way as a recording dropped on Meetings.
+    func startInPerson() {
+        log.notice("in person pressed")
+        guard !isRecording else { return }
+        let you = AudioRecorder()
+        do {
+            // The dictation mic: with AirPods in, "automatic" picks the Mac's own mic, which hears the room.
+            try you.start(device: Microphone.choose(Prefs.microphone))
+        } catch {
+            _ = you.stop()
+            log.error("couldn't start in person: \(error.localizedDescription, privacy: .public)")
+            DictationController.shared.showMeeting(.failed(error.localizedDescription))
+            return
+        }
+        let call = MeetingWatcher.Call(app: MeetingWatcher.App(name: "In person", bundleID: "", prefixes: [], isBrowser: false),
+                                       title: "In person", service: MeetingNotes.inPersonService)
+        self.you = you
+        inPerson = true
+        let startDate = Date()
+        state = .recording(call, started: startDate)
+        let title = MeetingCalendar.title(at: startDate) ?? "In person"
+        let notes = MeetingNotes(title: title, bundleID: "",
+                                 service: MeetingNotes.inPersonService, started: startDate,
+                                 people: MeetingCalendar.attendees(at: startDate))
+        self.notes = notes
+        lastFile = notes.file
+        cutThem = 0; cutYou = 0; pending = []
+        callAudio = CallAudio()
+        chunker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, self.isRecording else { return }
+                self.cut(final: false)
+            }
+        }
+        log.notice("taking notes in person")
+        DictationController.shared.showMeeting(.started(title: title))
+        elapsed = 0
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                self?.elapsed = Int(Date().timeIntervalSince(startDate))
+            }
+        }
+    }
+
     func stop() {
         guard isRecording else { return }
         hearingCheck?.cancel()
@@ -145,6 +195,8 @@ final class MeetingController {
         log.notice("stopped taking notes")
         guard let notes else { DictationController.shared.showMeeting(.stopped); return }
         self.notes = nil
+        let room = inPerson
+        inPerson = false
         let waiting = pending
         pending = []
         let audio = callAudio
@@ -155,6 +207,8 @@ final class MeetingController {
             if let file = audio?.close() { await notes.tellVoicesApart(file) }
             notes.nameFromCaptions()
             notes.nameThem()
+            // One voice all the way through: still a label Claude can put a name on.
+            if room { notes.nameUnlabelled("Person 1") }
             audio?.delete()
             let ok = await notes.finish()
             await LocalSpeech.shared.listen(for: [])
@@ -215,7 +269,10 @@ final class MeetingController {
             let at = Double(cutYou) / Double(rate)
             cutYou = p.end
             you.discard(upTo: p.end)
-            pending.append(Task { await notes.transcribe(p.samples, at: at, them: false) })
+            // In a room the mic hears everyone, you included: all of it gets told apart by voice.
+            let room = inPerson
+            if room { callAudio?.append(p.samples) }
+            pending.append(Task { await notes.transcribe(p.samples, at: at, them: room) })
         }
     }
 

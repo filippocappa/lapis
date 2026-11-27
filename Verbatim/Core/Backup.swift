@@ -24,7 +24,8 @@ enum Backup {
     private static let log = Logger(subsystem: AppInfo.bundleID, category: "backup")
     private static let folderName = "\(AppInfo.name) Backup"
     /// Belong to this Mac, not to you.
-    private static let machineKeys: Set<String> = [Prefs.Key.microphone, Prefs.Key.didOnboard, Prefs.Key.paused]
+    private static let machineKeys: Set<String> = [Prefs.Key.microphone, Prefs.Key.didOnboard, Prefs.Key.paused,
+                                                   Prefs.Key.meetingsFolder]
 
     static var suggestedName: String {
         "\(AppInfo.name) Backup \(Date.now.formatted(.iso8601.year().month().day())).zip"

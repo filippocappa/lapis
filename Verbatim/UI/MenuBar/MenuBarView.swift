@@ -132,6 +132,9 @@ private struct MeetingRow: View {
                 Image(systemName: "video").foregroundStyle(.secondary)
                 Text("Meeting notes").font(.callout)
                 Spacer()
+                Button("In Person") { meetings.startInPerson() }
+                    .buttonStyle(.glass).controlSize(.small)
+                    .help("A meeting in the room: only the mic, and the voices told apart at the end")
                 Button("Take Notes") { meetings.start() }
                     .buttonStyle(.glass).controlSize(.small)
             }

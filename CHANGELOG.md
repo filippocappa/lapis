@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 27 November 2026, no more waiting on a slow Groq, meetings in the room, pick the notes folder
+
+- **A slow Groq no longer means a 25-second wait.** With English and Italian, when Groq didn't answer in time a third request went out with a 20 s timeout before the Mac took over. Now, if Groq hasn't answered after 1.5 s, the speech model on the Mac starts too and the first one done wins; the local model loads while you talk so it's ready. Cleanup works the same way: Apple's model joins after about a second, and past a short deadline the text goes in as Whisper wrote it.
+- **One failed piece doesn't hand the whole dictation to the Mac.** In a long dictation, a piece sent while you talk can fail. The whole clip now goes to Groq again (the Mac racing it), and cleanup still tries Groq, where before Apple Intelligence took 11 s to clean up 36 s of talk.
+- **In Person.** Notes for a meeting in the room, heard through the mic, with the voices told apart at the end. In the menu bar, or hold Take Notes in Meetings. Named after the Calendar event that's on, when Names from Calendar is on.
+- **Pick the notes folder** in Settings → Meetings, and move the meetings already saved there. Unset, it's Documents → Verbatim Meetings again; this Mac keeps `~/Obsidian/Meetings`.
+
 ## 23 November 2026, a crash after dictating
 
 - **Fixed a crash after dictating.** If the text field got shorter right after the paste (the message was sent with Enter, or the app cleared the field), Verbatim could quit a second or two later. It happened on 22 November at 17:16.

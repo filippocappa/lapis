@@ -30,6 +30,7 @@ enum Prefs {
         static let meetingAutoStart = "meetingAutoStart" // take notes as soon as a call starts, without asking
         static let liveWords = "liveWords"               // show what's heard in the pill while you talk (Parakeet)
         static let rememberVoices = "rememberVoices"     // name voices met in earlier meetings (VoiceBook)
+        static let meetingsFolder = "meetingsFolder"     // where meeting notes are written; unset is Documents/Verbatim Meetings
     }
 
     static let defaultCleanupModel = "qwen/qwen3.8-27b"

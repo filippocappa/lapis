@@ -18,18 +18,28 @@ enum MeetingCalendar {
         }
     }
 
-    /// Names of the other people in the event that's on now (or starts within 10 minutes), without you.
-    /// Empty when it's off, not allowed, or there's no event with people in it.
-    static func attendees(at date: Date = Date()) -> [String] {
-        guard Prefs.meetingCalendar, allowed else { return [] }
+    /// The event that's on now (or starts within 10 minutes); with `people`, only one with people invited.
+    /// Several at once: the one that started closest to now.
+    private static func event(at date: Date, people: Bool) -> EKEvent? {
+        guard Prefs.meetingCalendar, allowed else { return nil }
         let predicate = store.predicateForEvents(withStart: date.addingTimeInterval(-3 * 3600),
                                                  end: date.addingTimeInterval(600), calendars: nil)
         let events = store.events(matching: predicate).filter {
-            !$0.isAllDay && $0.hasAttendees && $0.startDate <= date.addingTimeInterval(600) && $0.endDate > date
+            !$0.isAllDay && (!people || $0.hasAttendees) && $0.startDate <= date.addingTimeInterval(600) && $0.endDate > date
         }
-        // Several at once: the one that started closest to now.
-        guard let event = events.min(by: { abs($0.startDate.timeIntervalSince(date)) < abs($1.startDate.timeIntervalSince(date)) })
-        else { return [] }
+        return events.min(by: { abs($0.startDate.timeIntervalSince(date)) < abs($1.startDate.timeIntervalSince(date)) })
+    }
+
+    /// The name of the event that's on now, for a meeting with no call window to take a title from.
+    static func title(at date: Date = Date()) -> String? {
+        guard let t = event(at: date, people: false)?.title?.trimmingCharacters(in: .whitespaces), !t.isEmpty else { return nil }
+        return t
+    }
+
+    /// Names of the other people in the event that's on now (or starts within 10 minutes), without you.
+    /// Empty when it's off, not allowed, or there's no event with people in it.
+    static func attendees(at date: Date = Date()) -> [String] {
+        guard let event = event(at: date, people: true) else { return [] }
         var names: [String] = []
         for p in (event.attendees ?? []) + [event.organizer].compactMap({ $0 }) where !p.isCurrentUser {
             guard let name = p.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
