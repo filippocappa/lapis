@@ -97,8 +97,13 @@ final class MeetingController {
         self.you = you
         let startDate = Date()
         state = .recording(call, started: startDate)
-        let notes = MeetingNotes(title: call.title, bundleID: call.app.bundleID, service: call.service, started: startDate,
-                                 people: MeetingCalendar.attendees(at: startDate))
+        // The calendar event that's on names the notes ("Weekly with Marco", not "Zoom call"). Not a phone call:
+        // one that comes in during a meeting isn't that meeting.
+        let phone = call.app == MeetingWatcher.phone
+        let title = phone ? call.title : MeetingCalendar.title(at: startDate) ?? call.title
+        let notes = MeetingNotes(title: title,
+                                 bundleID: call.app.bundleID, service: call.service, started: startDate,
+                                 people: phone ? [] : MeetingCalendar.attendees(at: startDate))
         self.notes = notes
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
@@ -119,7 +124,7 @@ final class MeetingController {
         }
         if call.service == "meet.google.com" { readCaptions(call, started: startDate) }
         log.notice("taking notes: \(them.tapped.joined(separator: ", "), privacy: .public)")
-        DictationController.shared.showMeeting(.started(title: call.title))
+        DictationController.shared.showMeeting(.started(title: title))
         watchHearing(them)
         elapsed = 0
         let started = Date()

@@ -17,7 +17,7 @@ final class MeetingWatcher {
         /// Only counts while the app itself is open (FaceTime shares its call service with Safari).
         var needsAppOpen = false
         /// Processes that aren't only this app's. avconferenced also carries iPhone calls answered on the Mac,
-        /// so on its own it only counts when a window shows a call (Meet, Zoom… in Safari).
+        /// so on its own it only counts when a window shows a call (Meet, Zoom… in Safari); otherwise it's a phone call.
         var shared: [String] = []
     }
 
@@ -56,6 +56,10 @@ final class MeetingWatcher {
         App(name: "Safari", bundleID: "com.apple.Safari", prefixes: ["com.apple.Safari", "com.apple.WebKit.GPU", "com.apple.avconferenced"], isBrowser: true,
             shared: ["com.apple.avconferenced"]),
     ]
+
+    /// An iPhone call answered on the Mac. Its sound and mic go through avconferenced, which nothing else claims
+    /// unless a call window is open (FaceTime, Meet in Safari).
+    static let phone = App(name: "Phone", bundleID: "com.apple.mobilephone", prefixes: ["com.apple.avconferenced"], isBrowser: false)
 
     /// Browser window titles that mean a call, and the name to show for it.
     private static let webCalls: [(match: String, name: String, domain: String)] = [
@@ -109,6 +113,9 @@ final class MeetingWatcher {
         if let app = apps.first(where: { !$0.isBrowser }) { return Call(app: app, title: "\(app.name) call") }
         for app in apps {
             if let web = Self.webCall(app) { return Call(app: app, title: "\(web.name) in \(app.name)", service: web.domain) }
+        }
+        if busy.contains(where: { p in Self.phone.prefixes.contains { p.bundleID.hasPrefix($0) } }) {
+            return Call(app: Self.phone, title: "Phone call")
         }
         if let app = apps.first { return Call(app: app, title: "Call in \(app.name)") }
         return nil
