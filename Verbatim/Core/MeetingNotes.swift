@@ -91,7 +91,7 @@ final class MeetingNotes {
     /// How long the recording is; for a call it's worked out from when the notes were last written.
     private let length: Double?
     /// Where the meeting is, from the Calendar event ("Via Roma 1, Torino", "Room 4").
-    private let location: String?
+    private(set) var location: String?
 
     init(title: String, bundleID: String, service: String?, started: Date, people: [String] = [], length: Double? = nil,
          location: String? = nil) {
@@ -525,6 +525,12 @@ final class MeetingNotes {
 
     private func plainTranscript() -> String {
         paragraphs.map { "[\(stamp($0.at))] \($0.label): \($0.text)" }.joined(separator: "\n")
+    }
+
+    /// Where the meeting is, found after it started (this Mac's place, when Calendar had none).
+    func place(_ location: String) {
+        self.location = location
+        write(recap: nil)
     }
 
     private var recapText: String?

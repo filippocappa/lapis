@@ -106,6 +106,7 @@ final class MeetingController {
                                  people: phone ? [] : MeetingCalendar.attendees(at: startDate),
                                  location: phone ? nil : MeetingCalendar.location(at: startDate))
         self.notes = notes
+        findPlace(notes)
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
         callAudio = CallAudio()
@@ -137,6 +138,12 @@ final class MeetingController {
         }
     }
 
+    /// No place in the Calendar event: where this Mac is, when that's on.
+    private func findPlace(_ notes: MeetingNotes) {
+        guard notes.location == nil, Prefs.meetingLocation else { return }
+        Task { if let place = await MeetingPlace.shared.current() { notes.place(place) } }
+    }
+
     /// Notes for a meeting in the room, not on this Mac: a talk, a meeting at the office. Only the mic is heard,
     /// and the voices are told apart at the end (Person 1, Person 2…, or the names of voices met before),
     /// the same way as a recording dropped on Meetings.
@@ -165,6 +172,7 @@ final class MeetingController {
                                  people: MeetingCalendar.attendees(at: startDate),
                                  location: MeetingCalendar.location(at: startDate))
         self.notes = notes
+        findPlace(notes)
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
         callAudio = CallAudio()

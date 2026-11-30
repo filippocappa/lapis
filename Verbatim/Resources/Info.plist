@@ -24,6 +24,10 @@
     <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>$(APP_DISPLAY_NAME) listens to your meeting app, only when you choose to take notes, to write the transcript and recap.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Saves where a meeting was in its notes, when the Calendar event doesn't say.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Saves where a meeting was in its notes, when the Calendar event doesn't say.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Reads who's invited to a call, so their names are spelled right in your meeting notes.</string>
     <key>NSAppTransportSecurity</key>

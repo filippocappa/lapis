@@ -740,6 +740,8 @@ private struct KeyField: View {
 
 private struct MeetingSettings: View {
     @AppStorage(Prefs.Key.meetingCalendar) private var calendar = false
+    @AppStorage(Prefs.Key.meetingLocation) private var place = false
+    @State private var placeDenied = false
     @AppStorage(Prefs.Key.meetingOffer) private var offer = true
     @AppStorage(Prefs.Key.meetingAutoStart) private var autoStart = false
     @AppStorage(Prefs.Key.rememberVoices) private var rememberVoices = true
@@ -802,6 +804,22 @@ private struct MeetingSettings: View {
                                 let ok = await MeetingCalendar.requestAccess()
                                 calendarDenied = !ok
                                 if !ok { calendar = false }
+                            }
+                        }
+                }
+            }
+
+            SettingsGroup(title: "Place") {
+                SettingsRow(symbol: "location", title: "Where you are",
+                            detail: placeDenied ? "Location access is off. Turn it on in System Settings → Privacy & Security → Location Services."
+                                : "When the Calendar event doesn't say where, the notes keep where this Mac was: “Via Roma 1, Torino”.") {
+                    Switch(isOn: $place)
+                        .onChange(of: place) { _, on in
+                            guard on else { return }
+                            Task {
+                                let ok = await MeetingPlace.shared.requestAccess()
+                                placeDenied = !ok
+                                if !ok { place = false }
                             }
                         }
                 }
