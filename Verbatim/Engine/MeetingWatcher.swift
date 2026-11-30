@@ -16,6 +16,9 @@ final class MeetingWatcher {
         let isBrowser: Bool
         /// Only counts while the app itself is open (FaceTime shares its call service with Safari).
         var needsAppOpen = false
+        /// Processes that aren't only this app's. avconferenced also carries iPhone calls answered on the Mac,
+        /// so on its own it only counts when a window shows a call (Meet, Zoom… in Safari).
+        var shared: [String] = []
     }
 
     /// The call going on right now: which app, and what it looks like ("Google Meet" in Chrome).
@@ -50,7 +53,8 @@ final class MeetingWatcher {
         App(name: "Brave", bundleID: "com.brave.Browser", prefixes: ["com.brave.Browser"], isBrowser: true),
         App(name: "Firefox", bundleID: "org.mozilla.firefox", prefixes: ["org.mozilla"], isBrowser: true),
         // Safari's sound and mic go through WebKit's shared helper.
-        App(name: "Safari", bundleID: "com.apple.Safari", prefixes: ["com.apple.Safari", "com.apple.WebKit.GPU", "com.apple.avconferenced"], isBrowser: true),
+        App(name: "Safari", bundleID: "com.apple.Safari", prefixes: ["com.apple.Safari", "com.apple.WebKit.GPU", "com.apple.avconferenced"], isBrowser: true,
+            shared: ["com.apple.avconferenced"]),
     ]
 
     /// Browser window titles that mean a call, and the name to show for it.
@@ -94,8 +98,12 @@ final class MeetingWatcher {
         }
         #endif
         let apps = Self.apps.filter { app in
-            busy.contains { p in app.prefixes.contains { p.bundleID.hasPrefix($0) } }
-                && (!app.needsAppOpen || !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty)
+            func using(_ prefixes: [String]) -> Bool { busy.contains { p in prefixes.contains { p.bundleID.hasPrefix($0) } } }
+            guard using(app.prefixes),
+                  !app.needsAppOpen || !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty
+            else { return false }
+            // Only a shared process on the mic (an iPhone call, say): a call only if a window shows one.
+            return app.shared.isEmpty || using(app.prefixes.filter { !app.shared.contains($0) }) || Self.webCall(app) != nil
         }
         // A dedicated call app wins over a browser that happens to use the mic.
         if let app = apps.first(where: { !$0.isBrowser }) { return Call(app: app, title: "\(app.name) call") }
