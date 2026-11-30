@@ -36,6 +36,23 @@ enum MeetingCalendar {
         return t
     }
 
+    /// Where the event that's on now is, without any call link ("Via Roma 1, Torino"). nil when it's only a link.
+    static func location(at date: Date = Date()) -> String? {
+        event(at: date, people: false).flatMap(place)
+    }
+
+    /// An event's location as a place: call links taken out.
+    fileprivate static func place(_ e: EKEvent) -> String? {
+        guard var text = e.location, !text.isEmpty else { return nil }
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            for m in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+                if let r = Range(m.range, in: text) { text.removeSubrange(r) }
+            }
+        }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;·-")))
+        return t.isEmpty ? nil : t
+    }
+
     /// Names of the other people in the event that's on now (or starts within 10 minutes), without you.
     /// Empty when it's off, not allowed, or there's no event with people in it.
     static func attendees(at date: Date = Date()) -> [String] {
@@ -60,6 +77,8 @@ enum MeetingCalendar {
         let link: URL?
         /// The call service's domain, for its logo.
         let service: String?
+        /// Where it is, when it's somewhere ("Via Roma 1, Torino").
+        var location: String? = nil
     }
 
     /// Hosts of call links, and the service each one is.
@@ -84,7 +103,8 @@ enum MeetingCalendar {
                 let title = e.title?.trimmingCharacters(in: .whitespaces)
                 return Upcoming(id: "\(e.eventIdentifier ?? "") \(e.startDate.timeIntervalSince1970)",
                                 title: title?.isEmpty == false ? title! : "Meeting",
-                                start: e.startDate, end: e.endDate, link: call?.url, service: call?.service)
+                                start: e.startDate, end: e.endDate, link: call?.url, service: call?.service,
+                                location: place(e))
             }
     }
 

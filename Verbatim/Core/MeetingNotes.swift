@@ -90,10 +90,14 @@ final class MeetingNotes {
     static let inPersonService = "in-person"
     /// How long the recording is; for a call it's worked out from when the notes were last written.
     private let length: Double?
+    /// Where the meeting is, from the Calendar event ("Via Roma 1, Torino", "Room 4").
+    private let location: String?
 
-    init(title: String, bundleID: String, service: String?, started: Date, people: [String] = [], length: Double? = nil) {
+    init(title: String, bundleID: String, service: String?, started: Date, people: [String] = [], length: Double? = nil,
+         location: String? = nil) {
         self.title = title
         self.length = length
+        self.location = location
         invited = people
         var names = people
         for w in Vocabulary.all().map(\.word) where !names.contains(w) { names.append(w) }
@@ -528,7 +532,7 @@ final class MeetingNotes {
     private func write(recap: String?) {
         if let recap { recapText = recap }
         let when = started.formatted(date: .complete, time: .shortened)
-        var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(length.map { " length=\(Int($0))" } ?? "") -->\n\n\(when)\n\n"
+        var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "") -->\n\n\(when)\n\n"
         md += "## Recap\n\n" + (recapText ?? "_Written when the call ends._") + "\n\n"
         md += "## Transcript\n\n"
         md += paragraphs.map { "**\(stamp($0.at)) \($0.label):** \($0.text)" }.joined(separator: "\n\n")

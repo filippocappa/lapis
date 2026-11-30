@@ -103,7 +103,8 @@ final class MeetingController {
         let title = phone ? call.title : MeetingCalendar.title(at: startDate) ?? call.title
         let notes = MeetingNotes(title: title,
                                  bundleID: call.app.bundleID, service: call.service, started: startDate,
-                                 people: phone ? [] : MeetingCalendar.attendees(at: startDate))
+                                 people: phone ? [] : MeetingCalendar.attendees(at: startDate),
+                                 location: phone ? nil : MeetingCalendar.location(at: startDate))
         self.notes = notes
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
@@ -161,7 +162,8 @@ final class MeetingController {
         let title = MeetingCalendar.title(at: startDate) ?? "In person"
         let notes = MeetingNotes(title: title, bundleID: "",
                                  service: MeetingNotes.inPersonService, started: startDate,
-                                 people: MeetingCalendar.attendees(at: startDate))
+                                 people: MeetingCalendar.attendees(at: startDate),
+                                 location: MeetingCalendar.location(at: startDate))
         self.notes = notes
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []

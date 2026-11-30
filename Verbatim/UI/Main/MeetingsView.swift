@@ -11,8 +11,16 @@ struct MeetingFile: Identifiable, Equatable {
     let service: String?
     /// Length, from the last line's time.
     let length: String?
+    /// Where it was, from the Calendar event.
+    let location: String?
+    /// The recap's first point, for the list.
+    let gist: String?
+    let actionItems: Int
     let text: String
     var id: URL { url }
+
+    /// The meta line keeps each field free of spaces.
+    static func encode(_ s: String) -> String? { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }
 
     init?(url: URL) {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
@@ -31,6 +39,14 @@ struct MeetingFile: Identifiable, Equatable {
         // A recording says how long it is. A call: from start to the file's last write (the recap, just after it ends).
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? started
         let minutes = Int((field("length").flatMap(Double.init) ?? modified.timeIntervalSince(started)) / 60)
+        location = field("location").flatMap { $0.removingPercentEncoding }
+        let recap = lines.drop { !$0.hasPrefix("## Recap") }.prefix { !$0.hasPrefix("## Transcript") }
+        actionItems = recap.filter { $0.hasPrefix("- [ ] ") || $0.lowercased().hasPrefix("- [x] ") }.count
+        let first = recap.first { ($0.hasPrefix("- ") && !$0.hasPrefix("- [")) || ($0.hasPrefix("_") && $0.hasSuffix("_")) }
+        gist = first.map { l in
+            let s = l.hasPrefix("- ") ? String(l.dropFirst(2)) : String(l.dropFirst().dropLast())
+            return s.replacingOccurrences(of: "**", with: "")
+        }
         length = started == .distantPast ? nil : minutes < 1 ? "under a minute" : minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
     }
 
@@ -54,6 +70,9 @@ final class MeetingLink {
 }
 
 extension MeetingCalendar.Upcoming {
+    /// "Zoom", "Google Meet"…, from the link.
+    var serviceName: String? { service.flatMap { MeetingIcon.names[$0] } }
+
     /// "Today 18:00–19:00", "Now, until 19:00", "Thu 3 Dec 10:00–11:00".
     var when: String {
         let cal = Calendar.current
@@ -89,7 +108,8 @@ func turnOnCalendar() {
 
 struct MeetingsView: View {
     @State private var meetings: [MeetingFile] = []
-    @State private var selection: URL?
+    /// The meeting open full page; nil shows the list.
+    @State private var open: URL?
     @State private var search = ""
     @State private var confirmDelete: MeetingFile?
     @State private var asking = false
@@ -111,11 +131,11 @@ struct MeetingsView: View {
         return out
     }
 
-    private var selected: MeetingFile? { meetings.first { $0.url == selection } ?? filtered.first }
+    private var opened: MeetingFile? { open.flatMap { u in meetings.first { $0.url == u } } }
 
     var body: some View {
         Group {
-            if meetings.isEmpty {
+            if meetings.isEmpty && upcoming.isEmpty {
                 ContentUnavailableView {
                     Label("No meetings yet", systemImage: "video")
                 } description: {
@@ -128,48 +148,23 @@ struct MeetingsView: View {
                     }
                     .buttonStyle(.glass)
                 }
+            } else if let m = opened {
+                MeetingDetail(meeting: m, live: isLive(m), note: note(m), changed: reload, trash: { confirmDelete = m })
+                    .id(m.url)
             } else {
-                HStack(spacing: 0) {
-                    List(selection: $selection) {
-                        if search.isEmpty {
-                            Section("Upcoming") {
-                                if !calendarOn || !MeetingCalendar.allowed {
-                                    Button("Show meetings from Calendar") { turnOnCalendar() }
-                                        .buttonStyle(.glass).controlSize(.small)
-                                        .padding(.vertical, 4)
-                                } else if upcoming.isEmpty {
-                                    Text("Nothing in the next week").font(.caption).foregroundStyle(.secondary)
-                                } else {
-                                    ForEach(upcoming.prefix(5)) { UpcomingRow(event: $0) }
-                                }
-                            }
-                        }
-                        ForEach(sections, id: \.day) { section in
-                            Section(header(section.day)) {
-                                ForEach(section.items) { m in
-                                    MeetingRow(meeting: m, live: isLive(m), note: note(m)).tag(m.url)
-                                        .contextMenu {
-                                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.url]) }
-                                            Divider()
-                                            Button("Move to Trash", role: .destructive) { confirmDelete = m }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                    .frame(width: 280)
-                    Divider()
-                    if let m = selected {
-                        MeetingDetail(meeting: m, live: isLive(m), note: note(m)) { reload() }
-                    } else {
-                        ContentUnavailableView.search(text: search)
-                    }
-                }
+                feed
             }
         }
         .navigationTitle("Meetings")
         .searchable(text: $search, placement: .toolbar, prompt: "Search meetings")
         .toolbar {
+            if opened != nil {
+                ToolbarItem(placement: .navigation) {
+                    Button { open = nil } label: { Label("Back", systemImage: "chevron.left") }
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("Back to all meetings")
+                }
+            }
             ToolbarItem {
                 if controller.isRecording {
                     Button { controller.stop() } label: { Label("Stop Notes", systemImage: "stop.circle") }
@@ -213,19 +208,23 @@ struct MeetingsView: View {
                 try? await Task.sleep(for: .seconds(3))
             }
         }
-        .onChange(of: controller.lastFile) { _, new in if let new { selection = new } }
         .onChange(of: MeetingLink.shared.url, initial: true) { _, new in
             guard let new else { return }
             search = ""
             reload()
-            selection = new
+            open = new
             MeetingLink.shared.url = nil
         }
-        .onChange(of: importer.file) { _, new in if let new { reload(); selection = new } }
+        .onChange(of: importer.file) { _, new in if let new { reload(); open = new } }
+        #if DEBUG
+        // -openMeeting <path> opens one meeting at launch, for checking the page.
+        .onAppear { if let path = UserDefaults.standard.string(forKey: "openMeeting") { open = URL(fileURLWithPath: path) } }
+        #endif
+        .onChange(of: search) { _, new in if !new.isEmpty { open = nil } }
         .sheet(isPresented: $asking) {
             MeetingAskView { m in
                 search = ""
-                selection = m.url
+                open = m.url
                 asking = false
             }
         }
@@ -236,6 +235,65 @@ struct MeetingsView: View {
         .alert(importer.lastError ?? "", isPresented: Binding(
             get: { importer.lastError != nil }, set: { if !$0 { importer.lastError = nil } })) {
             Button("OK") {}
+        }
+    }
+
+    // MARK: Feed
+
+    private var feed: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if search.isEmpty {
+                    if !calendarOn || !MeetingCalendar.allowed {
+                        HStack(spacing: 10) {
+                            Image(systemName: "calendar").foregroundStyle(.secondary)
+                            Text("See your next meetings here, with Join.").foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Show Meetings from Calendar") { turnOnCalendar() }.buttonStyle(.glass)
+                        }
+                        .padding(14)
+                        .boxed()
+                    } else if let next = upcoming.first {
+                        UpNext(event: next, recording: controller.isRecording, elapsed: controller.elapsed)
+                        let later = upcoming.dropFirst().prefix(4)
+                        if !later.isEmpty {
+                            VStack(spacing: 0) {
+                                ForEach(Array(later.enumerated()), id: \.element.id) { i, e in
+                                    if i > 0 { Divider().padding(.leading, 46) }
+                                    LaterRow(event: e)
+                                }
+                            }
+                            .boxed()
+                            .padding(.top, 10)
+                        }
+                    }
+                }
+                ForEach(sections, id: \.day) { section in
+                    Text(header(section.day))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.top, 26).padding(.bottom, 8).padding(.leading, 4)
+                    VStack(spacing: 0) {
+                        ForEach(Array(section.items.enumerated()), id: \.element.id) { i, m in
+                            if i > 0 { Divider().padding(.leading, 58) }
+                            MeetingCard(meeting: m, live: isLive(m), note: note(m)) { open = m.url }
+                                .contextMenu {
+                                    Button("Open in Editor") { NSWorkspace.shared.open(m.url) }
+                                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.url]) }
+                                    Divider()
+                                    Button("Move to Trash", role: .destructive) { confirmDelete = m }
+                                }
+                        }
+                    }
+                    .boxed()
+                }
+                if !search.isEmpty && filtered.isEmpty {
+                    ContentUnavailableView.search(text: search).padding(.top, 40)
+                }
+            }
+            .frame(maxWidth: 640)
+            .padding(.horizontal, 32)
+            .padding(.vertical, 24)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -251,7 +309,7 @@ struct MeetingsView: View {
         if next != upcoming { upcoming = next }
         let fresh = MeetingFile.all()
         if fresh != meetings { meetings = fresh }
-        if selection == nil || !meetings.contains(where: { $0.url == selection }) { selection = meetings.first?.url }
+        if let o = open, !meetings.contains(where: { $0.url == o }) { open = nil }
     }
 
     private func header(_ day: Date) -> String {
@@ -262,75 +320,206 @@ struct MeetingsView: View {
     }
 }
 
-/// A meeting from Calendar still to come, with Join when it has a call link.
-private struct UpcomingRow: View {
-    let event: MeetingCalendar.Upcoming
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Group {
-                if let service = event.service, let logo = ServiceLogos.shared.image(service) {
-                    Image(nsImage: logo).resizable().frame(width: 20, height: 20).clipShape(.rect(cornerRadius: 5))
-                } else {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 20, height: 20)
-                        .background(.quaternary, in: .rect(cornerRadius: 5))
-                }
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(event.title).lineLimit(1)
-                Text(event.when).font(.caption).foregroundStyle(event.start <= Date() ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-            }
-            Spacer(minLength: 4)
-            if event.link != nil {
-                Button("Join") { event.join() }
-                    .buttonStyle(.glass).controlSize(.small)
-                    .help(event.link?.absoluteString ?? "")
-            }
-        }
-        .padding(.vertical, 4)
+private extension View {
+    /// A rounded panel on the page, for a group of rows or a part of the recap.
+    func boxed(_ radius: CGFloat = 14) -> some View {
+        background(.fill.quinary, in: .rect(cornerRadius: radius))
+            .clipShape(.rect(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(.separator.opacity(0.6)))
     }
 }
 
-private struct MeetingRow: View {
+/// The app or service a meeting was in: the app's own icon (Zoom, not zoom.us's favicon), a service's logo,
+/// or a symbol for a recording, a meeting in the room or a calendar event with no call.
+struct MeetingIcon: View {
+    let bundleID: String?
+    let service: String?
+    var size: CGFloat = 28
+
+    /// Call services that have a Mac app, to show its icon when it's installed.
+    static let apps = ["zoom.us": "us.zoom.xos", "teams.microsoft.com": "com.microsoft.teams2", "webex.com": "Cisco-Systems.Spark"]
+    static let names = ["zoom.us": "Zoom", "meet.google.com": "Google Meet", "teams.microsoft.com": "Teams",
+                        "webex.com": "Webex", "whereby.com": "Whereby", "meet.jit.si": "Jitsi"]
+
+    var body: some View {
+        if service == MeetingNotes.recordingService || service == MeetingNotes.inPersonService {
+            symbol(service == MeetingNotes.inPersonService ? "person.2.fill" : "waveform")
+        } else if let service, let app = Self.apps[service], NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) != nil {
+            AppIconView(bundleID: app, size: size)
+        } else if let service, let logo = ServiceLogos.shared.image(service) {
+            Image(nsImage: logo).resizable().interpolation(.high).frame(width: size * 0.8, height: size * 0.8)
+                .clipShape(.rect(cornerRadius: size * 0.18)).frame(width: size, height: size)
+        } else if let bundleID, !bundleID.isEmpty {
+            AppIconView(bundleID: bundleID, size: size)
+        } else {
+            symbol("calendar")
+        }
+    }
+
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: size * 0.82, height: size * 0.82)
+            .background(.quaternary, in: .rect(cornerRadius: size * 0.2))
+            .frame(width: size, height: size)
+    }
+}
+
+/// The next meeting in Calendar, big, with a countdown and Join.
+private struct UpNext: View {
+    let event: MeetingCalendar.Upcoming
+    let recording: Bool
+    let elapsed: Int
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { ctx in
+            let now = ctx.date
+            VStack(alignment: .leading, spacing: 14) {
+                status(now)
+                HStack(spacing: 16) {
+                    MeetingIcon(bundleID: nil, service: event.service, size: 56)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(event.title).font(.heroTitle).lineLimit(2)
+                        Text(subtitle(now)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                    if event.link != nil {
+                        Button { event.join() } label: { Text("Join").padding(.horizontal, 10) }
+                            .buttonStyle(.glassProminent).controlSize(.extraLarge).tint(.blue)
+                            .help(event.link?.absoluteString ?? "")
+                    }
+                }
+            }
+            .padding(20)
+            .boxed(18)
+        }
+    }
+
+    @ViewBuilder private func status(_ now: Date) -> some View {
+        let minutes = Int(event.start.timeIntervalSince(now) / 60)
+        Group {
+            if event.start <= now {
+                HStack(spacing: 6) {
+                    Circle().fill(.red).frame(width: 7, height: 7)
+                    Text("Now, until \(event.end.shortTime)").foregroundStyle(.red)
+                }
+            } else if minutes < 10 {
+                Text(minutes < 1 ? "Starts now" : "Starts in \(minutes) min").foregroundStyle(Color.accentColor)
+            } else {
+                Text("Up next · \(countdown(now))").foregroundStyle(.secondary)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+    }
+
+    private func countdown(_ now: Date) -> String {
+        let minutes = Int(event.start.timeIntervalSince(now) / 60)
+        let cal = Calendar.current
+        if minutes < 60 { return "in \(minutes) min" }
+        if minutes < 24 * 60 { return "in \(minutes / 60) h" }
+        if cal.isDateInTomorrow(event.start) { return "tomorrow" }
+        return event.start.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+
+    private func subtitle(_ now: Date) -> String {
+        if recording && event.start <= now { return "Taking notes · \(max(1, elapsed / 60)) min" }
+        return ([event.when, event.serviceName, event.location].compactMap { $0 }).joined(separator: " · ")
+    }
+}
+
+/// A meeting later on, small.
+private struct LaterRow: View {
+    let event: MeetingCalendar.Upcoming
+
+    var body: some View {
+        HStack(spacing: 12) {
+            MeetingIcon(bundleID: nil, service: event.service, size: 22)
+            Text(event.title).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(event.when).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            if event.link != nil {
+                Button("Join") { event.join() }.buttonStyle(.glass).controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+}
+
+/// A past meeting in the list: what it was, when, and the recap's first point.
+private struct MeetingCard: View {
     let meeting: MeetingFile
     let live: Bool
     var note: String?
+    let open: () -> Void
+    @State private var hover = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Group {
-                if meeting.service == MeetingNotes.recordingService || meeting.service == MeetingNotes.inPersonService {
-                    Image(systemName: meeting.service == MeetingNotes.inPersonService ? "person.2.fill" : "waveform")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 20, height: 20)
-                        .background(.quaternary, in: .rect(cornerRadius: 5))
-                } else if let service = meeting.service, let logo = ServiceLogos.shared.image(service) {
-                    Image(nsImage: logo).resizable().frame(width: 20, height: 20).clipShape(.rect(cornerRadius: 5))
-                } else {
-                    AppIconView(bundleID: meeting.bundleID, size: 20)
-                }
-            }
-            .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(meeting.title).lineLimit(1)
-                HStack(spacing: 5) {
-                    if let note {
-                        ProgressView().controlSize(.mini)
-                        Text(note)
-                    } else if live {
-                        Circle().fill(.red).frame(width: 6, height: 6)
-                        Text("Taking notes")
-                    } else {
-                        Text(meeting.started.shortTime)
-                        if let l = meeting.length { Text("· \(l)") }
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 14) {
+                MeetingIcon(bundleID: meeting.bundleID, service: meeting.service, size: 30)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(meeting.title).font(.body.weight(.semibold)).lineLimit(1)
+                    HStack(spacing: 5) {
+                        if let note {
+                            ProgressView().controlSize(.mini)
+                            Text(note)
+                        } else if live {
+                            Circle().fill(.red).frame(width: 6, height: 6)
+                            Text("Taking notes")
+                        } else {
+                            Text(meta)
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    if let gist = meeting.gist, !live {
+                        Text(gist).font(.callout).foregroundStyle(.secondary).lineLimit(2).padding(.top, 2)
                     }
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .background(hover ? AnyShapeStyle(.fill.quaternary) : AnyShapeStyle(.clear))
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 4)
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+
+    private var meta: String {
+        var parts = [meeting.started.shortTime]
+        if let l = meeting.length { parts.append(l) }
+        if meeting.actionItems > 0 { parts.append(meeting.actionItems == 1 ? "1 action item" : "\(meeting.actionItems) action items") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private extension Font {
+    /// The next meeting's title: the page titles' type, a size down.
+    static var heroTitle: Font {
+        UserDefaults.standard.bool(forKey: "sansTitles")
+            ? .system(size: 24, weight: .semibold)
+            : .system(size: 26, weight: .medium, design: .serif)
+    }
+}
+
+/// A speaker's initial in a circle: yours in the accent colour, everyone else grey.
+private struct SpeakerAvatar: View {
+    let name: String
+    var size: CGFloat = 28
+
+    private var initials: String {
+        if name.hasPrefix("Person "), let n = Int(name.dropFirst(7)) { return "\(n)" }
+        let words = name.split(separator: " ").prefix(2)
+        return words.compactMap(\.first).map(String.init).joined().uppercased()
+    }
+
+    var body: some View {
+        Text(initials)
+            .font(.system(size: size * (initials.count > 1 ? 0.36 : 0.44), weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(name == "You" ? Color.blue : Color(nsColor: .systemGray), in: .circle)
     }
 }
 
@@ -341,6 +530,9 @@ private struct MeetingDetail: View {
     let live: Bool
     var note: String?
     let changed: () -> Void
+    let trash: () -> Void
+    /// Where it was, from Calendar, for notes written before the location was saved in them.
+    @State private var foundLocation: String?
 
     private enum Block: Hashable {
         case section(String), heading(String), bullet(String), task(String, done: Bool, line: Int)
@@ -371,6 +563,45 @@ private struct MeetingDetail: View {
         return out
     }
 
+    /// The page in parts: the recap grouped under its headings, the transcript, and anything else as it is.
+    private enum Part {
+        case recap([Group]), transcript([Block]), plain(Block)
+    }
+
+    private struct Group {
+        var title: String?
+        var items: [Block] = []
+        var isPair: Bool {
+            guard let t = title?.lowercased() else { return false }
+            return t.contains("decision") || t.contains("question")
+        }
+    }
+
+    private var parts: [Part] {
+        var out: [Part] = []
+        for b in blocks {
+            if case let .section(s) = b {
+                let s = s.lowercased()
+                if s == "recap" { out.append(.recap([])); continue }
+                if s == "transcript" { out.append(.transcript([])); continue }
+                out.append(.plain(b)); continue
+            }
+            switch out.last {
+            case var .recap(groups)?:
+                if case let .heading(h) = b { groups.append(Group(title: h)) }
+                else if groups.isEmpty { groups.append(Group(title: nil, items: [b])) }
+                else { groups[groups.count - 1].items.append(b) }
+                out[out.count - 1] = .recap(groups)
+            case var .transcript(lines)?:
+                lines.append(b)
+                out[out.count - 1] = .transcript(lines)
+            default:
+                out.append(.plain(b))
+            }
+        }
+        return out
+    }
+
     /// Everyone in the transcript, in order of first line.
     private var speakers: [String] {
         var out: [String] = []
@@ -378,49 +609,210 @@ private struct MeetingDetail: View {
         return out
     }
 
+    /// How much each person spoke, by words, most first.
+    private var shares: [(name: String, share: Double)] {
+        var words: [String: Int] = [:]
+        for case let .line(_, s, t, _) in blocks { words[s, default: 0] += t.split(separator: " ").count }
+        let total = Double(words.values.reduce(0, +))
+        guard total > 0 else { return [] }
+        return words.map { ($0.key, Double($0.value) / total) }.sorted { $0.share > $1.share }
+    }
+
+    private var location: String? { meeting.location ?? foundLocation }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(meeting.title).font(.pageTitle)
-                    HStack(spacing: 6) {
-                        if let note {
-                            ProgressView().controlSize(.small)
-                            Text("\(note). The transcript fills in as it goes.")
-                        } else if live {
-                            Circle().fill(.red).frame(width: 7, height: 7)
-                            Text("Taking notes now. The transcript fills in as you talk.")
-                        } else {
-                            Text(meeting.started.formatted(date: .complete, time: .shortened))
-                            if let l = meeting.length { Text("·"); Text(l) }
-                        }
+                header
+                if shares.count > 1 { spoke.padding(.top, 16) }
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    switch part {
+                    case let .recap(groups): recap(groups)
+                    case let .transcript(lines): transcript(lines)
+                    case let .plain(b): view(b)
                     }
-                    .foregroundStyle(.secondary)
                 }
-                .padding(.bottom, 14)
-
-                HStack(spacing: 8) {
-                    Button("Copy Notes") { Paster.copy(MeetingExport.markdown(meeting)) }
-                    Menu("Export") {
-                        ForEach(MeetingExport.Format.allCases, id: \.self) { f in
-                            Button("\(f.rawValue)…") { MeetingExport.save(meeting, as: f) }
-                        }
-                    }
-                    .fixedSize()
-                    .disabled(live)
-                    Button("Open in Editor") { NSWorkspace.shared.open(meeting.url) }
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
-                }
-                .buttonStyle(.glass).controlSize(.small)
-                .padding(.bottom, 8)
-
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in view(b) }
             }
-            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: 720, alignment: .leading)
             .padding(.horizontal, 32)
             .padding(.vertical, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
             .textSelection(.enabled)
+        }
+        .task(id: meeting.url) {
+            if meeting.location == nil { foundLocation = MeetingCalendar.location(at: meeting.started.addingTimeInterval(60)) }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 14) {
+            MeetingIcon(bundleID: meeting.bundleID, service: meeting.service, size: 46)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(meeting.title).font(.pageTitle).lineLimit(2)
+                HStack(spacing: 6) {
+                    if let note {
+                        ProgressView().controlSize(.small)
+                        Text("\(note). The transcript fills in as it goes.")
+                    } else if live {
+                        Circle().fill(.red).frame(width: 7, height: 7)
+                        Text("Taking notes now. The transcript fills in as you talk.")
+                    } else {
+                        Text(meeting.started.formatted(date: .complete, time: .shortened))
+                        if let l = meeting.length { Text("·"); Text(l) }
+                    }
+                    if let location {
+                        Text("·")
+                        Label(location, systemImage: "mappin.and.ellipse").lineLimit(1)
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 8) {
+                Button("Copy Notes") { Paster.copy(MeetingExport.markdown(meeting)) }
+                Menu("Export") {
+                    ForEach(MeetingExport.Format.allCases, id: \.self) { f in
+                        Button("\(f.rawValue)…") { MeetingExport.save(meeting, as: f) }
+                    }
+                }
+                .fixedSize()
+                .disabled(live)
+                Menu {
+                    Button("Open in Editor") { NSWorkspace.shared.open(meeting.url) }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
+                    Divider()
+                    Button("Move to Trash", role: .destructive, action: trash)
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More")
+            }
+            .buttonStyle(.glass).controlSize(.small)
+            .padding(.top, 8)
+        }
+    }
+
+    /// A thin bar of who spoke how much, and the numbers under it.
+    private var spoke: some View {
+        let shares = shares
+        let greys = shares.filter { $0.name != "You" }.map(\.name)
+        func fill(_ name: String) -> Color {
+            name == "You" ? .blue : .primary.opacity(max(0.1, 0.45 - Double(greys.firstIndex(of: name) ?? 0) * 0.09))
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    ForEach(shares, id: \.name) { s in
+                        Capsule().fill(fill(s.name))
+                            .frame(width: max(2, (geo.size.width - CGFloat(shares.count - 1) * 2) * s.share))
+                    }
+                }
+            }
+            .frame(height: 4)
+            Text(shares.map { "\($0.name) \(Int(($0.share * 100).rounded()))%" }.joined(separator: " · "))
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Recap
+
+    @ViewBuilder private func recap(_ groups: [Group]) -> some View {
+        Text("Recap").font(.title3.weight(.semibold)).padding(.top, 28).padding(.bottom, 2)
+        ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
+            if !g.isPair { group(g) }
+        }
+        let pair = groups.filter { $0.isPair && !$0.items.isEmpty }
+        if !pair.isEmpty {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(Array(pair.enumerated()), id: \.offset) { _, g in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let t = g.title { heading(t).padding(.bottom, 6) }
+                        ForEach(Array(g.items.enumerated()), id: \.offset) { _, b in view(b) }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .boxed(12)
+                }
+            }
+            .padding(.top, 16)
+        }
+    }
+
+    @ViewBuilder private func group(_ g: Group) -> some View {
+        if let t = g.title { heading(t).padding(.top, 18).padding(.bottom, 6) }
+        let tasks = g.items.compactMap { b -> (String, Bool, Int)? in
+            if case let .task(t, done, line) = b { return (t, done, line) }
+            return nil
+        }
+        if !tasks.isEmpty && tasks.count == g.items.count {
+            VStack(spacing: 0) {
+                ForEach(Array(tasks.enumerated()), id: \.offset) { i, task in
+                    if i > 0 { Divider() }
+                    taskRow(task.0, done: task.1, line: task.2)
+                }
+            }
+            .boxed(12)
+        } else {
+            ForEach(Array(g.items.enumerated()), id: \.offset) { _, b in view(b) }
+        }
+    }
+
+    private func heading(_ t: String) -> some View {
+        let l = t.lowercased()
+        let icon = l.contains("summary") ? "text.alignleft"
+            : l.contains("decision") ? "checkmark.seal"
+            : l.contains("action") ? "checklist"
+            : l.contains("question") ? "questionmark.circle" : "number"
+        return Label(t, systemImage: icon)
+            .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+    }
+
+    /// "Paolo: Send the hoodie" → whose it is, and what.
+    private func owner(_ t: String) -> (who: String?, what: String) {
+        guard let r = t.range(of: ": ") else { return (nil, t) }
+        let who = t[..<r.lowerBound].replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespaces)
+        guard !who.isEmpty, who.count <= 30, who.split(separator: " ").count <= 3 else { return (nil, t) }
+        return (who, String(t[r.upperBound...]))
+    }
+
+    private func taskRow(_ t: String, done: Bool, line: Int) -> some View {
+        let o = owner(t)
+        return HStack(spacing: 10) {
+            Button { toggle(line) } label: {
+                Image(systemName: done ? "checkmark.square.fill" : "square").foregroundStyle(done ? .primary : .secondary)
+            }
+            .buttonStyle(.plain)
+            Text(inline(o.what)).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let who = o.who {
+                SpeakerAvatar(name: who, size: 22).help(who)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+    }
+
+    // MARK: Transcript
+
+    @ViewBuilder private func transcript(_ lines: [Block]) -> some View {
+        Text("Transcript").font(.title3.weight(.semibold)).padding(.top, 30).padding(.bottom, 4)
+        ForEach(Array(lines.enumerated()), id: \.offset) { i, b in
+            if case let .line(time, speaker, text, line) = b {
+                let continued: Bool = {
+                    guard i > 0, case let .line(_, prev, _, _) = lines[i - 1] else { return false }
+                    return prev == speaker
+                }()
+                TranscriptLine(time: time, speaker: speaker, text: text, speakers: speakers, editable: !live, continued: continued,
+                               rename: { rename(speaker, to: $0) },
+                               edit: { setLine(line, text: $0) },
+                               saidBy: { setSpeaker(line, time: time, to: $0) },
+                               delete: { removeLine(line) })
+            } else {
+                view(b)
+            }
         }
     }
 
@@ -429,7 +821,7 @@ private struct MeetingDetail: View {
         case let .section(t):
             Text(t).font(.title3.weight(.semibold)).padding(.top, 26).padding(.bottom, 8)
         case let .heading(t):
-            Text(t).font(.callout.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 14).padding(.bottom, 4)
+            heading(t).padding(.top, 14).padding(.bottom, 4)
         case let .bullet(t):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("•").foregroundStyle(.secondary)
@@ -437,20 +829,9 @@ private struct MeetingDetail: View {
             }
             .padding(.vertical, 2)
         case let .task(t, done, line):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Button { toggle(line) } label: {
-                    Image(systemName: done ? "checkmark.square.fill" : "square").foregroundStyle(done ? .primary : .secondary)
-                }
-                .buttonStyle(.plain)
-                Text(inline(t)).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
-            }
-            .padding(.vertical, 2)
-        case let .line(time, speaker, text, line):
-            TranscriptLine(time: time, speaker: speaker, text: text, speakers: speakers, editable: !live,
-                           rename: { rename(speaker, to: $0) },
-                           edit: { setLine(line, text: $0) },
-                           saidBy: { setSpeaker(line, time: time, to: $0) },
-                           delete: { removeLine(line) })
+            taskRow(t, done: done, line: line).padding(.horizontal, -14)
+        case .line:
+            EmptyView()
         case let .note(t):
             Text(t).foregroundStyle(.secondary).italic().padding(.vertical, 2)
         case let .text(t):
@@ -533,6 +914,8 @@ private struct TranscriptLine: View {
     let text: String
     let speakers: [String]
     let editable: Bool
+    /// The same person as the line before: no initial or name again.
+    var continued = false
     let rename: (String) -> Void
     let edit: (String) -> Void
     let saidBy: (String) -> Void
@@ -543,33 +926,47 @@ private struct TranscriptLine: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(time).font(.callout).monospacedDigit().foregroundStyle(.tertiary).frame(width: 44, alignment: .trailing)
-            SpeakerName(name: speaker, canRename: speaker != "You" && editable,
-                        others: speakers.filter { $0 != speaker && $0 != "You" }, rename: rename)
-                .frame(width: 76, alignment: .leading)
-            if editing {
-                TextField("What was said", text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .focused($focused)
-                    .onSubmit(save)
-                    .onExitCommand { editing = false }
-                    .onChange(of: focused) { if !focused && editing { save() } }
-                    .onAppear { focused = true }
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(.quaternary, in: .rect(cornerRadius: 6))
-                    .padding(.horizontal, -6).padding(.vertical, -3)
+        HStack(alignment: .top, spacing: 12) {
+            if continued {
+                Color.clear.frame(width: 28, height: 1)
             } else {
-                Text(text).frame(maxWidth: .infinity, alignment: .leading)
-                if editable {
-                    Button { start() } label: { Image(systemName: "pencil").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain)
-                        .help("Edit this line")
-                        .opacity(hover ? 1 : 0)
+                SpeakerAvatar(name: speaker).padding(.top, 2)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if !continued {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        SpeakerName(name: speaker, canRename: speaker != "You" && editable,
+                                    others: speakers.filter { $0 != speaker && $0 != "You" }, rename: rename)
+                        Text(time).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if editing {
+                        TextField("What was said", text: $draft, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .focused($focused)
+                            .onSubmit(save)
+                            .onExitCommand { editing = false }
+                            .onChange(of: focused) { if !focused && editing { save() } }
+                            .onAppear { focused = true }
+                            .padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(.quaternary, in: .rect(cornerRadius: 6))
+                            .padding(.horizontal, -6).padding(.vertical, -3)
+                    } else {
+                        Text(text).lineSpacing(2).frame(maxWidth: .infinity, alignment: .leading)
+                            .help(continued ? time : "")
+                        if editable {
+                            Button { start() } label: { Image(systemName: "pencil").foregroundStyle(.secondary) }
+                                .buttonStyle(.plain)
+                                .help("Edit this line")
+                                .opacity(hover ? 1 : 0)
+                        }
+                    }
                 }
             }
         }
-        .padding(.vertical, 5)
+        .padding(.top, continued ? 4 : 12)
+        .padding(.bottom, 2)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .contextMenu {
@@ -608,7 +1005,7 @@ private struct SpeakerName: View {
     @State private var hover = false
 
     var body: some View {
-        let text = Text(name).font(.callout.weight(.semibold)).foregroundStyle(name == "You" ? .primary : .secondary)
+        let text = Text(name).font(.callout.weight(.semibold))
             .lineLimit(1).truncationMode(.tail)
         if canRename {
             Button { draft = name.hasPrefix("Person ") || name == "Them" ? "" : name; editing = true } label: {
