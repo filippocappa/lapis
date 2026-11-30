@@ -109,38 +109,94 @@ struct MenuBarView: View {
     }
 }
 
-/// Taking notes right now (with Stop), or a button to start for a call it didn't notice.
+/// Taking notes right now (the call, the time, Open and Stop), or the last meeting and the buttons to start one.
 private struct MeetingRow: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var last: MeetingFile?
     private var meetings: MeetingController { .shared }
 
     var body: some View {
-        HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             if case let .recording(call, started) = meetings.state {
-                Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(.red)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Taking notes").font(.callout.weight(.medium))
-                    HStack(spacing: 0) {
-                        Text("\(call.title) · ")
-                        Text(started, style: .timer).monospacedDigit()
+                HStack(spacing: 10) {
+                    AppIcon(bundleID: call.app.bundleID, service: call.service)
+                        .overlay(alignment: .bottomTrailing) {
+                            Circle().fill(.red).frame(width: 9, height: 9)
+                                .overlay(Circle().stroke(.background, lineWidth: 1.5))
+                                .offset(x: 3, y: 3)
+                        }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(call.title).font(.callout.weight(.medium)).lineLimit(1)
+                        HStack(spacing: 0) {
+                            Text("Taking notes · ")
+                            Text(started, style: .timer).monospacedDigit()
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
                 }
-                Spacer()
-                Button("Stop") { meetings.stop() }
-                    .buttonStyle(.glass).controlSize(.small)
+                HStack(spacing: 8) {
+                    Button {
+                        if let f = meetings.lastFile { dismiss(); MeetingLink.open(f) }
+                    } label: { Label("Live Transcript", systemImage: "text.alignleft").frame(maxWidth: .infinity) }
+                    Button { meetings.stop() } label: { Label("Stop", systemImage: "stop.fill").frame(maxWidth: .infinity) }
+                        .tint(.red)
+                }
+                .buttonStyle(.glass).controlSize(.small)
             } else {
-                Image(systemName: "video").foregroundStyle(.secondary)
-                Text("Meeting notes").font(.callout)
-                Spacer()
-                Button("In Person") { meetings.startInPerson() }
-                    .buttonStyle(.glass).controlSize(.small)
+                HStack {
+                    Text("Meetings").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if let last {
+                        Text(last.started, format: .relative(presentation: .named))
+                            .font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
+                if let last {
+                    Button {
+                        dismiss(); MeetingLink.open(last.url)
+                    } label: {
+                        HStack(spacing: 10) {
+                            AppIcon(bundleID: last.bundleID ?? "", service: last.service)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(last.title).font(.callout.weight(.medium)).lineLimit(1)
+                                Text(recap(last)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open these notes")
+                }
+                HStack(spacing: 8) {
+                    Button { meetings.start() } label: {
+                        Label("Take Notes", systemImage: "record.circle").frame(maxWidth: .infinity)
+                    }
+                    .help("For a call on this Mac it didn't notice")
+                    Button { meetings.startInPerson() } label: {
+                        Label("In Person", systemImage: "person.2").frame(maxWidth: .infinity)
+                    }
                     .help("A meeting in the room: only the mic, and the voices told apart at the end")
-                Button("Take Notes") { meetings.start() }
-                    .buttonStyle(.glass).controlSize(.small)
+                }
+                .buttonStyle(.glass).controlSize(.small)
             }
         }
         .padding(10)
         .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+        .onAppear { last = MeetingFile.all().first }
+        .onChange(of: meetings.isRecording) { last = MeetingFile.all().first }
+    }
+
+    /// The recap's first point, or how long it was.
+    private func recap(_ m: MeetingFile) -> String {
+        let lines = m.text.components(separatedBy: "\n")
+        if let i = lines.firstIndex(of: "## Recap"),
+           let point = lines[(i + 1)...].prefix(while: { !$0.hasPrefix("## ") }).first(where: { $0.hasPrefix("- ") }) {
+            return String(point.dropFirst(2))
+        }
+        return m.length.map { "\($0), no recap" } ?? "No recap"
     }
 }
 

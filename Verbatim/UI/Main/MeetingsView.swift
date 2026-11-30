@@ -40,6 +40,19 @@ struct MeetingFile: Identifiable, Equatable {
     }
 }
 
+/// A meeting to show on the Meetings page. The notch and the menu bar open notes here, not in whatever app opens .md files.
+@MainActor
+@Observable
+final class MeetingLink {
+    static let shared = MeetingLink()
+    var url: URL?
+
+    static func open(_ url: URL) {
+        shared.url = url
+        WindowRouter.show(WindowID.main)
+    }
+}
+
 struct MeetingsView: View {
     @State private var meetings: [MeetingFile] = []
     @State private var selection: URL?
@@ -152,6 +165,13 @@ struct MeetingsView: View {
             }
         }
         .onChange(of: controller.lastFile) { _, new in if let new { selection = new } }
+        .onChange(of: MeetingLink.shared.url, initial: true) { _, new in
+            guard let new else { return }
+            search = ""
+            reload()
+            selection = new
+            MeetingLink.shared.url = nil
+        }
         .onChange(of: importer.file) { _, new in if let new { reload(); selection = new } }
         .sheet(isPresented: $asking) {
             MeetingAskView { m in

@@ -82,6 +82,7 @@ struct MainView: View {
                 Button("") { page = p }.keyboardShortcut(p.shortcut, modifiers: .command).hidden()
             }
         }
+        .onChange(of: MeetingLink.shared.url, initial: true) { _, new in if new != nil { page = .meetings } }
         .frame(minWidth: 820, minHeight: 640)
     }
 }

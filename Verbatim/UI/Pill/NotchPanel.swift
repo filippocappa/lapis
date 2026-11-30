@@ -256,7 +256,7 @@ struct MeetingContent: View {
                 StatusBadge(symbol: "checkmark", fill: .green)
                 Text("Meeting notes ready")
                 PillButton(title: "Open") {
-                    NSWorkspace.shared.open(file)
+                    MeetingLink.open(file)
                     DictationController.shared.dismissMeeting()
                 }
             }
