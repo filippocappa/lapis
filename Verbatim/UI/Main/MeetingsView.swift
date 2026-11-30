@@ -53,12 +53,48 @@ final class MeetingLink {
     }
 }
 
+extension MeetingCalendar.Upcoming {
+    /// "Today 18:00–19:00", "Now, until 19:00", "Thu 3 Dec 10:00–11:00".
+    var when: String {
+        let cal = Calendar.current
+        let from = start.formatted(date: .omitted, time: .shortened), to = end.formatted(date: .omitted, time: .shortened)
+        if start <= Date() { return "Now, until \(to)" }
+        if cal.isDateInToday(start) { return "Today \(from)–\(to)" }
+        if cal.isDateInTomorrow(start) { return "Tomorrow \(from)–\(to)" }
+        return "\(start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))) \(from)–\(to)"
+    }
+
+    /// Opens the call. A Zoom link goes straight to the Zoom app when it's installed, not to a browser tab first.
+    func join() {
+        guard let link else { return }
+        if link.host?.lowercased().hasSuffix("zoom.us") == true, link.path.hasPrefix("/j/"),
+           NSWorkspace.shared.urlForApplication(withBundleIdentifier: "us.zoom.xos") != nil {
+            var c = URLComponents()
+            c.scheme = "zoommtg"; c.host = "zoom.us"; c.path = "/join"
+            let pwd = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == "pwd" } ?? []
+            c.queryItems = [URLQueryItem(name: "action", value: "join"), URLQueryItem(name: "confno", value: String(link.path.dropFirst(3)))] + pwd
+            if let url = c.url, NSWorkspace.shared.open(url) { return }
+        }
+        NSWorkspace.shared.open(link)
+    }
+}
+
+/// Turns on reading Calendar, asking macOS first.
+@MainActor
+func turnOnCalendar() {
+    Task {
+        if await MeetingCalendar.requestAccess() { UserDefaults.standard.set(true, forKey: Prefs.Key.meetingCalendar) }
+    }
+}
+
 struct MeetingsView: View {
     @State private var meetings: [MeetingFile] = []
     @State private var selection: URL?
     @State private var search = ""
     @State private var confirmDelete: MeetingFile?
     @State private var asking = false
+    @State private var upcoming: [MeetingCalendar.Upcoming] = []
+    @AppStorage(Prefs.Key.meetingCalendar) private var calendarOn = false
     private var controller: MeetingController { .shared }
     private var importer: MeetingImport { .shared }
 
@@ -95,6 +131,19 @@ struct MeetingsView: View {
             } else {
                 HStack(spacing: 0) {
                     List(selection: $selection) {
+                        if search.isEmpty {
+                            Section("Upcoming") {
+                                if !calendarOn || !MeetingCalendar.allowed {
+                                    Button("Show meetings from Calendar") { turnOnCalendar() }
+                                        .buttonStyle(.glass).controlSize(.small)
+                                        .padding(.vertical, 4)
+                                } else if upcoming.isEmpty {
+                                    Text("Nothing in the next week").font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    ForEach(upcoming.prefix(5)) { UpcomingRow(event: $0) }
+                                }
+                            }
+                        }
                         ForEach(sections, id: \.day) { section in
                             Section(header(section.day)) {
                                 ForEach(section.items) { m in
@@ -198,6 +247,8 @@ struct MeetingsView: View {
     private func note(_ m: MeetingFile) -> String? { importer.file == m.url ? importer.status : nil }
 
     private func reload() {
+        let next = MeetingCalendar.upcoming()
+        if next != upcoming { upcoming = next }
         let fresh = MeetingFile.all()
         if fresh != meetings { meetings = fresh }
         if selection == nil || !meetings.contains(where: { $0.url == selection }) { selection = meetings.first?.url }
@@ -208,6 +259,37 @@ struct MeetingsView: View {
         if cal.isDateInToday(day) { return "Today" }
         if cal.isDateInYesterday(day) { return "Yesterday" }
         return day.formatted(.dateTime.weekday(.wide).month(.wide).day())
+    }
+}
+
+/// A meeting from Calendar still to come, with Join when it has a call link.
+private struct UpcomingRow: View {
+    let event: MeetingCalendar.Upcoming
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                if let service = event.service, let logo = ServiceLogos.shared.image(service) {
+                    Image(nsImage: logo).resizable().frame(width: 20, height: 20).clipShape(.rect(cornerRadius: 5))
+                } else {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 20, height: 20)
+                        .background(.quaternary, in: .rect(cornerRadius: 5))
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(event.title).lineLimit(1)
+                Text(event.when).font(.caption).foregroundStyle(event.start <= Date() ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            }
+            Spacer(minLength: 4)
+            if event.link != nil {
+                Button("Join") { event.join() }
+                    .buttonStyle(.glass).controlSize(.small)
+                    .help(event.link?.absoluteString ?? "")
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

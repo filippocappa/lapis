@@ -113,6 +113,8 @@ struct MenuBarView: View {
 private struct MeetingRow: View {
     @Environment(\.dismiss) private var dismiss
     @State private var last: MeetingFile?
+    /// The next meeting in Calendar, when it's on now or starts in the next 12 hours.
+    @State private var next: MeetingCalendar.Upcoming?
     private var meetings: MeetingController { .shared }
 
     var body: some View {
@@ -144,12 +146,19 @@ private struct MeetingRow: View {
                 }
                 .buttonStyle(.glass).controlSize(.small)
             } else {
-                HStack {
-                    Text("Meetings").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    if let last {
-                        Text(last.started, format: .relative(presentation: .named))
-                            .font(.caption).foregroundStyle(.tertiary)
+                Text("Meetings").font(.caption).foregroundStyle(.secondary)
+                if let next {
+                    HStack(spacing: 10) {
+                        AppIcon(bundleID: "", service: next.service)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(next.title).font(.callout.weight(.medium)).lineLimit(1)
+                            Text(next.when).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        if next.link != nil {
+                            Button("Join") { dismiss(); next.join() }
+                                .buttonStyle(.glass).controlSize(.small)
+                        }
                     }
                 }
                 if let last {
@@ -160,7 +169,8 @@ private struct MeetingRow: View {
                             AppIcon(bundleID: last.bundleID ?? "", service: last.service)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(last.title).font(.callout.weight(.medium)).lineLimit(1)
-                                Text(recap(last)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                (Text(last.started, format: .relative(presentation: .named)) + Text(" · " + recap(last)))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
                             Spacer(minLength: 4)
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -185,7 +195,10 @@ private struct MeetingRow: View {
         }
         .padding(10)
         .background(.fill.quaternary, in: .rect(cornerRadius: 10))
-        .onAppear { last = MeetingFile.all().first }
+        .onAppear {
+            last = MeetingFile.all().first
+            next = MeetingCalendar.upcoming(days: 1).first { $0.start < Date().addingTimeInterval(12 * 3600) }
+        }
         .onChange(of: meetings.isRecording) { last = MeetingFile.all().first }
     }
 

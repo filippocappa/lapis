@@ -49,4 +49,53 @@ enum MeetingCalendar {
         log.notice("calendar: \(names.count) people in the event")
         return names
     }
+
+    /// A meeting coming up, for the Meetings page and the menu bar.
+    struct Upcoming: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let start: Date
+        let end: Date
+        /// The call to join, found in the event's URL, location or notes.
+        let link: URL?
+        /// The call service's domain, for its logo.
+        let service: String?
+    }
+
+    /// Hosts of call links, and the service each one is.
+    private static let callHosts: [(host: String, service: String)] = [
+        ("zoom.us", "zoom.us"), ("meet.google.com", "meet.google.com"), ("teams.microsoft.com", "teams.microsoft.com"),
+        ("teams.live.com", "teams.microsoft.com"), ("webex.com", "webex.com"), ("whereby.com", "whereby.com"), ("meet.jit.si", "meet.jit.si"),
+    ]
+
+    /// Meetings on now or still to come, today and the next `days`: events with a call link or people invited.
+    static func upcoming(days: Int = 7) -> [Upcoming] {
+        guard Prefs.meetingCalendar, allowed else { return [] }
+        let now = Date()
+        let cal = Calendar.current
+        guard let end = cal.date(byAdding: .day, value: days + 1, to: cal.startOfDay(for: now)) else { return [] }
+        let events = store.events(matching: store.predicateForEvents(withStart: now, end: end, calendars: nil))
+        return events
+            .filter { !$0.isAllDay && $0.endDate > now }
+            .sorted { $0.startDate < $1.startDate }
+            .compactMap { e in
+                let call = callLink(e)
+                guard call != nil || e.hasAttendees else { return nil }
+                let title = e.title?.trimmingCharacters(in: .whitespaces)
+                return Upcoming(id: "\(e.eventIdentifier ?? "") \(e.startDate.timeIntervalSince1970)",
+                                title: title?.isEmpty == false ? title! : "Meeting",
+                                start: e.startDate, end: e.endDate, link: call?.url, service: call?.service)
+            }
+    }
+
+    private static func callLink(_ e: EKEvent) -> (url: URL, service: String)? {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        for text in [e.url?.absoluteString, e.location, e.notes].compactMap({ $0 }) {
+            for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let url = match.url, let host = url.host?.lowercased() else { continue }
+                if let hit = callHosts.first(where: { host == $0.host || host.hasSuffix("." + $0.host) }) { return (url, hit.service) }
+            }
+        }
+        return nil
+    }
 }
