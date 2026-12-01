@@ -1,3 +1,4 @@
+import AppKit
 import FluidAudio
 import Foundation
 import WhisperKit
@@ -288,6 +289,38 @@ actor LocalSpeech {
         }
     }
 
+    /// Drops the swaps that don't make sense (1 Dec 2026 call: "fatto" → "fotton", "termine" → "termius",
+    /// "Simone prima" → "Simone Marino"). A name isn't padded with words that weren't said, and an ordinary Italian or English word stays as it is. Names come
+    /// out capitalized, so a word counts as ordinary when it's lowercase, or capitalized only because a
+    /// sentence starts there, and the spell checker knows it.
+    @MainActor private static func sensible(_ fixes: [VocabularyRescorer.RescoringResult]) -> [VocabularyRescorer.RescoringResult] {
+        let checker = NSSpellChecker.shared
+        func known(_ w: String) -> Bool {
+            ["it", "en"].contains { lang in
+                checker.checkSpelling(of: w, startingAt: 0, language: lang, wrap: false,
+                                      inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
+            }
+        }
+        func same(_ a: String, _ b: String) -> Bool {
+            a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
+        return fixes.filter { r in
+            let raw = r.originalWord.split(separator: " ").map(String.init)
+            let new = (r.replacementWord ?? "").split(separator: " ").map { $0.trimmingCharacters(in: .punctuationCharacters) }
+            // "Simone" → "Simone Marino": the surname wasn't said.
+            if new.count > raw.count, raw.allSatisfy({ t in new.contains { same($0, t.trimmingCharacters(in: .punctuationCharacters)) } }) {
+                return false
+            }
+            for (i, token) in raw.enumerated() {
+                let w = token.trimmingCharacters(in: .punctuationCharacters)
+                guard !w.isEmpty, !new.contains(where: { same($0, w) }) else { continue }
+                let sentenceStart = i > 0 && raw[i - 1].last.map { ".?!".contains($0) } == true
+                if (w == w.lowercased() || sentenceStart) && known(w.lowercased()) { return false }
+            }
+            return true
+        }
+    }
+
     /// Puts each name where the names model found it ("Givens" → "Giveans"): the first match after the
     /// previous one, so the same word elsewhere in the piece stays as it is. Keeps punctuation.
     private static func applyNames(_ fixes: [VocabularyRescorer.RescoringResult], to segments: [Groq.Segment]) -> [Groq.Segment] {
@@ -344,7 +377,7 @@ actor LocalSpeech {
             if names, boost == nil, !wantedNames.isEmpty { await listen(for: wantedNames) }
             if names, let boost, let rescored = await boost.session.rescore(text: result.text, tokenTimings: result.tokenTimings ?? [],
                                                                       audioSamples: audio), rescored.wasModified {
-                let fixes = rescored.replacements.filter(\.shouldReplace)
+                let fixes = await Self.sensible(rescored.replacements.filter(\.shouldReplace))
                 log.notice("names: \(fixes.map { "\($0.originalWord) → \($0.replacementWord ?? "")" }.joined(separator: ", "), privacy: .public)")
                 if segments.isEmpty {
                     text = Self.applyNames(fixes, to: [Groq.Segment(start: 0, end: 0, text: text)])[0].text

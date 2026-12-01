@@ -25,19 +25,36 @@ nonisolated final class SystemAudio: @unchecked Sendable {
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
-    private var converter: AVAudioConverter?
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: AudioRecorder.sampleRate,
                                           channels: 1, interleaved: false)!
     private let queue = DispatchQueue(label: "verbatim.systemaudio", qos: .userInitiated)
+    /// Property listeners only post here; the rebuild itself runs on `control`, so removing a listener never waits on a rebuild.
+    private let listenQueue = DispatchQueue(label: "verbatim.systemaudio.listen")
+    private let control = DispatchQueue(label: "verbatim.systemaudio.control", qos: .userInitiated)
 
     private let lock = NSLock()
     private var samples: [Float] = []
     /// How many samples were dropped from the front, so indexes stay the same for the whole call.
     private var base = 0
     private var peak: Float = 0
+
+    /// Guards the Core Audio objects below, which start/stop (main) and a rebuild (`control`) both touch.
+    private let deviceLock = NSLock()
+    private var prefixes: [String] = []
+    /// The speakers and rate the tap was built on; a rebuild happens when either changes.
+    private var builtOn: (output: String, rate: Double)?
+    private var outputDevice = AudioObjectID(kAudioObjectUnknown)
+    private var listeners: [(object: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)] = []
+    /// Behind `lock`, not `deviceLock`.
+    private var rebuildScheduled = false
+
     private(set) var isRunning = false
     /// What's being tapped, for logs.
     private(set) var tapped: [String] = []
+    /// The rate the call audio really arrives at, for logs (AirPods in call mode: 24 kHz, or 16 kHz).
+    private(set) var inputRate: Double = 0
+    /// Called on a background queue after the tap was rebuilt for new speakers or a new rate, for logs.
+    var onRebuild: (@Sendable (String) -> Void)?
 
     deinit { stop() }
 
@@ -47,9 +64,29 @@ nonisolated final class SystemAudio: @unchecked Sendable {
     /// ("com.google.Chrome" also covers its helper processes, which are the ones that play the sound).
     /// With no prefixes, or no matching process, it listens to the whole Mac except Verbatim.
     func start(prefixes: [String]) throws {
+        deviceLock.lock(); defer { deviceLock.unlock() }
         guard !isRunning else { return }
         lock.lock(); samples.removeAll(); base = 0; peak = 0; lock.unlock()
+        self.prefixes = prefixes
+        do { try build() } catch { teardown(); throw error }
+        isRunning = true
+        // Speakers change mid-call (AirPods put in or taken out): follow them.
+        listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+    }
 
+    func stop() {
+        deviceLock.lock(); defer { deviceLock.unlock() }
+        for l in listeners {
+            var a = l.address
+            AudioObjectRemovePropertyListenerBlock(l.object, &a, listenQueue, l.block)
+        }
+        listeners = []
+        teardown()
+        isRunning = false
+    }
+
+    /// Creates the tap, the aggregate device it's read through, and the IO proc. Call with `deviceLock` held.
+    private func build() throws {
         let all = Self.processes()
         let matching = all.filter { p in prefixes.contains { p.bundleID.hasPrefix($0) } }
         let description: CATapDescription
@@ -73,7 +110,9 @@ nonisolated final class SystemAudio: @unchecked Sendable {
         tapID = tap
 
         // A tap can only be read through an aggregate device. It sits on the current speakers so the clock matches.
-        guard let outputUID = Self.defaultOutputUID() else { stop(); throw Self.error("No sound output found", 0) }
+        guard let output = Self.defaultOutput(), let outputUID = Self.string(output, kAudioDevicePropertyDeviceUID) else {
+            throw Self.error("No sound output found", 0)
+        }
         let aggregate: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Verbatim meeting",
             kAudioAggregateDeviceUIDKey: "verbatim.meeting.\(UUID().uuidString)",
@@ -86,27 +125,44 @@ nonisolated final class SystemAudio: @unchecked Sendable {
                                                kAudioSubTapUIDKey: description.uuid.uuidString]],
         ]
         var agg = AudioObjectID(kAudioObjectUnknown)
-        do { try check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &agg), "Couldn't set up the call audio") }
-        catch { stop(); throw error }
+        try check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &agg), "Couldn't set up the call audio")
         aggregateID = agg
 
-        guard var asbd = Self.tapFormat(tap), let inFormat = AVAudioFormat(streamDescription: &asbd) else {
-            stop(); throw Self.error("Couldn't read the call's audio format", 0)
+        // The tap's own format says 48 kHz, but the audio arrives at the aggregate's rate, which is the speakers' clock.
+        // AirPods in call mode run at 24 kHz (or 16): reading that as 48 kHz made the other side half as long.
+        guard var asbd = Self.tapFormat(tap) else { throw Self.error("Couldn't read the call's audio format", 0) }
+        let rate = Self.inputRate(agg) ?? Self.nominalRate(agg) ?? asbd.mSampleRate
+        asbd.mSampleRate = rate
+        guard let inFormat = AVAudioFormat(streamDescription: &asbd),
+              let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
+            throw Self.error("Couldn't read the call's audio format", 0)
         }
-        converter = AVAudioConverter(from: inFormat, to: outFormat)
+        inputRate = rate
 
         var proc: AudioDeviceIOProcID?
+        // Each build has its own format and converter, so a rebuild never changes them under a running proc.
         let status = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, queue) { [weak self] _, input, _, _, _ in
             guard let self, let buffer = AVAudioPCMBuffer(pcmFormat: inFormat, bufferListNoCopy: input, deallocator: nil) else { return }
-            self.receive(buffer)
+            self.receive(buffer, converter)
         }
-        do { try check(status, "Couldn't read the call audio") } catch { stop(); throw error }
+        try check(status, "Couldn't read the call audio")
         procID = proc
-        do { try check(AudioDeviceStart(agg, proc), "Couldn't start the call audio") } catch { stop(); throw error }
-        isRunning = true
+        try check(AudioDeviceStart(agg, proc), "Couldn't start the call audio")
+        builtOn = (outputUID, rate)
+        outputDevice = output
+        // AirPods switching between music and call mode change rate without changing device.
+        listen(agg, kAudioDevicePropertyNominalSampleRate)
+        listen(output, kAudioDevicePropertyNominalSampleRate)
     }
 
-    func stop() {
+    /// Destroys the tap and aggregate, keeping the samples. Call with `deviceLock` held.
+    private func teardown() {
+        listeners.removeAll { l in
+            guard l.object == aggregateID || l.object == outputDevice else { return false }
+            var a = l.address
+            AudioObjectRemovePropertyListenerBlock(l.object, &a, listenQueue, l.block)
+            return true
+        }
         if aggregateID != kAudioObjectUnknown {
             if let procID {
                 AudioDeviceStop(aggregateID, procID)
@@ -118,8 +174,49 @@ nonisolated final class SystemAudio: @unchecked Sendable {
         procID = nil
         aggregateID = AudioObjectID(kAudioObjectUnknown)
         tapID = AudioObjectID(kAudioObjectUnknown)
-        converter = nil
-        isRunning = false
+        outputDevice = AudioObjectID(kAudioObjectUnknown)
+        builtOn = nil
+    }
+
+    private func listen(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) {
+        var addr = Self.address(selector)
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.scheduleRebuild() }
+        guard AudioObjectAddPropertyListenerBlock(object, &addr, listenQueue, block) == noErr else { return }
+        listeners.append((object, addr, block))
+    }
+
+    /// Changes come in bursts (a device switch fires several), so wait for them to settle and rebuild once.
+    /// Runs on `listenQueue`. Never takes `deviceLock`: `stop()` holds it while removing these listeners.
+    private func scheduleRebuild() {
+        lock.lock(); defer { lock.unlock() }
+        guard !rebuildScheduled else { return }
+        rebuildScheduled = true
+        control.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.rebuildIfNeeded() }
+    }
+
+    private func rebuildIfNeeded() {
+        lock.lock(); rebuildScheduled = false; lock.unlock()
+        deviceLock.lock()
+        guard isRunning else { deviceLock.unlock(); return }
+        let output = Self.defaultOutput().flatMap { Self.string($0, kAudioDevicePropertyDeviceUID) }
+        let rate = aggregateID != kAudioObjectUnknown ? (Self.inputRate(aggregateID) ?? Self.nominalRate(aggregateID)) : nil
+        guard output != builtOn?.output || rate != builtOn?.rate else { deviceLock.unlock(); return }
+        let before = builtOn.map { "\($0.output) \(Int($0.rate)) Hz" } ?? "nothing"
+        let started = Date()
+        teardown()
+        var result: String
+        do {
+            try build()
+            // Keep the timeline: the time spent rebuilding is silence, not missing.
+            let gap = Int(Date().timeIntervalSince(started) * AudioRecorder.sampleRate)
+            lock.lock(); samples.append(contentsOf: repeatElement(0, count: gap)); lock.unlock()
+            result = "rebuilt call audio: \(before) → \(builtOn?.output ?? "?") \(Int(inputRate)) Hz"
+        } catch {
+            teardown()
+            result = "couldn't rebuild call audio: \(error.localizedDescription)"
+        }
+        deviceLock.unlock()
+        onRebuild?(result)
     }
 
     // MARK: Reading
@@ -146,8 +243,8 @@ nonisolated final class SystemAudio: @unchecked Sendable {
         base += n
     }
 
-    private func receive(_ buffer: AVAudioPCMBuffer) {
-        guard let converter, buffer.frameLength > 0 else { return }
+    private func receive(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter) {
+        guard buffer.frameLength > 0 else { return }
         let ratio = outFormat.sampleRate / buffer.format.sampleRate
         guard let out = AVAudioPCMBuffer(pcmFormat: outFormat,
                                          frameCapacity: AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)) else { return }
@@ -184,18 +281,40 @@ nonisolated final class SystemAudio: @unchecked Sendable {
         }
     }
 
-    private static func defaultOutputUID() -> String? {
-        guard let device: AudioObjectID = value(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultSystemOutputDevice)
-        else { return nil }
-        return string(device, kAudioDevicePropertyDeviceUID)
+    /// The device the Mac plays sound on. Not the "system output", which is only for alerts and can differ.
+    private static func defaultOutput() -> AudioObjectID? {
+        value(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+    }
+
+    /// The mic the call app records from right now, when it's recording.
+    static func inputDevice(prefixes: [String]) -> AudioDeviceID? {
+        for p in processes() where p.input && prefixes.contains(where: { p.bundleID.hasPrefix($0) }) {
+            let devices: [AudioObjectID] = array(p.object, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput)
+            if let id = devices.first(where: { $0 != kAudioObjectUnknown }) { return id }
+        }
+        return nil
+    }
+
+    private static func nominalRate(_ device: AudioObjectID) -> Double? {
+        let rate: Float64? = value(device, kAudioDevicePropertyNominalSampleRate)
+        return rate.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// The rate of the aggregate's input stream, which is where the tap's audio comes out.
+    private static func inputRate(_ device: AudioObjectID) -> Double? {
+        let streams: [AudioObjectID] = array(device, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput)
+        guard let stream = streams.first, let format: AudioStreamBasicDescription = value(stream, kAudioStreamPropertyVirtualFormat),
+              format.mSampleRate > 0 else { return nil }
+        return format.mSampleRate
     }
 
     private static func tapFormat(_ tap: AudioObjectID) -> AudioStreamBasicDescription? {
         value(tap, kAudioTapPropertyFormat)
     }
 
-    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private static func address(_ selector: AudioObjectPropertySelector,
+                                scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
 
     private static func value<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> T? {
@@ -207,8 +326,9 @@ nonisolated final class SystemAudio: @unchecked Sendable {
         return raw.load(as: T.self)
     }
 
-    private static func array<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> [T] {
-        var addr = address(selector)
+    private static func array<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                                 scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [T] {
+        var addr = address(selector, scope: scope)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(object, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
         let count = Int(size) / MemoryLayout<T>.stride

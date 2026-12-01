@@ -27,7 +27,7 @@ nonisolated enum Microphone {
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr else { return [] }
         var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else { return [] }
-        return ids.filter(hasInput).compactMap(device)
+        return ids.filter(hasInput).compactMap { device($0) }
     }
 
     static func systemDefault() -> Device? {
@@ -49,6 +49,9 @@ nonisolated enum Microphone {
         // With the lid closed there's no built-in mic; then fall back to any wired mic before the headset.
         return all.first(where: \.isBuiltIn) ?? all.first(where: { !$0.isBluetooth })
     }
+
+    /// Any audio device by its Core Audio id, for the mic another app is using.
+    static func device(id: AudioDeviceID) -> Device? { device(id) }
 
     #if DEBUG
     /// Every device with whether something is using it and its sample rate, for checking what recording touches.

@@ -21,6 +21,13 @@ nonisolated final class AudioRecorder: @unchecked Sendable {
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
     private var lastLevelPost: TimeInterval = 0
     private(set) var isRunning = false
+    /// Guards the unit and the device it's on: start/stop (main) and a rate change (`control`) both touch them.
+    private let unitLock = NSLock()
+    private var currentDevice = AudioDeviceID(0)
+    private var openRate: Double = 0
+    private var rateListener: AudioObjectPropertyListenerBlock?
+    private let listenQueue = DispatchQueue(label: "verbatim.recorder.listen")
+    private let control = DispatchQueue(label: "verbatim.recorder.control", qos: .userInitiated)
 
     /// Records from one input device through a bare Core Audio input unit.
     ///
@@ -28,16 +35,32 @@ nonisolated final class AudioRecorder: @unchecked Sendable {
     /// and setting that up interrupts whatever AirPods are playing, even when we record from another mic.
     /// - Parameter device: the mic to use, or nil for the system default.
     func start(device: Microphone.Device? = nil) throws {
+        unitLock.lock(); defer { unitLock.unlock() }
         guard !isRunning else { return }
         lock.lock(); samples.removeAll(keepingCapacity: true); base = 0; peakRMS = 0; lock.unlock()
-
-        func fail(_ what: String, _ status: OSStatus) -> NSError {
-            NSError(domain: "Verbatim", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "\(what) (\(status))"])
-        }
         guard let deviceID = device?.id ?? Microphone.systemDefault()?.id else {
             throw NSError(domain: "Verbatim", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone found"])
         }
+        try open(deviceID)
+        isRunning = true
+    }
 
+    /// The mic being recorded from.
+    var deviceID: AudioDeviceID { unitLock.lock(); defer { unitLock.unlock() }; return currentDevice }
+
+    /// Moves to another mic mid-recording, keeping what's recorded so far. The switch itself is a few
+    /// milliseconds of silence, so positions keep matching the clock.
+    func switchDevice(to device: AudioDeviceID) throws {
+        unitLock.lock(); defer { unitLock.unlock() }
+        guard isRunning, device != currentDevice else { return }
+        try reopen(device)
+    }
+
+    /// Opens a Core Audio input unit on `deviceID` and starts it. Call with `unitLock` held.
+    private func open(_ deviceID: AudioDeviceID) throws {
+        func fail(_ what: String, _ status: OSStatus) -> NSError {
+            NSError(domain: "Verbatim", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "\(what) (\(status))"])
+        }
         var desc = AudioComponentDescription(componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput,
                                              componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
         guard let component = AudioComponentFindNext(nil, &desc) else { throw fail("No audio input unit", -1) }
@@ -84,7 +107,51 @@ nonisolated final class AudioRecorder: @unchecked Sendable {
             AudioComponentInstanceDispose(au); unit = nil
             throw fail("Couldn't start the microphone", status)
         }
-        isRunning = true
+        currentDevice = deviceID
+        openRate = rate
+        // AirPods change rate when a call app switches them to call mode: the converter has to follow.
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.rateChanged() }
+        if AudioObjectAddPropertyListenerBlock(deviceID, &addr, listenQueue, block) == noErr { rateListener = block }
+    }
+
+    /// Stops and disposes the unit, keeping the samples. Call with `unitLock` held.
+    private func close() {
+        if let block = rateListener {
+            var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
+                                                  mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectRemovePropertyListenerBlock(currentDevice, &addr, listenQueue, block)
+            rateListener = nil
+        }
+        guard let au = unit else { return }
+        AudioOutputUnitStop(au)
+        AudioUnitUninitialize(au)
+        AudioComponentInstanceDispose(au)
+        unit = nil
+    }
+
+    /// Closes and opens again, padding the gap with silence. Call with `unitLock` held.
+    private func reopen(_ deviceID: AudioDeviceID) throws {
+        let started = Date()
+        close()
+        try open(deviceID)
+        let gap = Int(Date().timeIntervalSince(started) * Self.sampleRate)
+        lock.lock(); samples.append(contentsOf: repeatElement(0, count: gap)); lock.unlock()
+    }
+
+    /// On `listenQueue`, which never waits on `unitLock`: `close()` removes this listener while holding it.
+    private func rateChanged() {
+        control.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self else { return }
+            self.unitLock.lock(); defer { self.unitLock.unlock() }
+            guard self.isRunning, let au = self.unit else { return }
+            var format = AudioStreamBasicDescription()
+            var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+            AudioUnitGetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &format, &size)
+            guard format.mSampleRate > 0, format.mSampleRate != self.openRate else { return }
+            try? self.reopen(self.currentDevice)
+        }
     }
 
     /// How many samples are recorded so far.
@@ -110,12 +177,11 @@ nonisolated final class AudioRecorder: @unchecked Sendable {
 
     /// Stops capture and returns everything recorded.
     func stop() -> (samples: [Float], peakRMS: Float) {
-        guard isRunning, let au = unit else { return ([], 0) }
-        AudioOutputUnitStop(au)
-        AudioUnitUninitialize(au)
-        AudioComponentInstanceDispose(au)
-        unit = nil
+        unitLock.lock()
+        guard isRunning else { unitLock.unlock(); return ([], 0) }
+        close()
         isRunning = false
+        unitLock.unlock()
         lock.lock(); defer { lock.unlock() }
         let out = (samples, peakRMS)
         samples = []

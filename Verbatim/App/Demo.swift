@@ -24,8 +24,27 @@ enum Demo {
         print("audio: \(files.count) files, \(Int(Double(all.count) / AudioRecorder.sampleRate)) s")
         // -meetingNames "Ann Lee|Acme": stands in for the people Calendar would give.
         let people = (UserDefaults.standard.string(forKey: "meetingNames") ?? "").split(separator: "|").map(String.init)
+        // -fakeZoom <tsv> -fakeZoomStart <epoch>: Zoom's active speaker from a log of "epoch<TAB>first tile<TAB>unmuted; names",
+        // one line per change, with the audio starting at that epoch. The notes act as a Zoom call's.
+        let zoomLog = UserDefaults.standard.string(forKey: "fakeZoom")
         let notes = MeetingNotes(title: UserDefaults.standard.string(forKey: "meetingTitle") ?? "Test meeting",
-                                 bundleID: "", service: nil, started: Date(), people: people)
+                                 bundleID: zoomLog == nil ? "" : "us.zoom.xos", service: nil, started: Date(), people: people)
+        if let zoomLog, let text = try? String(contentsOfFile: zoomLog, encoding: .utf8) {
+            let start = UserDefaults.standard.double(forKey: "fakeZoomStart")
+            let rows = text.split(separator: "\n").compactMap { row -> (at: Double, name: String, unmuted: Bool)? in
+                let f = row.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+                guard f.count >= 2, let epoch = Double(f[0]) else { return nil }
+                let on = f.count > 2 ? f[2].components(separatedBy: "; ").contains(f[1]) : true
+                return (epoch - start, f[1], on)
+            }
+            let end = Double(all.count) / AudioRecorder.sampleRate
+            var votes = 0
+            for (i, r) in rows.enumerated() where r.unmuted {
+                let until = i + 1 < rows.count ? rows[i + 1].at : end
+                for t in stride(from: max(r.at, 0), to: min(until, end), by: 1) { notes.heard(r.name, at: t); votes += 1 }
+            }
+            print("zoom speaker log: \(rows.count) changes, \(votes) seconds with a name")
+        }
         // A real call has 25 s before the first piece for this to load; here it has none.
         if LocalModels.shared.state(.parakeet) == .ready { await LocalSpeech.shared.listen(for: notes.knownNames) }
         // -fakeCaptions "Ann|Bob|Ann…": who says each file, as Meet's captions would show it: their captions
@@ -138,6 +157,35 @@ enum Demo {
             let started = Date()
             let names = CallPeople.names(in: call)
             print("people:", names, String(format: "%.2f s", Date().timeIntervalSince(started)))
+            exit(0)
+        }
+        // -testZoomAX YES: prints Zoom's meeting window as an Accessibility tree, to see how a layout names
+        // the tiles and who's talking (speaker view, gallery, sharing, minimized, Italian…). Reads only.
+        if d.bool(forKey: "testZoomAX") {
+            func attr(_ e: AXUIElement, _ a: String) -> AnyObject? {
+                var v: AnyObject?
+                return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v : nil
+            }
+            var budget = 3000
+            func dump(_ e: AXUIElement, _ depth: Int) {
+                budget -= 1
+                guard budget > 0, depth < 12 else { return }
+                let role = attr(e, kAXRoleAttribute) as? String ?? "?"
+                let bits = [attr(e, kAXTitleAttribute), attr(e, kAXDescriptionAttribute), attr(e, kAXValueAttribute),
+                            attr(e, kAXIdentifierAttribute)].compactMap { $0 as? String }.filter { !$0.isEmpty }
+                print(String(repeating: "  ", count: depth) + role + (bits.isEmpty ? "" : "  " + bits.map { "\"\($0)\"" }.joined(separator: " ")))
+                for c in attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { dump(c, depth + 1) }
+            }
+            for running in NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.xos") {
+                let app = AXUIElementCreateApplication(running.processIdentifier)
+                for w in attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+                    print("== window", attr(w, kAXTitleAttribute) as? String ?? "?")
+                    dump(w, 0)
+                }
+            }
+            let call = MeetingWatcher.Call(app: MeetingWatcher.apps.first { $0.bundleID == "us.zoom.xos" }!, title: "test")
+            print("people:", CallPeople.names(in: call))
+            print("speaking:", CallPeople.zoomSpeaker(in: call).map { "\($0.name)\($0.unmuted ? "" : " (muted)")" } ?? "none")
             exit(0)
         }
         // -testPieces <file> -at 350,550: sends those 25 s pieces to Groq with and without the Dictionary prompt.
@@ -680,9 +728,14 @@ enum Demo {
         for p in SystemAudio.processes() where p.input || p.output { print("  ", p) }
         let them = SystemAudio()
         let you = AudioRecorder()
+        let t0 = Date()
         do { try them.start(prefixes: prefixes) } catch { print("tap failed:", error.localizedDescription); return }
-        print("listening to:", them.tapped.joined(separator: ", "))
-        do { try you.start(device: Microphone.systemDefault()) } catch { print("mic failed:", error.localizedDescription) }
+        print("listening to:", them.tapped.joined(separator: ", "), "at \(Int(them.inputRate)) Hz")
+        them.onRebuild = { print($0) }
+        // The same mic a meeting picks: the call app's, else the dictation choice.
+        let mic = SystemAudio.inputDevice(prefixes: prefixes).flatMap { Microphone.device(id: $0) } ?? Microphone.choose(Prefs.microphone)
+        do { try you.start(device: mic) } catch { print("mic failed:", error.localizedDescription) }
+        print("mic:", Microphone.device(id: you.deviceID)?.name ?? "?")
         let rate = Int(AudioRecorder.sampleRate)
         func rms(_ x: [Float]) -> Float { x.isEmpty ? 0 : sqrt(x.reduce(0) { $0 + $1 * $1 } / Float(x.count)) }
         var lastThem = 0, lastYou = 0
@@ -690,7 +743,8 @@ enum Demo {
             try? await Task.sleep(for: .seconds(1))
             let t = them.sampleCount, y = you.sampleCount
             let lt = rms(them.samples(from: lastThem, to: t)), ly = rms(you.samples(from: lastYou, to: y))
-            print(String(format: "%2ds  them %.4f (%d samples)  you %.4f", second, lt, t - lastThem, ly))
+            print(String(format: "%2ds  them %.4f (%d samples)  you %.4f (%d)  clock %.2f s", second, lt, t - lastThem, ly, y - lastYou,
+                         Date().timeIntervalSince(t0)))
             lastThem = t; lastYou = y
         }
         let audio = them.samples(from: 0, to: them.sampleCount)
@@ -698,7 +752,8 @@ enum Demo {
         _ = you.stop()
         print(String(format: "them: %.1f s, peak %.4f", Double(audio.count) / Double(rate), them.peakRMS))
         if them.peakRMS < 0.0005 { print("SILENT: probably no System Audio Recording permission"); return }
-        guard let key = Keychain.groqKey else { return }
+        // -tapNoText: only the levels and lengths, nothing sent to Groq.
+        guard !UserDefaults.standard.bool(forKey: "tapNoText"), let key = Keychain.groqKey else { return }
         let up = Groq.upload(audio)
         if let t = try? await Groq.transcribe(wav: up.data, key: key, prompt: nil, language: "auto", filename: up.filename) {
             print("them said:", t.text)

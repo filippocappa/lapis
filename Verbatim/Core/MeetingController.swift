@@ -84,8 +84,10 @@ final class MeetingController {
         let you = AudioRecorder()
         do {
             try them.start(prefixes: call.app.prefixes)
-            // The mic the call uses. Unlike dictation, AirPods are fine here: the call already switched them to call mode.
-            try you.start(device: Microphone.systemDefault())
+            // The mic the call app records from. Not the system default: with AirPods connected that's usually
+            // their mic, and opening it switches them to call mode (24 kHz, worse sound) even when the call uses
+            // the Mac's mic. Before the app opens a mic, the dictation choice, which keeps away from Bluetooth.
+            try you.start(device: callMic(call) ?? Microphone.choose(Prefs.microphone))
         } catch {
             them.stop()
             _ = you.stop()
@@ -95,6 +97,10 @@ final class MeetingController {
         }
         self.them = them
         self.you = you
+        let log = self.log
+        them.onRebuild = { log.notice("\($0, privacy: .public)") }
+        log.notice("mic: \(Microphone.device(id: you.deviceID)?.name ?? "?", privacy: .public), call audio at \(Int(them.inputRate)) Hz")
+        driftReported = []
         let startDate = Date()
         state = .recording(call, started: startDate)
         // The calendar event that's on names the notes ("Weekly with Marco", not "Zoom call"). Not a phone call:
@@ -114,6 +120,8 @@ final class MeetingController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 guard let self, self.isRecording else { return }
+                self.followCallMic(call)
+                self.checkDrift(since: startDate)
                 self.cut(final: false)
             }
         }
@@ -125,6 +133,7 @@ final class MeetingController {
             }
         }
         if call.service == "meet.google.com" { readCaptions(call, started: startDate) }
+        if CallPeople.isZoom(call) { readZoomSpeaker(call, started: startDate) }
         log.notice("taking notes: \(them.tapped.joined(separator: ", "), privacy: .public)")
         DictationController.shared.showMeeting(.started(title: title))
         watchHearing(them)
@@ -234,6 +243,20 @@ final class MeetingController {
         }
     }
 
+    /// Zoom's active speaker, every second: who's talking, for naming the voices at the end.
+    private func readZoomSpeaker(_ call: MeetingWatcher.Call, started: Date) {
+        captionReader = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isRecording, let notes = self.notes else { return }
+                // Muted means the tile is only pinned or left over: nobody's talking from it.
+                if let tile = CallPeople.zoomSpeaker(in: call), tile.unmuted {
+                    notes.heard(tile.name, at: Date().timeIntervalSince(started))
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
     /// Only what changed is noted: a person's captions growing means they're talking now. The box is looked
     /// for again every 10 s while it's missing or empty (captions turned on later, or the page redrawn).
     private func readCaptions(_ call: MeetingWatcher.Call, started: Date) {
@@ -290,6 +313,38 @@ final class MeetingController {
             let room = inPerson
             if room { callAudio?.append(p.samples) }
             pending.append(Task { await notes.transcribe(p.samples, at: at, them: room) })
+        }
+    }
+
+    /// The mic `call` is recording from, when it has one open.
+    private func callMic(_ call: MeetingWatcher.Call) -> Microphone.Device? {
+        SystemAudio.inputDevice(prefixes: call.app.prefixes).flatMap { Microphone.device(id: $0) }
+    }
+
+    /// The call app opens its mic a moment after the call starts, and can change it mid-call: record from the same one.
+    private func followCallMic(_ call: MeetingWatcher.Call) {
+        guard let you, let mic = callMic(call), mic.id != you.deviceID else { return }
+        do {
+            try you.switchDevice(to: mic.id)
+            log.notice("mic: now \(mic.name, privacy: .public), like the call")
+        } catch {
+            log.error("couldn't switch mic to \(mic.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    @ObservationIgnored private var driftReported: Set<String> = []
+
+    /// Each side should hold as many seconds of audio as have passed. Off by more than 10% means the audio
+    /// is read at the wrong rate (it happened with AirPods in call mode: the other side came out half as long).
+    private func checkDrift(since start: Date) {
+        let elapsed = Date().timeIntervalSince(start)
+        guard elapsed >= 30 else { return }
+        let sides: [(String, Int?)] = [("call", them?.sampleCount), ("mic", you?.sampleCount)]
+        for case let (side, count?) in sides where !driftReported.contains(side) {
+            let heard = Double(count) / AudioRecorder.sampleRate
+            guard abs(heard - elapsed) / elapsed > 0.1 else { continue }
+            driftReported.insert(side)
+            log.error("call audio drift: \(side, privacy: .public) has \(Int(heard)) s after \(Int(elapsed)) s")
         }
     }
 
