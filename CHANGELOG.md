@@ -2,6 +2,21 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 1 December 2026, a real Zoom call: the right mic, the right speed, names from Zoom, Improve
+
+Found on an hour-long Zoom webinar, fixed after it.
+
+- **The call's mic, not the Mac's default.** With AirPods connected, Verbatim opened them while Zoom was using the MacBook mic, which put the AirPods in call mode. It now asks macOS which mic the call app is using and records that one.
+- **The other side at the right speed.** With the AirPods in call mode the output ran at 24 kHz, but the call was read as if it were 48 kHz: half an hour came out as fifteen minutes, transcribed badly and with one voice. The audio is now read at the rate the device really runs at, and follows it if it changes mid-call.
+- **Names from Zoom.** Zoom shows who's speaking in its window; Verbatim reads that every second, like Google Meet's captions, and the names on the tiles go to Parakeet so they're spelled right.
+- **The names model leaves ordinary words alone.** It swapped "fatto" for a Dictionary word and "Simone" for "Simone Marino". It only changes a word now when it really sounds like the name.
+- **Improve.** A new button on a meeting. *From a Recording…* transcribes the meeting again from a file, like the video Zoom or Drive keeps, keeping the names and moving the times to where they are in the new transcript. *Names and Recap Again* redoes just those. The old note goes to the Trash first as "… (before Improve).md".
+- **Ask about one meeting.** Inside a meeting, Ask answers about that one only, with the minute each thing was said: "what did he say about investors?" took 13 s on the hour-long webinar.
+- **Times on action items** too, and on every paragraph of the transcript, not only when the speaker changes.
+- **Meetings open full page**, wider and with bigger text, with the next meeting from Calendar on top and **Join**. Inside a meeting only Take Notes and Ask stay in the toolbar, and the search looks for words in that meeting.
+- **Menu bar.** Take Notes and In Person have their own row. The last meeting shows for 3 hours after it ended.
+- **Pages tidied up.** History and Dictionary look like the other pages, with a tile per day and per group. Stats has some color. Style no longer lists hidden system apps like Problem Reporter.
+
 ## 27 November 2026, your own model on the Mac, recaps with names
 
 - **Your own model for the text.** Settings → Speech → Text on this Mac now picks Apple Intelligence or **Your own model**: Ollama, LM Studio or anything else with OpenAI's chat API, at an address you set (`http://localhost:11434/v1` for Ollama). It cleans up dictation with the same instructions as Groq and writes meeting recaps, in small parts for small context windows. Check lists the server's models. If it doesn't answer, Apple Intelligence takes over. With Only this Mac and a speech model downloaded, nothing leaves the Mac.

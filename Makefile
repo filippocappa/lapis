@@ -34,4 +34,5 @@ clean:
 shots: build
 	$(DERIVED)/Build/Products/Debug/$(APP_NAME).app/Contents/MacOS/$(APP_NAME) -AppleLanguages '(en)' -AppleLocale en_GB \
 		-demoData YES -meetingsFolder "$(CURDIR)/.github/demo-meetings" -shots "$(CURDIR)/.github/screens" \
+		-openMeeting "$(CURDIR)/.github/demo-meetings/2026-11-13 10.30 Pricing review.md" \
 		-pages home,meetings,style,stats
