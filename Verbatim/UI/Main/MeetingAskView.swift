@@ -14,6 +14,8 @@ struct MeetingAskView: View {
     @State private var error: String?
     @State private var job: Task<Void, Never>?
     @FocusState private var focused: Bool
+    /// How tall the answer is, so the window grows with it up to a point and then scrolls.
+    @State private var answerHeight: CGFloat = 0
 
     private var busy: Bool { job != nil }
 
@@ -73,7 +75,6 @@ struct MeetingAskView: View {
                         } else if let error {
                             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                         } else if let answer {
-                            Text(asked).font(.headline)
                             Text(styled(answer))
                                 .tint(Color(nsColor: .linkColor))
                                 .textSelection(.enabled)
@@ -98,9 +99,10 @@ struct MeetingAskView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(18)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answerHeight = $0 }
                 }
-                .frame(maxHeight: 460)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(height: min(max(answerHeight, 56), 460))
+                .scrollBounceBehavior(.basedOnSize)
                 .environment(\.openURL, OpenURLAction { url in
                     if url.scheme == "seek" {
                         seek(String(url.absoluteString.dropFirst("seek:".count)))
@@ -136,6 +138,10 @@ struct MeetingAskView: View {
         .onAppear {
             focused = true
             if let l = Self.last[key] { asked = l.question; question = l.question; answer = l.answer }
+            #if DEBUG
+            // -demoAskQuestion "…": asks it as soon as the window opens, for checking the answer's look.
+            if let q = UserDefaults.standard.string(forKey: "demoAskQuestion") { question = q; ask() }
+            #endif
         }
     }
 

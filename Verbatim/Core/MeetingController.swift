@@ -139,7 +139,7 @@ final class MeetingController {
         if call.service == "meet.google.com" { readCaptions(call, started: startDate) }
         if CallPeople.isZoom(call) { readZoomSpeaker(call, started: startDate) }
         log.notice("taking notes: \(them.tapped.joined(separator: ", "), privacy: .public)")
-        DictationController.shared.showMeeting(.started(title: title))
+        DictationController.shared.showMeeting(.started(title: title, bundleID: call.app.bundleID, service: call.service))
         watchHearing(them)
         elapsed = 0
         let started = Date()

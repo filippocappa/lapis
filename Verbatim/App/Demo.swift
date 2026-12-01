@@ -451,7 +451,7 @@ enum Demo {
             Task {
                 try? await Task.sleep(for: .seconds(1))
                 switch pill {
-                case "started": controller.showMeeting(.started(title: "Google Meet in Chrome"))
+                case "started": controller.showMeeting(.started(title: "Google Meet in Chrome", bundleID: "com.google.Chrome", service: "meet.google.com"))
                 case "cantHear": controller.showMeeting(.cantHear)
                 case "listening": controller.demoPhase(.listening)
                 default: controller.showMeeting(.offer(app: "Chrome", title: "Google Meet in Chrome", bundleID: "com.google.Chrome", service: "meet.google.com"))
@@ -947,7 +947,8 @@ enum Demo {
             window.ignoresMouseEvents = true
             if let screen = NSScreen.main?.visibleFrame { window.setFrameOrigin(NSPoint(x: screen.minX + 40, y: screen.minY + 40)) }
             window.orderFront(nil)
-            try? await Task.sleep(for: .seconds(2.5))
+            // -shotWait 20: longer, for something that takes a while to show (an answer from Claude).
+            try? await Task.sleep(for: .seconds(max(2.5, UserDefaults.standard.double(forKey: "shotWait"))))
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 guard let w = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {

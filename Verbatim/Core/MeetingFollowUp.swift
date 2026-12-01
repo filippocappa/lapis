@@ -41,11 +41,11 @@ enum MeetingFollowUp {
         colleague writes it: a line of thanks, then what was decided and who does what by when, as short bullet \
         points with "- ", then one line to close. Plain text, no Markdown other than the bullets, no times in \
         brackets. Only what's in the notes. "You" in the notes is the sender\(me.isEmpty ? "" : ", \(me)"); sign with \
-        their first name. Write in the language of the notes. The first line is the subject, starting with \
+        their first name. Write in the language of the notes. When the meeting was is given exactly ("today", \
+        "yesterday"…): use those words or none, never work it out yourself. The first line is the subject, starting with \
         "Subject: ", then a blank line, then the email.
         """
-        let prompt = "Today is \(Date.now.formatted(date: .complete, time: .omitted)).\nMeeting: \(m.title), "
-            + "\(m.started.formatted(date: .complete, time: .shortened))\n\n\(notes)"
+        let prompt = "Meeting: \(m.title), \(when(m.started)).\n\n\(notes)"
         let text: String
         if let key = Keychain.claudeKey, !Prefs.localOnly {
             text = try await Claude.send(prompt, system: system, key: key, effort: "low", maxTokens: 2000, what: "follow-up")
@@ -56,6 +56,20 @@ enum MeetingFollowUp {
             throw Failure(errorDescription: "Writing the email needs a Claude or Groq key, and “Only this Mac” off.")
         }
         return split(text, fallback: "Follow-up: \(m.title)")
+    }
+
+    /// When the meeting was, said the way the email should say it: a model left to work it out from dates
+    /// wrote "yesterday evening" about a meeting three hours before.
+    static func when(_ started: Date, now: Date = .now) -> String {
+        let cal = Calendar.current
+        let part = switch cal.component(.hour, from: started) {
+        case ..<12: "morning"
+        case ..<18: "afternoon"
+        default: "evening"
+        }
+        if cal.isDate(started, inSameDayAs: now) { return "today, this \(part)" }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(started, inSameDayAs: y) { return "yesterday \(part)" }
+        return "on \(started.formatted(.dateTime.weekday(.wide).day().month(.wide)))"
     }
 
     /// "Subject: …\n\nbody" → the two.

@@ -88,16 +88,24 @@ struct MainView: View {
 }
 
 private struct SidebarFooter: View {
+    private let keys: [(key: String, what: String, help: String)] = [
+        ("⌘", "Dictate", "Press the right ⌘ twice and speak; once more to paste"),
+        ("⌥", "Command", "Press the right ⌥ twice and say what to do with the selection, or ask about the screen"),
+        ("⇧", "Translate", "Press the right ⇧ twice and speak: it's pasted in the other language"),
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             EngineStatus()
-            HStack(spacing: 8) {
-                KeyCaps(keys: ["⌘", "⌘"])
-                Text("right ⌘ twice to dictate").font(.caption).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 8) {
-                KeyCaps(keys: ["⌥", "⌥"])
-                Text("right ⌥ twice for a command").font(.caption).foregroundStyle(.secondary)
+            // The right-hand key, twice: one word each, the rest on hover.
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(keys, id: \.key) { k in
+                    HStack(spacing: 8) {
+                        KeyCaps(keys: [k.key, k.key])
+                        Text(k.what).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .help(k.help)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

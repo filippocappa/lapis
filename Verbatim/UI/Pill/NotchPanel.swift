@@ -215,17 +215,29 @@ struct MeetingContent: View {
             .padding(.leading, 7)
             .padding(.trailing, 5)
 
-        case let .started(title):
+        case let .started(title, bundleID, service):
             HStack(spacing: 9) {
-                Image(systemName: "circle.fill")
-                    .font(.system(size: 8))
-                    .foregroundStyle(.red)
-                    .shadow(color: .red.opacity(0.7), radius: 4)
+                // The call's logo with the red dot on it, so it's clear which call is being written down.
+                if let bundleID {
+                    AppIcon(bundleID: bundleID, service: service)
+                        .overlay(alignment: .bottomTrailing) {
+                            Circle().fill(.red).frame(width: 8, height: 8)
+                                .overlay(Circle().strokeBorder(.black.opacity(0.4), lineWidth: 1))
+                                .shadow(color: .red.opacity(0.7), radius: 3)
+                                .offset(x: 2, y: 2)
+                        }
+                } else {
+                    Image(systemName: "circle.fill")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.red)
+                        .shadow(color: .red.opacity(0.7), radius: 4)
+                }
                 Text("Taking notes")
                 Text("let the others know").foregroundStyle(.secondary)
             }
             .help(title)
-            .padding(.horizontal, 16)
+            .padding(.leading, bundleID == nil ? 16 : 8)
+            .padding(.trailing, 16)
 
         case .stopped:
             HStack(spacing: 9) {

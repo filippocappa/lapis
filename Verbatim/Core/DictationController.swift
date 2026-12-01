@@ -19,7 +19,8 @@ final class DictationController {
 
     enum MeetingPill: Equatable {
         case offer(app: String, title: String, bundleID: String, service: String?)
-        case started(title: String)
+        /// Taking notes; the call app or the web service, for its logo (none in the room).
+        case started(title: String, bundleID: String? = nil, service: String? = nil)
         case stopped
         /// Recording, but the call is silent: almost always the System Audio Recording permission.
         case cantHear

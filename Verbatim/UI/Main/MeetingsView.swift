@@ -190,13 +190,20 @@ struct MeetingsView: View {
                     Button { controller.stop() } label: {
                         Label("Stop Notes", systemImage: "stop.fill").labelStyle(.titleAndIcon)
                     }
+                    .buttonStyle(.glass)
                     .help("Stop and write the recap")
                 } else {
+                    // Red glass, see-through like the rest of the toolbar rather than a flat red button.
                     Button { starting.toggle() } label: {
-                        Label("Take Notes", systemImage: "record.circle").labelStyle(.titleAndIcon)
+                        Label("Take Notes", systemImage: "record.circle")
+                            .labelStyle(.titleAndIcon)
+                            .fontWeight(.medium)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14).frame(height: 32)
+                            .contentShape(.capsule)
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(Color(nsColor: .systemRed))
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(Color(nsColor: .systemRed).opacity(0.55)).interactive(), in: .capsule)
                     .help("Start notes for a call, a meeting in the room, or a recording")
                     .popover(isPresented: $starting, arrowEdge: .bottom) {
                         TakeNotesChoices(
@@ -206,6 +213,7 @@ struct MeetingsView: View {
                     }
                 }
             }
+            .sharedBackgroundVisibility(.hidden)
             // Ask works on both: all meetings from the list, only this one inside it.
             ToolbarItem {
                 Button { asking = true } label: {
@@ -853,21 +861,18 @@ private struct MeetingDetail: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
-            // With names when they fit, as icons when the window is narrow.
-            ViewThatFits(in: .horizontal) {
-                actions.labelStyle(.titleAndIcon)
-                actions.labelStyle(.iconOnly)
-            }
-            .buttonStyle(.glass).controlSize(.regular)
-            .sheet(isPresented: $followUp) { FollowUpView(meeting: meeting) }
-            #if DEBUG
-            // -demoFollowUp YES: the follow-up email's window.
-            .onAppear { if UserDefaults.standard.bool(forKey: "demoFollowUp") { followUp = true } }
-            #endif
-            .padding(.top, 6)
+            actions
+                .buttonStyle(.glass).controlSize(.regular)
+                .padding(.top, 6)
+                .sheet(isPresented: $followUp) { FollowUpView(meeting: meeting) }
+                #if DEBUG
+                // -demoFollowUp YES: the follow-up email's window.
+                .onAppear { if UserDefaults.standard.bool(forKey: "demoFollowUp") { followUp = true } }
+                #endif
         }
     }
 
+    /// Three icons: copy, improve, and a menu with the rest.
     private var actions: some View {
         HStack(spacing: 8) {
             Button {
@@ -878,23 +883,20 @@ private struct MeetingDetail: View {
                     withAnimation { copied = false }
                 }
             } label: {
-                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 18)
             }
             .help("Copy the recap and the transcript, to paste anywhere")
-            Button { followUp = true } label: { Label("Follow-up", systemImage: "envelope") }
+            Button(action: improveMenu) { Image(systemName: "wand.and.stars").frame(width: 18) }
                 .disabled(live)
-                .help("Write the email to send the others after the meeting: thanks, what was decided, who does what")
-            Button(action: improveMenu) { Label("Improve", systemImage: "wand.and.stars") }
-                .disabled(live)
-                .help("Make these notes again: from a better recording, like the call's video, or just the names and the recap")
+                .help("Improve: make these notes again from a better recording, or just the names and the recap")
             // A plain button that opens the menu: a SwiftUI Menu doesn't take the glass look of the buttons beside it.
             Button(action: fileMenu) {
-                if working { ProgressView().controlSize(.small) } else { Image(systemName: "square.and.arrow.up") }
+                if working { ProgressView().controlSize(.small).frame(width: 18) }
+                else { Image(systemName: "ellipsis").frame(width: 18, height: 18) }
             }
-            .help("Add the action items to Reminders, play the recording, or save as a file")
-            Button(action: trash) { Image(systemName: "trash") }
-                .help("Move to Trash")
+            .help("Follow-up email, Reminders, the recording, save as a file, Move to Trash")
         }
     }
 
@@ -1224,6 +1226,8 @@ private struct MeetingDetail: View {
         menu.separator()
         menu.add("Open in Editor", symbol: "square.and.pencil") { NSWorkspace.shared.open(meeting.url) }
         menu.add("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
+        menu.separator()
+        menu.add("Move to Trash…", symbol: "trash", trash)
         menu.show()
     }
 

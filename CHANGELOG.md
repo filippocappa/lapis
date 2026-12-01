@@ -2,13 +2,15 @@
 
 Newest first. Each entry says what changed and where to find it.
 
-## 1 December 2026 (night), clearer buttons
+## 1 December 2026 (night), less on the page
 
-- **Take Notes** is a red button in the Meetings toolbar. It opens three choices with a line each: *Call on This Mac*, *In Person*, *From a Recording…* (which replaces the separate Transcribe button).
-- **Follow-up**, a button on every meeting. It opens a window with the email Claude wrote from the recap: *To* is filled with the people invited to the meeting's event in Calendar, and a line under it says so (or that the event has nobody's address, so you type it). Change anything, then *Open in Mail* or *Copy*.
-- **Ask** has a name in the toolbar and a new window: the question big, a few to start from, the answer with its times and meetings as links.
+- **Take Notes** is red glass in the Meetings toolbar. It opens three choices with a line each: *Call on This Mac*, *In Person*, *From a Recording…* (which replaces the separate Transcribe button).
+- **Three icons on a meeting**: Copy, Improve, and ⋯ with the rest (follow-up email, Reminders, the recording, Save As, Move to Trash).
+- **Follow-up email** opens a window first: *To* is filled with the people invited to the meeting's event in Calendar, and a line under it says so (or that nobody's address is there). Change anything, then *Open in Mail* or *Copy*. It's told when the meeting was ("this evening"), so it no longer says "yesterday" about a call three hours ago.
+- **Ask** has a name in the toolbar and a new window: the question big, a few to start from, the answer with its times and meetings as links, and the window as tall as the answer.
 - **Times in the transcript** are always on the right of each paragraph, like in the recap. They used to move to the left when the same person kept talking.
-- On a narrow window, the buttons on a meeting become just icons instead of being cut.
+- **The call's logo on the Taking notes pill**, with a red dot, so you see which call is being written down even when notes started by themselves.
+- **Sidebar shortcuts** in one word each, with right ⇧⇧ Translate, which was missing. Hover for what they do.
 
 ## 1 December 2026 (evening), before and after a meeting
 
