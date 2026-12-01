@@ -193,17 +193,13 @@ struct MeetingsView: View {
                     .buttonStyle(.glass)
                     .help("Stop and write the recap")
                 } else {
-                    // Red glass, see-through like the rest of the toolbar rather than a flat red button.
+                    // Red glass: the toolbar's own prominent button, so it's the same size as the rest, with a
+                    // see-through red rather than a flat one.
                     Button { starting.toggle() } label: {
-                        Label("Take Notes", systemImage: "record.circle")
-                            .labelStyle(.titleAndIcon)
-                            .fontWeight(.medium)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14).frame(height: 32)
-                            .contentShape(.capsule)
+                        Label("Take Notes", systemImage: "record.circle").labelStyle(.titleAndIcon)
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.tint(Color(nsColor: .systemRed).opacity(0.55)).interactive(), in: .capsule)
+                    .buttonStyle(.glassProminent)
+                    .tint(Color(nsColor: .systemRed).opacity(0.7))
                     .help("Start notes for a call, a meeting in the room, or a recording")
                     .popover(isPresented: $starting, arrowEdge: .bottom) {
                         TakeNotesChoices(
@@ -224,6 +220,8 @@ struct MeetingsView: View {
             }
             // Inside a meeting the rest is about all meetings, so it goes.
             if opened == nil {
+                // Its own capsule, not joined to Ask's.
+                ToolbarSpacer(.fixed)
                 ToolbarItem {
                     Button { NSWorkspace.shared.open(MeetingNotes.folder) } label: { Label("Show Folder", systemImage: "folder") }
                 }
@@ -862,7 +860,6 @@ private struct MeetingDetail: View {
             }
             Spacer(minLength: 12)
             actions
-                .buttonStyle(.glass).controlSize(.regular)
                 .padding(.top, 6)
                 .sheet(isPresented: $followUp) { FollowUpView(meeting: meeting) }
                 #if DEBUG
@@ -872,9 +869,10 @@ private struct MeetingDetail: View {
         }
     }
 
-    /// Three icons: copy, improve, and a menu with the rest.
+    /// Copy, Improve and the rest, as three icons in one glass capsule like the toolbar's. The menus open
+    /// under their icon.
     private var actions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             Button {
                 Paster.copy(MeetingExport.markdown(meeting))
                 withAnimation { copied = true }
@@ -883,21 +881,61 @@ private struct MeetingDetail: View {
                     withAnimation { copied = false }
                 }
             } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 18)
+                ActionIcon(symbol: copied ? "checkmark" : "doc.on.doc")
             }
             .help("Copy the recap and the transcript, to paste anywhere")
-            Button(action: improveMenu) { Image(systemName: "wand.and.stars").frame(width: 18) }
-                .disabled(live)
-                .help("Improve: make these notes again from a better recording, or just the names and the recap")
-            // A plain button that opens the menu: a SwiftUI Menu doesn't take the glass look of the buttons beside it.
-            Button(action: fileMenu) {
-                if working { ProgressView().controlSize(.small).frame(width: 18) }
-                else { Image(systemName: "ellipsis").frame(width: 18, height: 18) }
+            Menu {
+                Section("Improve These Notes") {
+                    Button("From a Recording…", systemImage: "waveform") { MeetingImport.shared.pickImprove(meeting) }
+                    Button("Names and Recap Again", systemImage: "text.badge.checkmark") { MeetingImport.shared.improve(meeting, with: nil) }
+                }
+                Divider()
+                Text("The note as it is now goes to the Trash first.")
+            } label: {
+                ActionIcon(symbol: "wand.and.stars")
+            }
+            .disabled(live)
+            .help("Improve: make these notes again from a better recording, or just the names and the recap")
+            Menu { moreMenu } label: {
+                if working { ProgressView().controlSize(.small).frame(width: 40, height: 32) }
+                else { ActionIcon(symbol: "ellipsis") }
             }
             .help("Follow-up email, Reminders, the recording, save as a file, Move to Trash")
         }
+        .buttonStyle(.plain)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    @ViewBuilder private var moreMenu: some View {
+        let todo = openItems
+        Button("Write Follow-up Email…", systemImage: "envelope") { followUp = true }
+            .disabled(live)
+        Button(todo.isEmpty ? "No Action Items for Reminders" : todo.count == 1 ? "Add 1 Action Item to Reminders" : "Add \(todo.count) Action Items to Reminders",
+               systemImage: "checklist") {
+            run {
+                let n = try await MeetingCalendar.remind(todo, from: meeting.title, on: meeting.started, note: meeting.url)
+                if n == 0 { MeetingImport.shared.lastError = "They're in Reminders already." }
+            }
+        }
+        .disabled(todo.isEmpty || working)
+        if let r = recording {
+            Divider()
+            Button("Play Recording", systemImage: "play") { NotePlayer.shared.play(r, at: 0) }
+            Button("Show Recording in Finder", systemImage: "waveform") { NSWorkspace.shared.activateFileViewerSelecting([r]) }
+        }
+        Divider()
+        Menu("Save As", systemImage: "square.and.arrow.down") {
+            ForEach(MeetingExport.Format.allCases, id: \.self) { f in
+                Button("\(f.rawValue)…") { MeetingExport.save(meeting, as: f) }
+            }
+        }
+        .disabled(live)
+        Button("Open in Editor", systemImage: "square.and.pencil") { NSWorkspace.shared.open(meeting.url) }
+        Button("Show in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
+        Divider()
+        Button("Move to Trash…", systemImage: "trash", role: .destructive, action: trash)
     }
 
     /// What Improve changed, until it's closed.
@@ -1202,35 +1240,6 @@ private struct MeetingDetail: View {
         changed()
     }
 
-    private func fileMenu() {
-        let menu = ClosureMenu()
-        let todo = openItems
-        menu.add("Write Follow-up Email…", symbol: "envelope", enabled: !live) { followUp = true }
-        menu.add(todo.isEmpty ? "No Action Items for Reminders" : todo.count == 1 ? "Add 1 Action Item to Reminders" : "Add \(todo.count) Action Items to Reminders",
-                 symbol: "checklist", enabled: !todo.isEmpty && !working) {
-            run {
-                let n = try await MeetingCalendar.remind(todo, from: meeting.title, on: meeting.started, note: meeting.url)
-                if n == 0 { MeetingImport.shared.lastError = "They're in Reminders already." }
-            }
-        }
-        if let r = recording {
-            menu.separator()
-            menu.add("Play Recording", symbol: "play") { NotePlayer.shared.play(r, at: 0) }
-            menu.add("Show Recording in Finder", symbol: "waveform") { NSWorkspace.shared.activateFileViewerSelecting([r]) }
-        }
-        menu.separator()
-        menu.header("Save As")
-        for f in MeetingExport.Format.allCases {
-            menu.add("\(f.rawValue)…", enabled: !live) { MeetingExport.save(meeting, as: f) }
-        }
-        menu.separator()
-        menu.add("Open in Editor", symbol: "square.and.pencil") { NSWorkspace.shared.open(meeting.url) }
-        menu.add("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
-        menu.separator()
-        menu.add("Move to Trash…", symbol: "trash", trash)
-        menu.show()
-    }
-
     /// Action items not done yet: yours as they are, others' with their name in front.
     private var openItems: [String] {
         let me = NSFullUserName().split(separator: " ").first.map { String($0).lowercased() }
@@ -1250,16 +1259,6 @@ private struct MeetingDetail: View {
             do { try await job() } catch { MeetingImport.shared.lastError = error.localizedDescription }
             working = false
         }
-    }
-
-    private func improveMenu() {
-        let menu = ClosureMenu()
-        menu.header("Improve These Notes")
-        menu.add("From a Recording…", symbol: "waveform") { MeetingImport.shared.pickImprove(meeting) }
-        menu.add("Names and Recap Again", symbol: "text.badge.checkmark") { MeetingImport.shared.improve(meeting, with: nil) }
-        menu.separator()
-        menu.add("The note as it is now goes to the Trash first.", enabled: false) {}
-        menu.show()
     }
 
     /// Puts the place in the note's header, where the list and the next launch read it. Empty takes it out.
@@ -1321,28 +1320,20 @@ private struct MeetingDetail: View {
     }
 }
 
-/// An AppKit menu whose items run closures, shown where the mouse is.
-@MainActor private final class ClosureMenu: NSObject {
-    private let menu = NSMenu()
-    private var actions: [() -> Void] = []
+/// One icon in a meeting's actions: all the same size, whatever the symbol.
+private struct ActionIcon: View {
+    let symbol: String
+    @State private var hover = false
 
-    func header(_ title: String) { menu.addItem(.sectionHeader(title: title)) }
-    func separator() { menu.addItem(.separator()) }
-
-    func add(_ title: String, symbol: String? = nil, enabled: Bool = true, _ action: @escaping () -> Void) {
-        let item = NSMenuItem(title: title, action: enabled ? #selector(run(_:)) : nil, keyEquivalent: "")
-        item.target = self
-        item.tag = actions.count
-        item.isEnabled = enabled
-        if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-        actions.append(action)
-        menu.addItem(item)
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 40, height: 32)
+            .contentShape(.rect)
+            .background(hover ? Color.primary.opacity(0.08) : .clear, in: .capsule)
+            .onHover { hover = $0 }
     }
-
-    @objc private func run(_ item: NSMenuItem) { actions[item.tag]() }
-
-    /// Returns when the menu closes, so self lives until then.
-    func show() { menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
 }
 
 /// Where the meeting was, in the header. Click to change it, or to add one.
