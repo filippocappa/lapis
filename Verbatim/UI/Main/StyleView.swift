@@ -85,7 +85,10 @@ struct StyleView: View {
         var out: [String] = []
         func add(_ id: String) {
             guard !seen.contains(id), id != AppInfo.bundleID,
-                  NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil else { return }
+                  let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return }
+            // System helpers you happened to dictate into (Problem Reporter, a login prompt): no tone to pick.
+            if url.path.contains("/System/Library/CoreServices/") || url.path.contains("/System/Library/PrivateFrameworks/"),
+               id != "com.apple.finder" { return }
             seen.insert(id)
             out.append(id)
         }

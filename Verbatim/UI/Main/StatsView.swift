@@ -4,6 +4,8 @@ import SwiftUI
 
 /// Every number, all time, plus the fun ones.
 struct StatsView: View {
+    /// Stats' own color: the app's accent is graphite on purpose, and the charts read better with a touch of color.
+    static let accent = Color(nsColor: .systemBlue)
     @Query(sort: \Dictation.date, order: .reverse) private var history: [Dictation]
     @Query private var vocab: [VocabEntry]
     @AppStorage(Prefs.Key.typingWPM) private var typingWPM = 40
@@ -54,6 +56,8 @@ struct StatsView: View {
         #if DEBUG
         .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "scrollBottom") ? .bottom : .top)
         #endif
+        // `.tint` alone goes grey whenever the window isn't the front one.
+        .tint(Self.accent)
         .navigationTitle("Stats")
         .toolbarTitleDisplayMode(.inline)
     }
@@ -153,7 +157,7 @@ private struct MiniBars: View {
         HStack(alignment: .bottom, spacing: 3) {
             ForEach(values.indices, id: \.self) { i in
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(i == values.count - 1 ? AnyShapeStyle(.primary) : AnyShapeStyle(values[i] > 0 ? .tertiary : .quaternary))
+                    .fill(i == values.count - 1 ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(values[i] > 0 ? .tertiary : .quaternary))
                     .frame(height: max(2, 30 * values[i] / top))
                     .frame(maxWidth: 14)
             }
@@ -173,7 +177,7 @@ private struct CompareBars: View {
                 HStack(spacing: 8) {
                     GeometryReader { geo in
                         Capsule()
-                            .fill(i == 0 ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                            .fill(i == 0 ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(.tertiary))
                             .frame(width: max(5, geo.size.width * rows[i].value / top))
                     }
                     .frame(height: 5)
@@ -197,7 +201,7 @@ private struct DayDots: View {
                 HStack(spacing: 4) {
                     ForEach(start..<min(start + half, active.count), id: \.self) { i in
                         RoundedRectangle(cornerRadius: 2.5)
-                            .fill(active[i] ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary))
+                            .fill(active[i] ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(.quaternary))
                             .frame(maxWidth: 13).frame(height: 13)
                     }
                 }
@@ -217,7 +221,7 @@ private struct WeekStrip: View {
             ForEach(days, id: \.self) { day in
                 VStack(spacing: 3) {
                     Circle()
-                        .fill(active(day) ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary))
+                        .fill(active(day) ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(.quaternary))
                         .frame(width: 11, height: 11)
                     Text(day.formatted(.dateTime.weekday(.narrow)))
                         .font(.system(size: 9)).foregroundStyle(.tertiary)
@@ -273,7 +277,7 @@ private struct FunFacts: View {
                             GeometryReader { g in
                                 ZStack(alignment: .leading) {
                                     Capsule().fill(.quaternary)
-                                    Capsule().fill(.primary)
+                                    Capsule().fill(StatsView.accent)
                                         .frame(width: g.size.width * (n < i ? 1 : n == i ? progress : 0))
                                 }
                             }
@@ -403,7 +407,7 @@ private struct PerDayChart: View {
                 SectionTitle(title: "Words per day", detail: span == 30 ? "last 30 days" : "last \(span) days")
                 Chart(info.perDay) { d in
                     BarMark(x: .value("Day", d.day, unit: .day), y: .value("Words", d.words), width: .ratio(0.62))
-                        .foregroundStyle(Calendar.current.isDateInToday(d.day) ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.22)))
+                        .foregroundStyle(Calendar.current.isDateInToday(d.day) ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(.primary.opacity(0.22)))
                         .clipShape(.rect(cornerRadius: 3))
                 }
                 .chartXAxis {
@@ -435,7 +439,7 @@ private struct HourChart: View {
                 SectionTitle(title: "Time of day")
                 Chart(info.byHour) { h in
                     BarMark(x: .value("Hour", Self.label(h.hour)), y: .value("Words", h.words), width: .ratio(0.7))
-                        .foregroundStyle(h.hour == peak ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.22)))
+                        .foregroundStyle(h.hour == peak ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(.primary.opacity(0.22)))
                         .clipShape(.rect(cornerRadius: 2))
                 }
                 .chartXAxis {
@@ -464,7 +468,7 @@ private struct WeekdayChart: View {
                 SectionTitle(title: "Day of the week")
                 Chart(info.byWeekday) { d in
                     BarMark(x: .value("Day", d.name), y: .value("Words", d.words), width: .ratio(0.55))
-                        .foregroundStyle(d.words == top && top > 0 ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.22)))
+                        .foregroundStyle(d.words == top && top > 0 ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(.primary.opacity(0.22)))
                         .clipShape(.rect(cornerRadius: 3))
                 }
                 .chartXAxis { AxisMarks { _ in AxisValueLabel() } }
@@ -494,7 +498,7 @@ private struct TopWords: View {
                             Text(w.name).lineLimit(1).frame(width: 120, alignment: .leading)
                             GeometryReader { geo in
                                 Capsule()
-                                    .fill(i == 0 ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.3)))
+                                    .fill(i == 0 ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(.primary.opacity(0.3)))
                                     .frame(width: max(6, geo.size.width * Double(w.count) / top))
                             }
                             .frame(height: 5)
@@ -524,7 +528,7 @@ private struct Languages: View {
                     HStack(spacing: 2) {
                         ForEach(Array(info.languages.enumerated()), id: \.element.id) { i, l in
                             Rectangle()
-                                .fill(.primary.opacity(i == 0 ? 1 : i == 1 ? 0.35 : 0.15))
+                                .fill(StatsView.accent.opacity(i == 0 ? 1 : i == 1 ? 0.45 : 0.2))
                                 .frame(width: max(3, (geo.size.width - 2 * Double(info.languages.count - 1)) * Double(l.count) / total))
                         }
                     }
@@ -533,7 +537,7 @@ private struct Languages: View {
                 .frame(height: 8)
                 ForEach(Array(info.languages.enumerated()), id: \.element.id) { i, l in
                     HStack {
-                        Circle().fill(.primary.opacity(i == 0 ? 1 : i == 1 ? 0.35 : 0.15)).frame(width: 7, height: 7)
+                        Circle().fill(StatsView.accent.opacity(i == 0 ? 1 : i == 1 ? 0.45 : 0.2)).frame(width: 7, height: 7)
                         Text(l.name)
                         Spacer()
                         Text("\(Int((Double(l.count) / total * 100).rounded()))%")

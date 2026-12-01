@@ -11,7 +11,7 @@ struct SettingsView: View {
             switch self {
             case .general: "gearshape"
             case .speech: "waveform"
-            case .meetings: "person.2.wave.2"
+            case .meetings: "video"
             case .permissions: "lock.shield"
             }
         }
@@ -61,7 +61,7 @@ private struct SettingsGroup<Content: View>: View {
             VStack(spacing: 0) {
                 Group(subviews: content) { rows in
                     ForEach(rows.indices, id: \.self) { i in
-                        if i > 0 { Divider().padding(.leading, 52) }
+                        if i > 0 { Divider().padding(.leading, 54) }
                         rows[i]
                     }
                 }
@@ -84,7 +84,7 @@ private struct SettingsRow<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 28, height: 28)

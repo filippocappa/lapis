@@ -7,7 +7,7 @@ struct HistoryView: View {
     @State private var search = ""
     @State private var language = "all"
     @State private var selection: PersistentIdentifier?
-    @State private var showInspector = true
+    @State private var showInspector = false
 
     private var filtered: [Dictation] {
         history.filter { d in
@@ -39,25 +39,45 @@ struct HistoryView: View {
             } else if filtered.isEmpty {
                 ContentUnavailableView.search(text: search)
             } else {
-                List(selection: $selection) {
-                    ForEach(sections, id: \.day) { section in
-                        Section(header(section.day)) {
-                            ForEach(section.items) { d in
-                                HistoryRow(item: d).tag(d.persistentModelID)
-                                    .contextMenu {
-                                        Button("Copy") { Paster.copy(d.text) }
-                                        Divider()
-                                        Button("Delete", role: .destructive) { delete(d) }
-                                    }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("History").font(.pageTitle)
+                            Text("Everything you dictated, with what you said and what got pasted. Click one to see both.")
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.bottom, 6)
+                        ForEach(sections, id: \.day) { section in
+                            SectionTitle(title: header(section.day), detail: summary(section.items))
+                                .padding(.top, 6)
+                            VStack(spacing: 0) {
+                                ForEach(Array(section.items.enumerated()), id: \.element.persistentModelID) { i, d in
+                                    if i > 0 { Divider().padding(.leading, 70) }
+                                    HistoryRow(item: d, selected: selection == d.persistentModelID)
+                                        .onTapGesture {
+                                            selection = selection == d.persistentModelID ? nil : d.persistentModelID
+                                        }
+                                        .contextMenu {
+                                            Button("Copy") { Paster.copy(d.text) }
+                                            Divider()
+                                            Button("Delete", role: .destructive) { delete(d) }
+                                        }
+                                }
                             }
+                            .tile()
                         }
                     }
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 22)
+                    .frame(maxWidth: 1100, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .onDeleteCommand { if let s = selected { delete(s) } }
-                .onCopyCommand { selected.map { [NSItemProvider(object: $0.text as NSString)] } ?? [] }
+                // The details open with a dictation picked, instead of an empty panel taking a third of the page.
+                .onChange(of: selection) { _, new in withAnimation(.snappy) { showInspector = new != nil } }
             }
         }
         .navigationTitle("History")
+        .toolbarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search what you said")
         .toolbar {
             ToolbarItem {
@@ -67,9 +87,6 @@ struct HistoryView: View {
                     Text("Italian").tag("it")
                 }
                 .pickerStyle(.menu)
-            }
-            ToolbarItem {
-                Button { showInspector.toggle() } label: { Label("Details", systemImage: "sidebar.right") }
             }
         }
         #if DEBUG
@@ -90,6 +107,12 @@ struct HistoryView: View {
         return day.formatted(.dateTime.weekday(.wide).month(.wide).day())
     }
 
+    /// "12 dictations · 840 words"
+    private func summary(_ items: [Dictation]) -> String {
+        let words = items.reduce(0) { $0 + $1.words }
+        return "\(items.count) \(items.count == 1 ? "dictation" : "dictations") · \(Format.number(words)) words"
+    }
+
     private func delete(_ d: Dictation) {
         if selection == d.persistentModelID { selection = nil }
         context.delete(d)
@@ -99,24 +122,35 @@ struct HistoryView: View {
 
 private struct HistoryRow: View {
     let item: Dictation
+    let selected: Bool
+    @State private var hover = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            AppIconView(bundleID: item.appBundleID, size: 20)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.text).lineLimit(2)
-                Text("\(item.appName ?? "Unknown app"), \(item.words) words")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
+        HStack(alignment: .top, spacing: 14) {
             Text(item.date.shortTime)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+                .frame(width: 40, alignment: .leading)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.text).lineLimit(2).lineSpacing(2)
+                HStack(spacing: 5) {
+                    AppIconView(bundleID: item.appBundleID, size: 14)
+                    Text(item.appName ?? "Unknown app")
+                    Text("·").foregroundStyle(.tertiary)
+                    Text("\(item.words) words")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 5)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .background(selected ? AnyShapeStyle(.fill.tertiary) : hover ? AnyShapeStyle(.fill.quinary) : AnyShapeStyle(.clear))
+        .contentShape(.rect)
+        .onHover { hover = $0 }
     }
 }
 

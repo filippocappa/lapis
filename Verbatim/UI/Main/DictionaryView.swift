@@ -1,70 +1,92 @@
 import SwiftData
 import SwiftUI
 
+/// Names and jargon the speech model should get right: the ones you added, and the ones learned from your fixes.
 struct DictionaryView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \VocabEntry.added, order: .reverse) private var entries: [VocabEntry]
-    @State private var selection = Set<PersistentIdentifier>()
     @State private var newWord = ""
     @State private var newHeard = ""
+    @State private var search = ""
     @FocusState private var addFocused: Bool
 
+    private var shown: [VocabEntry] {
+        search.isEmpty ? entries : entries.filter {
+            $0.word.localizedCaseInsensitiveContains(search) || $0.heardAs.contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            addBar
-            Divider()
-            if entries.isEmpty {
-                ContentUnavailableView {
-                    Label("No words yet", systemImage: "character.book.closed")
-                } description: {
-                    Text("Add names and jargon you use. Or just fix a word after it's pasted, and it gets learned here.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Dictionary").font(.pageTitle)
+                    Text("Names and jargon you use, so they come out spelled right. Fix a word after it's pasted and it's learned here too.")
+                        .foregroundStyle(.secondary)
                 }
-            } else {
-                Table(entries, selection: $selection) {
-                    TableColumn("Word") { e in
-                        Text(e.word).fontWeight(.medium)
+                .padding(.bottom, 4)
+
+                addBar
+
+                if entries.isEmpty {
+                    ContentUnavailableView {
+                        Label("No words yet", systemImage: "character.book.closed")
+                    } description: {
+                        Text("Add a name above, or fix a word after it's pasted.")
                     }
-                    .width(min: 120, ideal: 180)
-                    TableColumn("Heard as") { e in
-                        Text(e.heardAs.isEmpty ? "–" : e.heardAs.joined(separator: ", "))
-                            .foregroundStyle(.secondary)
-                    }
-                    TableColumn("Added") { e in
-                        Text(e.learned ? "Learned" : "By you").foregroundStyle(.secondary)
-                    }
-                    .width(90)
-                    TableColumn("Always replace") { e in
-                        Toggle("", isOn: Binding(get: { e.alwaysReplace }, set: { e.alwaysReplace = $0; try? context.save() }))
-                            .labelsHidden()
-                            .disabled(e.heardAs.isEmpty)
-                            .help(e.heardAs.isEmpty ? "Add a “heard as” spelling first" : "Swap it in without asking the cleanup model")
-                    }
-                    .width(110)
+                    .padding(.top, 30)
+                } else if shown.isEmpty {
+                    ContentUnavailableView.search(text: search).padding(.top, 30)
+                } else {
+                    let mine = shown.filter { !$0.learned }
+                    let learned = shown.filter(\.learned)
+                    if !mine.isEmpty { group("Added by you", mine) }
+                    if !learned.isEmpty { group("Learned from your fixes", learned) }
+                    Text("“Always swap” puts the word in whenever one of its spellings is heard, without asking the cleanup model. Right-click a word to delete it.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-                .contextMenu(forSelectionType: PersistentIdentifier.self) { ids in
-                    Button("Delete", role: .destructive) { delete(ids) }
-                }
-                .onDeleteCommand { delete(selection) }
             }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 22)
+            .frame(maxWidth: 1100, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .navigationTitle("Dictionary")
-        .navigationSubtitle(entries.isEmpty ? "" : "\(entries.count) words")
+        .toolbarTitleDisplayMode(.inline)
+        .searchable(text: $search, placement: .toolbar, prompt: "Search words")
     }
 
     private var addBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
+            Image(systemName: "plus.circle.fill").foregroundStyle(.tint).font(.title3)
             TextField("Word or name", text: $newWord)
                 .focused($addFocused)
                 .onSubmit(add)
-            TextField("Heard as (optional)", text: $newHeard)
+            Divider().frame(height: 18)
+            TextField("Heard as, if it comes out wrong (optional)", text: $newHeard)
                 .onSubmit(add)
             Button("Add", action: add)
                 .buttonStyle(.glass)
                 .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
                 .keyboardShortcut(.defaultAction)
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(12)
+        .textFieldStyle(.plain)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .tile()
+    }
+
+    private func group(_ title: String, _ items: [VocabEntry]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(title: title, detail: items.count == 1 ? "1 word" : "\(items.count) words")
+                .padding(.top, 8)
+            VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.persistentModelID) { i, e in
+                    if i > 0 { Divider().padding(.leading, 16) }
+                    WordRow(entry: e, save: { try? context.save() }, delete: { delete(e) })
+                }
+            }
+            .tile()
+        }
     }
 
     private func add() {
@@ -74,9 +96,42 @@ struct DictionaryView: View {
         addFocused = true
     }
 
-    private func delete(_ ids: Set<PersistentIdentifier>) {
-        for e in entries where ids.contains(e.persistentModelID) { context.delete(e) }
+    private func delete(_ e: VocabEntry) {
+        context.delete(e)
         try? context.save()
-        selection.subtract(ids)
+    }
+}
+
+private struct WordRow: View {
+    let entry: VocabEntry
+    let save: () -> Void
+    let delete: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.word).font(.body.weight(.medium))
+                if !entry.heardAs.isEmpty {
+                    Text("heard as " + entry.heardAs.map { "“\($0)”" }.joined(separator: ", "))
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 12)
+            if !entry.heardAs.isEmpty {
+                Toggle("Always swap", isOn: Binding(get: { entry.alwaysReplace }, set: { entry.alwaysReplace = $0; save() }))
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help("Put the word in whenever one of its spellings is heard, without asking the cleanup model")
+            }
+            Button(action: delete) { Image(systemName: "trash").foregroundStyle(.secondary) }
+                .buttonStyle(.plain)
+                .help("Delete")
+                .opacity(hover ? 1 : 0)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .contentShape(.rect)
+        .onHover { hover = $0 }
+        .contextMenu { Button("Delete", role: .destructive, action: delete) }
     }
 }
