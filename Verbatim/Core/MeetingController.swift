@@ -30,6 +30,9 @@ final class MeetingController {
     @ObservationIgnored private var notes: MeetingNotes?
     /// The other side, kept in a temp file until the voices are told apart.
     @ObservationIgnored private var callAudio: CallAudio?
+    /// Your side of a call, kept to make the recording with the other side. Not in a room: there the mic is
+    /// all of it, in `callAudio`.
+    @ObservationIgnored private var youAudio: CallAudio?
     @ObservationIgnored private var chunker: Task<Void, Never>?
     /// Reads the names on the call's video tiles every 10 s.
     @ObservationIgnored private var peopleReader: Task<Void, Never>?
@@ -116,6 +119,7 @@ final class MeetingController {
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
         callAudio = CallAudio()
+        youAudio = Prefs.keepRecording ? CallAudio() : nil
         chunker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
@@ -227,10 +231,18 @@ final class MeetingController {
         pending = []
         let audio = callAudio
         callAudio = nil
+        let mine = youAudio
+        youAudio = nil
+        let started = notes.startedAt
         DictationController.shared.showMeeting(.writingNotes)
         return Task {
             for t in waiting { await t.value }
-            if let file = audio?.close() { await notes.tellVoicesApart(file) }
+            let theirs = audio?.close()
+            if let theirs { await notes.tellVoicesApart(theirs) }
+            if Prefs.keepRecording {
+                await MeetingRecording.save([theirs, mine?.close()].compactMap { $0 }, started: started)
+            }
+            mine?.delete()
             notes.nameFromCaptions()
             notes.nameThem()
             // One voice all the way through: still a label Claude can put a name on.
@@ -311,7 +323,7 @@ final class MeetingController {
             you.discard(upTo: p.end)
             // In a room the mic hears everyone, you included: all of it gets told apart by voice.
             let room = inPerson
-            if room { callAudio?.append(p.samples) }
+            if room { callAudio?.append(p.samples) } else { youAudio?.append(p.samples) }
             pending.append(Task { await notes.transcribe(p.samples, at: at, them: room) })
         }
     }

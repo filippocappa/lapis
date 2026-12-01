@@ -7,6 +7,8 @@ struct HistoryView: View {
     @State private var search = ""
     @State private var language = "all"
     @State private var selection: PersistentIdentifier?
+    /// The list takes the keys once a row is clicked, so ⌘C and Delete act on it.
+    @FocusState private var listFocused: Bool
     @State private var showInspector = false
 
     private var filtered: [Dictation] {
@@ -56,6 +58,7 @@ struct HistoryView: View {
                                     HistoryRow(item: d, selected: selection == d.persistentModelID)
                                         .onTapGesture {
                                             selection = selection == d.persistentModelID ? nil : d.persistentModelID
+                                            listFocused = true
                                         }
                                         .contextMenu {
                                             Button("Copy") { Paster.copy(d.text) }
@@ -74,6 +77,13 @@ struct HistoryView: View {
                 }
                 // The details open with a dictation picked, instead of an empty panel taking a third of the page.
                 .onChange(of: selection) { _, new in withAnimation(.snappy) { showInspector = new != nil } }
+                // ⌘C copies the picked dictation and Delete removes it, as in a list.
+                .focusable()
+                .focused($listFocused)
+                .focusEffectDisabled()
+                .onCopyCommand { selected.map { [NSItemProvider(object: $0.text as NSString)] } ?? [] }
+                .onDeleteCommand { if let s = selected { delete(s) } }
+                .onExitCommand { selection = nil }
             }
         }
         .navigationTitle("History")

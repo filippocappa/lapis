@@ -51,6 +51,13 @@ final class MeetingNotes {
                 guard !FileManager.default.fileExists(atPath: target.path) else { continue }
                 if (try? FileManager.default.moveItem(at: url, to: target)) != nil { moved += 1 }
             }
+            // The kept recordings go with them.
+            let rec = old.appending(path: "Recordings")
+            let newRec = new.appending(path: "Recordings")
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: rec.path)) ?? [] where name.hasSuffix(".m4a") {
+                try? FileManager.default.createDirectory(at: newRec, withIntermediateDirectories: true)
+                try? FileManager.default.moveItem(at: rec.appending(path: name), to: newRec.appending(path: name))
+            }
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let path = new.path.hasPrefix(home + "/") ? "~" + new.path.dropFirst(home.count) : new.path
@@ -63,6 +70,7 @@ final class MeetingNotes {
     }
     private let title: String
     private let started: Date
+    var startedAt: Date { started }
     private(set) var lines: [Line] = []
     private var language: String?
     private let log = Logger(subsystem: AppInfo.bundleID, category: "meetings")

@@ -4,6 +4,8 @@ import SwiftUI
 struct MeetingAskView: View {
     /// Only this meeting; nil asks across all of them.
     var meeting: MeetingFile? = nil
+    /// A time in the answer was clicked: show that moment of the meeting.
+    var seek: (String) -> Void = { _ in }
     let open: (MeetingFile) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
@@ -14,6 +16,11 @@ struct MeetingAskView: View {
     @FocusState private var focused: Bool
 
     private var busy: Bool { job != nil }
+
+    /// The last answer for each meeting (and for all of them, under ""), so clicking a time and coming back
+    /// doesn't lose it.
+    @MainActor private static var last: [String: (question: String, answer: MeetingAsk.Answer)] = [:]
+    private var key: String { meeting?.url.path ?? "" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -39,6 +46,7 @@ struct MeetingAskView: View {
                     } else if let answer {
                         Text(asked).font(.headline)
                         Text(styled(answer))
+                            .tint(Color(nsColor: .linkColor))
                             .textSelection(.enabled)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
@@ -69,6 +77,10 @@ struct MeetingAskView: View {
             }
             .frame(minHeight: 160, maxHeight: 460)
             .environment(\.openURL, OpenURLAction { url in
+                if url.scheme == "seek" {
+                    seek(String(url.absoluteString.dropFirst("seek:".count)))
+                    return .handled
+                }
                 guard url.scheme == "meeting", let answer, let i = Int(url.absoluteString.dropFirst("meeting:".count)),
                       answer.meetings.indices.contains(i) else { return .systemAction }
                 open(answer.meetings[i])
@@ -86,7 +98,10 @@ struct MeetingAskView: View {
             .padding(12)
         }
         .frame(width: 600)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            if let l = Self.last[key] { asked = l.question; question = l.question; answer = l.answer }
+        }
     }
 
     private func ask() {
@@ -97,7 +112,9 @@ struct MeetingAskView: View {
         answer = nil
         job = Task {
             do {
-                answer = try await MeetingAsk.answer(q, in: meeting.map { [$0] } ?? MeetingFile.all())
+                let a = try await MeetingAsk.answer(q, in: meeting.map { [$0] } ?? MeetingFile.all())
+                answer = a
+                Self.last[key] = (q, a)
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
@@ -111,7 +128,26 @@ struct MeetingAskView: View {
             let t = line.trimmingCharacters(in: .whitespaces)
             return t.hasPrefix("- ") || t.hasPrefix("* ") ? "•  " + t.dropFirst(2) : line
         }.joined(separator: "\n")
+        let linked = meeting == nil ? text : Self.linkTimes(text)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        return (try? AttributedString(markdown: linked, options: options)) ?? AttributedString(linked)
+    }
+
+    /// "(12:34)" and "(8:17, 58:24)" → each time a link to that moment of the meeting.
+    static func linkTimes(_ text: String) -> String {
+        let time = "\\d{1,2}:\\d{2}(?::\\d{2})?"
+        guard let group = try? NSRegularExpression(pattern: "\\((\(time)(?:\\s*[,;–-]\\s*\(time))*)\\)"),
+              let one = try? NSRegularExpression(pattern: time) else { return text }
+        let ns = text as NSString
+        var out = ""
+        var at = 0
+        for m in group.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: at, length: m.range.location - at))
+            let inside = ns.substring(with: m.range(at: 1))
+            out += "(" + one.stringByReplacingMatches(in: inside, range: NSRange(location: 0, length: (inside as NSString).length),
+                                                     withTemplate: "[$0](seek:$0)") + ")"
+            at = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: at)
     }
 }

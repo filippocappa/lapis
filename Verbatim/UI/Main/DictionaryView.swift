@@ -42,7 +42,7 @@ struct DictionaryView: View {
                     let learned = shown.filter(\.learned)
                     if !mine.isEmpty { group("Added by you", mine) }
                     if !learned.isEmpty { group("Learned from your fixes", learned) }
-                    Text("“Always swap” puts the word in whenever one of its spellings is heard, without asking the cleanup model. Right-click a word to delete it.")
+                    Text("Click a word to change how it's written: it's pasted exactly like that. “Always swap” replaces its “heard as” spellings with it every time; off, the cleanup model is only told about the word and decides.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -107,31 +107,90 @@ private struct WordRow: View {
     let save: () -> Void
     let delete: () -> Void
     @State private var hover = false
+    @State private var editing = false
+    @State private var word = ""
+    @State private var heard = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 12) {
+            if editing { editor } else { label }
+            Spacer(minLength: 12)
+            if !editing && !entry.heardAs.isEmpty {
+                Toggle("Always swap", isOn: Binding(get: { entry.alwaysReplace }, set: { entry.alwaysReplace = $0; save() }))
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help("On: whenever one of its “heard as” spellings comes out, it's replaced with this word, exactly as written here. Off: the cleanup model is only told about the word and decides.")
+            }
+            if editing {
+                Button("Cancel") { editing = false }
+                Button("Save", action: commit).buttonStyle(.glass).keyboardShortcut(.defaultAction)
+            } else {
+                Button(action: delete) { Image(systemName: "trash").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .help("Delete")
+                    .opacity(hover ? 1 : 0)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .contentShape(.rect)
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button("Edit", action: edit)
+            Button("Delete", role: .destructive, action: delete)
+        }
+    }
+
+    /// The word and its spellings: click to change them.
+    private var label: some View {
+        Button(action: edit) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.word).font(.body.weight(.medium))
+                    .underline(hover, color: .secondary.opacity(0.5))
                 if !entry.heardAs.isEmpty {
                     Text("heard as " + entry.heardAs.map { "“\($0)”" }.joined(separator: ", "))
                         .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            Spacer(minLength: 12)
-            if !entry.heardAs.isEmpty {
-                Toggle("Always swap", isOn: Binding(get: { entry.alwaysReplace }, set: { entry.alwaysReplace = $0; save() }))
-                    .toggleStyle(.switch).controlSize(.mini)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .help("Put the word in whenever one of its spellings is heard, without asking the cleanup model")
-            }
-            Button(action: delete) { Image(systemName: "trash").foregroundStyle(.secondary) }
-                .buttonStyle(.plain)
-                .help("Delete")
-                .opacity(hover ? 1 : 0)
+            .contentShape(.rect)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .contentShape(.rect)
-        .onHover { hover = $0 }
-        .contextMenu { Button("Delete", role: .destructive, action: delete) }
+        .buttonStyle(.plain)
+        .help("Click to change how it's written, or what it's heard as")
+    }
+
+    private var editor: some View {
+        HStack(spacing: 10) {
+            TextField("Word", text: $word)
+                .font(.body.weight(.medium))
+                .focused($focused)
+                .frame(maxWidth: 220)
+            Divider().frame(height: 18)
+            TextField("Heard as, separated by commas", text: $heard)
+        }
+        .textFieldStyle(.plain)
+        .onSubmit(commit)
+        .onExitCommand { editing = false }
+    }
+
+    private func edit() {
+        word = entry.word
+        heard = entry.heardAs.joined(separator: ", ")
+        editing = true
+        focused = true
+    }
+
+    private func commit() {
+        let w = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !w.isEmpty else { editing = false; return }
+        var spellings: [String] = []
+        for h in heard.split(separator: ",") {
+            let h = h.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !h.isEmpty, h != w.lowercased(), !spellings.contains(h) { spellings.append(h) }
+        }
+        entry.word = w
+        entry.heardAs = spellings
+        if spellings.isEmpty { entry.alwaysReplace = false }
+        save()
+        editing = false
     }
 }

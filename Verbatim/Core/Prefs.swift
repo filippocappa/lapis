@@ -26,6 +26,8 @@ enum Prefs {
         static let speechEngine = "speechEngine"        // "groq" (local model as backup) or "local" (never sends audio)
         static let localModel = "localModel"            // LocalModel raw value
         static let meetingCalendar = "meetingCalendar"
+        static let keepRecording = "keepRecording"      // keep the call's audio next to the notes, to play from a line
+        static let meetingBrief = "meetingBrief"        // 5 minutes before a Calendar meeting, what was said last time
         static let meetingLocation = "meetingLocation"  // where this Mac is, when the Calendar event has no place  // read the attendees of the call from Calendar
         static let spokenSend = "spokenSend"            // "send" at the end of a dictation presses Return
         static let meetingAutoStart = "meetingAutoStart" // take notes as soon as a call starts, without asking
@@ -60,6 +62,8 @@ enum Prefs {
             Key.localModel: LocalModel.parakeet.rawValue,
             Key.pillPlace: "pill",
             Key.meetingCalendar: false,
+            Key.meetingBrief: true,
+            Key.keepRecording: true,
             Key.meetingLocation: false,
             Key.spokenSend: true,
             Key.meetingAutoStart: false,
@@ -82,6 +86,8 @@ enum Prefs {
     static var sounds: Bool { d.bool(forKey: Key.sounds) }
     static var meetingOffer: Bool { d.bool(forKey: Key.meetingOffer) }
     static var meetingCalendar: Bool { d.bool(forKey: Key.meetingCalendar) }
+    static var meetingBrief: Bool { d.bool(forKey: Key.meetingBrief) }
+    static var keepRecording: Bool { d.bool(forKey: Key.keepRecording) }
     static var meetingLocation: Bool { d.bool(forKey: Key.meetingLocation) }
     static var spokenSend: Bool { d.bool(forKey: Key.spokenSend) }
     static var meetingAutoStart: Bool { d.bool(forKey: Key.meetingAutoStart) }

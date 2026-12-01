@@ -67,6 +67,25 @@ enum MeetingCalendar {
         return names
     }
 
+    /// Email addresses of the other people in the event at that time, for a follow-up email.
+    static func emails(at date: Date) -> [String] {
+        guard let event = event(at: date, people: true) else { return [] }
+        return others(event).compactMap(\.email)
+    }
+
+    /// Everyone in an event but you, with their name and address when Calendar has them.
+    fileprivate static func others(_ e: EKEvent) -> [(name: String?, email: String?)] {
+        var out: [(name: String?, email: String?)] = []
+        for p in (e.attendees ?? []) + [e.organizer].compactMap({ $0 }) where !p.isCurrentUser {
+            let mail = p.url.absoluteString.hasPrefix("mailto:") ? String(p.url.absoluteString.dropFirst(7)).removingPercentEncoding : nil
+            let name = p.name?.trimmingCharacters(in: .whitespaces)
+            let n = name?.isEmpty == false && name?.contains("@") == false ? name : nil
+            if out.contains(where: { ($0.email != nil && $0.email == mail) || ($0.name != nil && $0.name == n) }) { continue }
+            out.append((n, mail))
+        }
+        return out
+    }
+
     /// A meeting coming up, for the Meetings page and the menu bar.
     struct Upcoming: Identifiable, Equatable {
         let id: String
@@ -79,6 +98,8 @@ enum MeetingCalendar {
         let service: String?
         /// Where it is, when it's somewhere ("Via Roma 1, Torino").
         var location: String? = nil
+        /// The other people invited: names, or addresses when there's no name.
+        var people: [String] = []
     }
 
     /// Hosts of call links, and the service each one is.
@@ -104,7 +125,8 @@ enum MeetingCalendar {
                 return Upcoming(id: "\(e.eventIdentifier ?? "") \(e.startDate.timeIntervalSince1970)",
                                 title: title?.isEmpty == false ? title! : "Meeting",
                                 start: e.startDate, end: e.endDate, link: call?.url, service: call?.service,
-                                location: place(e))
+                                location: place(e),
+                                people: others(e).compactMap { $0.name ?? $0.email })
             }
     }
 
@@ -117,5 +139,47 @@ enum MeetingCalendar {
             }
         }
         return nil
+    }
+}
+
+// MARK: Reminders
+
+extension MeetingCalendar {
+    struct RemindersError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// Puts action items in Reminders' default list, each with the meeting in its notes and a due date when the
+    /// item says one ("by Tuesday"). Ones already there and not done are left alone. Returns how many were added.
+    static func remind(_ items: [String], from title: String, on date: Date, note: URL) async throws -> Int {
+        guard (try? await store.requestFullAccessToReminders()) == true else {
+            throw RemindersError(errorDescription: "Reminders access is off. Turn it on in System Settings → Privacy & Security → Reminders.")
+        }
+        guard let list = store.defaultCalendarForNewReminders() else {
+            throw RemindersError(errorDescription: "There's no list in Reminders to add them to.")
+        }
+        // Only the titles cross over: reminders themselves aren't Sendable.
+        let have: Set<String> = await withCheckedContinuation { done in
+            store.fetchReminders(matching: store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: [list])) {
+                done.resume(returning: Set(($0 ?? []).compactMap { $0.title?.lowercased() }))
+            }
+        }
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
+        var added = 0
+        for item in items where !have.contains(item.lowercased()) {
+            let r = EKReminder(eventStore: store)
+            r.calendar = list
+            r.title = item
+            r.notes = "From “\(title)”, \(date.formatted(date: .abbreviated, time: .shortened))"
+            r.url = note
+            if let due = detector?.firstMatch(in: item, range: NSRange(item.startIndex..., in: item))?.date, due > date {
+                r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day], from: due)
+            }
+            try store.save(r, commit: false)
+            added += 1
+        }
+        try store.commit()
+        log.notice("reminders: \(added) action items added")
+        return added
     }
 }

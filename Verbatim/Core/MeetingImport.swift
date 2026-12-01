@@ -15,6 +15,8 @@ final class MeetingImport {
     private(set) var status = ""
     var lastError: String?
     @ObservationIgnored private(set) var lastFile: URL?
+    /// What Improve changed, shown on the note it made until closed.
+    var improved: (url: URL, before: String, after: String)?
 
     @ObservationIgnored private var queue: [URL] = []
     @ObservationIgnored private(set) var running = false
@@ -178,6 +180,8 @@ final class MeetingImport {
         // A note renamed by hand gets a new file from the title and time: the old one is in the Trash already.
         if notes.file.standardizedFileURL != m.url.standardizedFileURL { try? FileManager.default.removeItem(at: m.url) }
         log.notice("meeting improved, recap written: \(ok)")
+        let new = (try? String(contentsOf: notes.file, encoding: .utf8)).map(Self.transcript(of:)) ?? []
+        improved = (notes.file, Self.describe(old), Self.describe(new))
         file = nil
         status = ""
         lastFile = notes.file
@@ -198,6 +202,20 @@ final class MeetingImport {
             log.error("couldn't trash a copy of the note: \(error.localizedDescription, privacy: .public)")
             return false
         }
+    }
+
+    /// "4 voices, 2 without a name, 312 lines": to see what Improve changed.
+    static func describe(_ lines: [(at: Double, speaker: String, text: String)]) -> String {
+        guard !lines.isEmpty else { return "no transcript" }
+        let voices = Set(lines.map(\.speaker).filter { $0 != "You" })
+        let unnamed = voices.filter { $0 == "Them" || $0.hasPrefix("Person ") }.count
+        var out = voices.count == 1 ? "1 voice" : "\(voices.count) voices"
+        if voices.count > 0 {
+            out += unnamed == 0 ? (voices.count == 1 ? ", named" : ", all named")
+                : unnamed == voices.count ? (unnamed == 1 ? ", no name" : ", none named") : ", \(unnamed) without a name"
+        }
+        let words = lines.reduce(0) { $0 + $1.text.split(separator: " ").count }
+        return out + " · \(lines.count) lines · \(Format.number(words)) words"
     }
 
     /// The transcript lines of a note: "**12:34 Name:** text".

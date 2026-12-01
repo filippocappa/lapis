@@ -270,6 +270,40 @@ enum Demo {
             }
             return
         }
+        // -testFollowUp <note.md>: the follow-up email for that note. -testBrief "Title|Name, Name": the
+        // notification a Calendar meeting with that title and those people would get.
+        if let path = d.string(forKey: "testFollowUp") {
+            Task {
+                guard let m = MeetingFile(url: URL(fileURLWithPath: path)) else { print("no note"); exit(1) }
+                do {
+                    let mail = try await MeetingFollowUp.draft(m)
+                    print("to:", MeetingCalendar.emails(at: m.started.addingTimeInterval(60)))
+                    print("subject:", mail.subject); print(mail.body)
+                } catch { print("failed:", error.localizedDescription) }
+                exit(0)
+            }
+            return
+        }
+        // -testRecording "them.caf|you.caf" -recordingStarted <epoch>: mixes them into that meeting's recording.
+        if let spec = d.string(forKey: "testRecording") {
+            Task {
+                let started = Date(timeIntervalSince1970: d.double(forKey: "recordingStarted"))
+                await MeetingRecording.save(spec.components(separatedBy: "|").map { URL(fileURLWithPath: $0) }, started: started)
+                print(MeetingRecording.existing(for: started)?.path ?? "no recording")
+                exit(0)
+            }
+            return
+        }
+        if let spec = d.string(forKey: "testBrief") {
+            let parts = spec.components(separatedBy: "|")
+            let u = MeetingCalendar.Upcoming(id: "test", title: parts[0], start: Date().addingTimeInterval(300), end: Date().addingTimeInterval(3600),
+                                             link: nil, service: nil,
+                                             people: parts.count > 1 ? parts[1].components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) } : [])
+            if let m = MeetingBrief.previous(for: u, in: MeetingFile.all()) {
+                print("last:", m.title, m.started); print(MeetingBrief.brief(m) ?? "(nothing)")
+            } else { print("no earlier meeting") }
+            exit(0)
+        }
         // -testAsk "question" [-askFrom <folder>]: asks across the meetings (or the .md files in the folder).
         if let q = d.string(forKey: "testAsk") {
             Task {

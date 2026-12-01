@@ -123,6 +123,8 @@ struct MeetingsView: View {
     @State private var find = ""
     @State private var confirmDelete: MeetingFile?
     @State private var asking = false
+    /// A time Ask's answer pointed to ("12:34"): the open meeting shows that line.
+    @State private var seek: String?
     @State private var upcoming: [MeetingCalendar.Upcoming] = []
     @AppStorage(Prefs.Key.meetingCalendar) private var calendarOn = false
     private var controller: MeetingController { .shared }
@@ -159,7 +161,7 @@ struct MeetingsView: View {
                     .buttonStyle(.glass)
                 }
             } else if let m = opened {
-                MeetingDetail(meeting: m, live: isLive(m), note: note(m), find: $find, changed: reload, trash: { confirmDelete = m })
+                MeetingDetail(meeting: m, live: isLive(m), note: note(m), find: $find, seek: $seek, changed: reload, trash: { confirmDelete = m })
                     .id(m.url)
             } else {
                 feed
@@ -238,11 +240,30 @@ struct MeetingsView: View {
         .onChange(of: importer.file) { _, new in if let new { reload(); open = new } }
         #if DEBUG
         // -openMeeting <path> opens one meeting at launch, for checking the page.
-        .onAppear { if let path = UserDefaults.standard.string(forKey: "openMeeting") { open = URL(fileURLWithPath: path) } }
+        .onAppear {
+            guard let path = UserDefaults.standard.string(forKey: "openMeeting") else { return }
+            open = URL(fileURLWithPath: path)
+            // -demoPlayer YES: the recording's player, paused a few seconds in.
+            if UserDefaults.standard.bool(forKey: "demoPlayer"), let m = MeetingFile(url: URL(fileURLWithPath: path)),
+               let r = MeetingRecording.existing(for: m.started) {
+                NotePlayer.shared.play(r, at: 3)
+                NotePlayer.shared.toggle()
+            }
+            // -demoImproved YES: the box Improve leaves on the note.
+            if UserDefaults.standard.bool(forKey: "demoImproved") {
+                let old = MeetingImport.transcript(of: (try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
+                MeetingImport.shared.improved = (URL(fileURLWithPath: path),
+                                                 "2 voices, 1 without a name · 48 lines · 2,910 words",
+                                                 MeetingImport.describe(old))
+            }
+        }
         #endif
         .onChange(of: search) { _, new in if !new.isEmpty { open = nil } }
         .sheet(isPresented: $asking) {
-            MeetingAskView(meeting: opened) { m in
+            MeetingAskView(meeting: opened, seek: { time in
+                asking = false
+                seek = time
+            }) { m in
                 search = ""
                 open = m.url
                 asking = false
@@ -575,6 +596,8 @@ private struct MeetingDetail: View {
     let live: Bool
     var note: String?
     @Binding var find: String
+    /// A time to show in the transcript, from an Ask answer.
+    @Binding var seek: String?
     let changed: () -> Void
     let trash: () -> Void
     /// Where it was, from Calendar, for notes written before the location was saved in them.
@@ -583,6 +606,10 @@ private struct MeetingDetail: View {
     /// The transcript line a recap point was clicked for: scrolled to, and lit for a moment.
     @State private var jump: Int?
     @State private var lit: Int?
+    /// Writing the follow-up email, or adding to Reminders: the share button spins meanwhile.
+    @State private var working = false
+    /// The call's audio, when it was kept.
+    @State private var recording: URL?
 
     private enum Block: Hashable {
         case section(String), heading(String), bullet(String), task(String, done: Bool, line: Int)
@@ -687,6 +714,9 @@ private struct MeetingDetail: View {
                 // Lazy: a long call has hundreds of lines, and laying them all out made scrolling stutter.
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header
+                    if let i = MeetingImport.shared.improved, i.url.standardizedFileURL == meeting.url.standardizedFileURL {
+                        improved(before: i.before, after: i.after).padding(.top, 18)
+                    }
                     if !find.trimmingCharacters(in: .whitespaces).isEmpty {
                         found(find.trimmingCharacters(in: .whitespaces))
                     } else {
@@ -719,7 +749,20 @@ private struct MeetingDetail: View {
             }
         }
         .environment(\.speakerColors, SpeakerColors(order: shares.map(\.name)))
+        .onChange(of: seek, initial: true) { _, time in
+            guard let time else { return }
+            seek = nil
+            find = ""
+            guard let l = line(at: time) else { return }
+            // After the sheet has gone, so the scroll is seen.
+            Task { try? await Task.sleep(for: .milliseconds(250)); jump = l }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let r = recording, NotePlayer.shared.url == r { PlayerBar().padding(.horizontal, 36).padding(.bottom, 14) }
+        }
+        .onDisappear { if NotePlayer.shared.url == recording { NotePlayer.shared.stop() } }
         .task(id: meeting.url) {
+            recording = live ? nil : MeetingRecording.existing(for: meeting.started)
             if meeting.location == nil { foundLocation = MeetingCalendar.location(at: meeting.started.addingTimeInterval(60)) }
         }
     }
@@ -817,14 +860,44 @@ private struct MeetingDetail: View {
                     .disabled(live)
                     .help("Make these notes again: from a better recording, like the call's video, or just the names and the recap")
                 // A plain button that opens the menu: a SwiftUI Menu doesn't take the glass look of the buttons beside it.
-                Button(action: fileMenu) { Image(systemName: "square.and.arrow.up") }
-                    .help("Save as a file, or open it")
+                Button(action: fileMenu) {
+                    if working { ProgressView().controlSize(.small) } else { Image(systemName: "square.and.arrow.up") }
+                }
+                .help("Write the follow-up email, add the action items to Reminders, or save as a file")
                 Button(action: trash) { Image(systemName: "trash") }
                     .help("Move to Trash")
             }
             .buttonStyle(.glass).controlSize(.regular)
             .padding(.top, 6)
         }
+    }
+
+    /// What Improve changed, until it's closed.
+    private func improved(before: String, after: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "wand.and.stars").foregroundStyle(.secondary).padding(.top, 2)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
+                GridRow {
+                    Text("Before").foregroundStyle(.secondary)
+                    Text(before).foregroundStyle(.secondary)
+                }
+                GridRow {
+                    Text("Now").fontWeight(.medium)
+                    Text(after)
+                }
+                Text("The note as it was is in the Trash, if this one came out worse.")
+                    .font(.caption).foregroundStyle(.tertiary)
+                    .gridCellColumns(2)
+                    .padding(.top, 3)
+            }
+            .font(.callout)
+            Spacer(minLength: 8)
+            Button { MeetingImport.shared.improved = nil } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }
+                .buttonStyle(.plain)
+                .help("Close")
+        }
+        .padding(14)
+        .boxed(12)
     }
 
     /// A thin bar of who spoke how much, and the numbers under it.
@@ -1051,7 +1124,8 @@ private struct MeetingDetail: View {
                                rename: { rename(speaker, to: $0) },
                                edit: { setLine(line, text: $0) },
                                saidBy: { setSpeaker(line, time: time, to: $0) },
-                               delete: { removeLine(line) })
+                               delete: { removeLine(line) },
+                               play: recording.map { url in { NotePlayer.shared.play(url, at: Self.seconds(time).map(Double.init) ?? 0) } })
                 .id(line)
             } else {
                 view(b)
@@ -1102,6 +1176,21 @@ private struct MeetingDetail: View {
 
     private func fileMenu() {
         let menu = ClosureMenu()
+        let todo = openItems
+        menu.add("Write Follow-up Email", symbol: "envelope", enabled: !live && !working) { run { try await MeetingFollowUp.compose(meeting) } }
+        menu.add(todo.isEmpty ? "No Action Items for Reminders" : todo.count == 1 ? "Add 1 Action Item to Reminders" : "Add \(todo.count) Action Items to Reminders",
+                 symbol: "checklist", enabled: !todo.isEmpty && !working) {
+            run {
+                let n = try await MeetingCalendar.remind(todo, from: meeting.title, on: meeting.started, note: meeting.url)
+                if n == 0 { MeetingImport.shared.lastError = "They're in Reminders already." }
+            }
+        }
+        if let r = recording {
+            menu.separator()
+            menu.add("Play Recording", symbol: "play") { NotePlayer.shared.play(r, at: 0) }
+            menu.add("Show Recording in Finder", symbol: "waveform") { NSWorkspace.shared.activateFileViewerSelecting([r]) }
+        }
+        menu.separator()
         menu.header("Save As")
         for f in MeetingExport.Format.allCases {
             menu.add("\(f.rawValue)…", enabled: !live) { MeetingExport.save(meeting, as: f) }
@@ -1110,6 +1199,27 @@ private struct MeetingDetail: View {
         menu.add("Open in Editor", symbol: "square.and.pencil") { NSWorkspace.shared.open(meeting.url) }
         menu.add("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
         menu.show()
+    }
+
+    /// Action items not done yet: yours as they are, others' with their name in front.
+    private var openItems: [String] {
+        let me = NSFullUserName().split(separator: " ").first.map { String($0).lowercased() }
+        return blocks.compactMap { b in
+            guard case let .task(t, done, _) = b, !done else { return nil }
+            let o = owner(Self.cited(t).text.replacingOccurrences(of: "**", with: ""))
+            let what = o.what.trimmingCharacters(in: .whitespaces)
+            guard let who = o.who, who.lowercased() != "you", who.lowercased() != me else { return what }
+            return "\(who): \(what)"
+        }
+    }
+
+    /// Something that takes a moment, with the spinner, and its error in the page's alert.
+    private func run(_ job: @escaping @MainActor () async throws -> Void) {
+        working = true
+        Task { @MainActor in
+            do { try await job() } catch { MeetingImport.shared.lastError = error.localizedDescription }
+            working = false
+        }
     }
 
     private func improveMenu() {
@@ -1249,6 +1359,40 @@ private struct PlaceField: View {
     }
 }
 
+/// Playing the call's recording: pause, 15 s back and on, where it is, close.
+private struct PlayerBar: View {
+    private var player: NotePlayer { .shared }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { player.skip(-15) } label: { Image(systemName: "gobackward.15") }
+                .help("Back 15 seconds")
+            Button { player.toggle() } label: {
+                Image(systemName: player.playing ? "pause.fill" : "play.fill").frame(width: 16)
+            }
+            .help(player.playing ? "Pause" : "Play")
+            Button { player.skip(15) } label: { Image(systemName: "goforward.15") }
+                .help("On 15 seconds")
+            Text(Self.clock(player.time)).monospacedDigit().foregroundStyle(.secondary)
+            Slider(value: Binding(get: { player.time }, set: { player.seek(to: $0) }), in: 0...max(1, player.length))
+                .controlSize(.small)
+            Text(Self.clock(player.length)).monospacedDigit().foregroundStyle(.tertiary)
+            Button { player.stop() } label: { Image(systemName: "xmark") }
+                .help("Stop")
+        }
+        .buttonStyle(.plain)
+        .font(.callout)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .glassEffect(.regular, in: .capsule)
+        .frame(maxWidth: 640)
+    }
+
+    static func clock(_ s: Double) -> String {
+        let t = Int(s)
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
+}
+
 /// A transcript line the recap takes a point from.
 private struct KeyPoint {
     let icon: String
@@ -1277,6 +1421,8 @@ private struct TranscriptLine: View {
     let edit: (String) -> Void
     let saidBy: (String) -> Void
     let delete: () -> Void
+    /// Plays the call's recording from this line, when there is one.
+    var play: (() -> Void)?
     @State private var editing = false
     @State private var draft = ""
     @State private var hover = false
@@ -1284,7 +1430,15 @@ private struct TranscriptLine: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            if continued {
+            if let play, hover {
+                // Over the avatar while the pointer is on the line: hear it.
+                Button(action: play) {
+                    Image(systemName: "play.circle.fill").font(.system(size: 24)).foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .help("Play from here")
+            } else if continued {
                 // Where the avatar would be: when this paragraph was said.
                 Text(time).font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
                     .lineLimit(1).minimumScaleFactor(0.7)

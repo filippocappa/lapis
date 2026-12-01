@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 1 December 2026 (evening), before and after a meeting
+
+- **What you said last time.** Five minutes before a meeting in Calendar, a notification with the last meeting with the same people (or the same name), its first point and what was left open. Click it to open those notes. Read from the recap, nothing is sent anywhere. Settings → Meetings → Before a meeting.
+- **Follow-up email.** In a meeting's share menu, *Write Follow-up Email*: Claude (or Groq) writes the thank-you with what was decided and who does what, in the meeting's language, and Mail opens it addressed to the people invited in Calendar.
+- **Action items to Reminders.** In the same menu. The open ones go to your default list, with the meeting in the notes and a due date when the item says one ("by Tuesday"). Ones already there are skipped.
+- **Hear a line again.** The call's audio is now kept, both sides mixed into a small AAC file in `Recordings` next to the notes. Hover a line of the transcript and press play; a player at the bottom goes back and on 15 s. Settings → Meetings → Keep the recording.
+- **Click a time in Ask.** Inside a meeting, the times in Ask's answer are links: click one and the transcript scrolls to that line. The answer is still there when you open Ask again.
+- **What Improve changed.** After Improve, a box on the note shows before and now: how many voices, how many without a name, lines and words.
+- **Dictionary words can be edited.** Click a word to fix how it's written (it's pasted exactly like that) or what it's heard as. The page now says what Always swap does.
+- **History keys.** Click a dictation, then ⌘C copies it and Delete removes it. Esc lets go.
+
 ## 1 December 2026, a real Zoom call: the right mic, the right speed, names from Zoom, Improve
 
 Found on an hour-long Zoom webinar, fixed after it.

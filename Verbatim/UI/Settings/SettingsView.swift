@@ -741,6 +741,8 @@ private struct KeyField: View {
 private struct MeetingSettings: View {
     @AppStorage(Prefs.Key.meetingCalendar) private var calendar = false
     @AppStorage(Prefs.Key.meetingLocation) private var place = false
+    @AppStorage(Prefs.Key.meetingBrief) private var brief = true
+    @AppStorage(Prefs.Key.keepRecording) private var keepRecording = true
     @State private var placeDenied = false
     @AppStorage(Prefs.Key.meetingOffer) private var offer = true
     @AppStorage(Prefs.Key.meetingAutoStart) private var autoStart = false
@@ -760,6 +762,10 @@ private struct MeetingSettings: View {
                     Button("Change…") { pickFolder() }
                         .disabled(MeetingController.shared.isRecording)
                         .help(MeetingController.shared.isRecording ? "Stop the notes first" : "")
+                }
+                SettingsRow(symbol: "waveform", title: "Keep the recording",
+                            detail: "The call's audio, in Recordings next to the notes (about 15 MB an hour). Hover a line of the transcript to hear it again.") {
+                    Switch(isOn: $keepRecording)
                 }
             }
             .confirmationDialog("Move the \(MeetingNotes.files(in: folder).count) meetings already saved to “\(newFolder?.lastPathComponent ?? "")”?",
@@ -781,6 +787,14 @@ private struct MeetingSettings: View {
                                 detail: "Shows Take Notes on the pill when a call starts.") {
                         Switch(isOn: $offer)
                     }
+                }
+            }
+
+            SettingsGroup(title: "Before a meeting") {
+                SettingsRow(symbol: "clock.arrow.circlepath", title: "What you said last time",
+                            detail: calendar ? "5 minutes before a meeting in Calendar, a notification with the last meeting with the same people, and what was left open."
+                                : "Needs Names from Calendar, below: 5 minutes before a meeting, what you said last time with the same people.") {
+                    Switch(isOn: $brief).disabled(!calendar)
                 }
             }
 

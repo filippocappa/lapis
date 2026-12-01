@@ -128,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         controller.start()
         MeetingController.shared.startWatching()
+        MeetingBrief.start()
         DockPolicy.start()
 
         #if DEBUG

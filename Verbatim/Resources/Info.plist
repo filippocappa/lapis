@@ -36,6 +36,8 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Adds a meeting's action items to Reminders, when you ask.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>$(APP_DISPLAY_NAME) listens only while you dictate, to turn your voice into text.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
