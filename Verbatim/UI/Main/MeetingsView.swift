@@ -123,6 +123,8 @@ struct MeetingsView: View {
     @State private var find = ""
     @State private var confirmDelete: MeetingFile?
     @State private var asking = false
+    /// The ways to start notes, open under the Take Notes button.
+    @State private var starting = false
     /// A time Ask's answer pointed to ("12:34"): the open meeting shows that line.
     @State private var seek: String?
     @State private var upcoming: [MeetingCalendar.Upcoming] = []
@@ -185,31 +187,35 @@ struct MeetingsView: View {
             }
             ToolbarItem {
                 if controller.isRecording {
-                    Button { controller.stop() } label: { Label("Stop Notes", systemImage: "stop.circle") }
-                } else {
-                    Menu {
-                        Button("Call on This Mac") { controller.start() }
-                        Button("In Person") { controller.startInPerson() }
-                    } label: {
-                        Label("Take Notes", systemImage: "record.circle")
-                    } primaryAction: {
-                        controller.start()
+                    Button { controller.stop() } label: {
+                        Label("Stop Notes", systemImage: "stop.fill").labelStyle(.titleAndIcon)
                     }
-                    .help("Click for a call on this Mac. Hold for a meeting in the room, heard through the mic.")
+                    .help("Stop and write the recap")
+                } else {
+                    Button { starting.toggle() } label: {
+                        Label("Take Notes", systemImage: "record.circle").labelStyle(.titleAndIcon)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Color(nsColor: .systemRed))
+                    .help("Start notes for a call, a meeting in the room, or a recording")
+                    .popover(isPresented: $starting, arrowEdge: .bottom) {
+                        TakeNotesChoices(
+                            call: { starting = false; controller.start() },
+                            inPerson: { starting = false; controller.startInPerson() },
+                            recording: { starting = false; importer.pick() })
+                    }
                 }
             }
             // Ask works on both: all meetings from the list, only this one inside it.
             ToolbarItem {
-                Button { asking = true } label: { Label("Ask", systemImage: "text.magnifyingglass") }
-                    .help(opened == nil ? "Ask a question about all your meetings" : "Ask a question about this meeting")
-                    .disabled(meetings.isEmpty)
+                Button { asking = true } label: {
+                    Label("Ask", systemImage: "sparkles").labelStyle(.titleAndIcon)
+                }
+                .help(opened == nil ? "Ask a question about all your meetings" : "Ask a question about this meeting")
+                .disabled(meetings.isEmpty)
             }
             // Inside a meeting the rest is about all meetings, so it goes.
             if opened == nil {
-                ToolbarItem {
-                    Button { importer.pick() } label: { Label("Transcribe a Recording", systemImage: "waveform.badge.plus") }
-                        .help("Transcribe a recording or a video into a meeting. You can also drop it here.")
-                }
                 ToolbarItem {
                     Button { NSWorkspace.shared.open(MeetingNotes.folder) } label: { Label("Show Folder", systemImage: "folder") }
                 }
@@ -243,6 +249,9 @@ struct MeetingsView: View {
         .onAppear {
             guard let path = UserDefaults.standard.string(forKey: "openMeeting") else { return }
             open = URL(fileURLWithPath: path)
+            // -demoAsk YES / -demoStart YES: the Ask window, or the ways to start notes.
+            asking = UserDefaults.standard.bool(forKey: "demoAsk")
+            starting = UserDefaults.standard.bool(forKey: "demoStart")
             // -demoPlayer YES: the recording's player, paused a few seconds in.
             if UserDefaults.standard.bool(forKey: "demoPlayer"), let m = MeetingFile(url: URL(fileURLWithPath: path)),
                let r = MeetingRecording.existing(for: m.started) {
@@ -610,6 +619,7 @@ private struct MeetingDetail: View {
     @State private var working = false
     /// The call's audio, when it was kept.
     @State private var recording: URL?
+    @State private var followUp = false
 
     private enum Block: Hashable {
         case section(String), heading(String), bullet(String), task(String, done: Bool, line: Int)
@@ -843,32 +853,48 @@ private struct MeetingDetail: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
-            HStack(spacing: 8) {
-                Button {
-                    Paster.copy(MeetingExport.markdown(meeting))
-                    withAnimation { copied = true }
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        withAnimation { copied = false }
-                    }
-                } label: {
-                    Label(copied ? "Copied" : "Copy Notes", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .help("Copy the recap and the transcript, to paste anywhere")
-                Button(action: improveMenu) { Label("Improve", systemImage: "wand.and.stars") }
-                    .disabled(live)
-                    .help("Make these notes again: from a better recording, like the call's video, or just the names and the recap")
-                // A plain button that opens the menu: a SwiftUI Menu doesn't take the glass look of the buttons beside it.
-                Button(action: fileMenu) {
-                    if working { ProgressView().controlSize(.small) } else { Image(systemName: "square.and.arrow.up") }
-                }
-                .help("Write the follow-up email, add the action items to Reminders, or save as a file")
-                Button(action: trash) { Image(systemName: "trash") }
-                    .help("Move to Trash")
+            // With names when they fit, as icons when the window is narrow.
+            ViewThatFits(in: .horizontal) {
+                actions.labelStyle(.titleAndIcon)
+                actions.labelStyle(.iconOnly)
             }
             .buttonStyle(.glass).controlSize(.regular)
+            .sheet(isPresented: $followUp) { FollowUpView(meeting: meeting) }
+            #if DEBUG
+            // -demoFollowUp YES: the follow-up email's window.
+            .onAppear { if UserDefaults.standard.bool(forKey: "demoFollowUp") { followUp = true } }
+            #endif
             .padding(.top, 6)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button {
+                Paster.copy(MeetingExport.markdown(meeting))
+                withAnimation { copied = true }
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    withAnimation { copied = false }
+                }
+            } label: {
+                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .help("Copy the recap and the transcript, to paste anywhere")
+            Button { followUp = true } label: { Label("Follow-up", systemImage: "envelope") }
+                .disabled(live)
+                .help("Write the email to send the others after the meeting: thanks, what was decided, who does what")
+            Button(action: improveMenu) { Label("Improve", systemImage: "wand.and.stars") }
+                .disabled(live)
+                .help("Make these notes again: from a better recording, like the call's video, or just the names and the recap")
+            // A plain button that opens the menu: a SwiftUI Menu doesn't take the glass look of the buttons beside it.
+            Button(action: fileMenu) {
+                if working { ProgressView().controlSize(.small) } else { Image(systemName: "square.and.arrow.up") }
+            }
+            .help("Add the action items to Reminders, play the recording, or save as a file")
+            Button(action: trash) { Image(systemName: "trash") }
+                .help("Move to Trash")
         }
     }
 
@@ -1177,7 +1203,7 @@ private struct MeetingDetail: View {
     private func fileMenu() {
         let menu = ClosureMenu()
         let todo = openItems
-        menu.add("Write Follow-up Email", symbol: "envelope", enabled: !live && !working) { run { try await MeetingFollowUp.compose(meeting) } }
+        menu.add("Write Follow-up Email…", symbol: "envelope", enabled: !live) { followUp = true }
         menu.add(todo.isEmpty ? "No Action Items for Reminders" : todo.count == 1 ? "Add 1 Action Item to Reminders" : "Add \(todo.count) Action Items to Reminders",
                  symbol: "checklist", enabled: !todo.isEmpty && !working) {
             run {
@@ -1439,10 +1465,7 @@ private struct TranscriptLine: View {
                 .buttonStyle(.plain)
                 .help("Play from here")
             } else if continued {
-                // Where the avatar would be: when this paragraph was said.
-                Text(time).font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(width: 28).padding(.top, 3)
+                Color.clear.frame(width: 28, height: 1)
             } else {
                 SpeakerAvatar(name: speaker).padding(.top, 2)
             }
@@ -1452,7 +1475,6 @@ private struct TranscriptLine: View {
                         if !continued {
                             SpeakerName(name: speaker, canRename: speaker != "You" && editable,
                                         others: speakers.filter { $0 != speaker && $0 != "You" }, rename: rename)
-                            Text(time).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
                         }
                         Spacer(minLength: 8)
                         if let key {
@@ -1486,6 +1508,11 @@ private struct TranscriptLine: View {
                     }
                 }
             }
+            // When it was said: always on the right, like the times in the recap.
+            Text(time).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .frame(minWidth: 36, alignment: .trailing)
+                .padding(.top, 3)
         }
         .padding(.horizontal, 10).padding(.vertical, key == nil ? 0 : 6)
         .background {

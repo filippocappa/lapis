@@ -73,6 +73,12 @@ enum MeetingCalendar {
         return others(event).compactMap(\.email)
     }
 
+    /// The Calendar event at that time and the addresses of the people invited to it, for the follow-up email.
+    static func invited(at date: Date) -> (event: String, emails: [String])? {
+        guard let event = event(at: date, people: true) else { return nil }
+        return (event.title ?? "", others(event).compactMap(\.email))
+    }
+
     /// Everyone in an event but you, with their name and address when Calendar has them.
     fileprivate static func others(_ e: EKEvent) -> [(name: String?, email: String?)] {
         var out: [(name: String?, email: String?)] = []

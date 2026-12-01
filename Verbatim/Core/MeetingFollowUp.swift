@@ -1,8 +1,8 @@
 import AppKit
 import os
 
-/// The email you send after a meeting: thanks, what was decided, who does what. Written from the recap, opened
-/// in Mail addressed to the people invited, for you to read and send.
+/// The email you send after a meeting: thanks, what was decided, who does what. Written from the recap and
+/// addressed to the people invited in Calendar; you read it, change it, and send it from Mail.
 enum MeetingFollowUp {
     struct Failure: LocalizedError {
         let errorDescription: String?
@@ -10,20 +10,26 @@ enum MeetingFollowUp {
 
     private static let log = Logger(subsystem: AppInfo.bundleID, category: "meetings")
 
-    /// Writes the email, then opens it in Mail. Without a Mail account set up it's copied instead.
+    /// Who it goes to: the people invited to the meeting's event in Calendar, and that event's name.
     @MainActor
-    static func compose(_ m: MeetingFile) async throws {
-        let mail = try await draft(m)
-        let to = MeetingCalendar.allowed && Prefs.meetingCalendar ? MeetingCalendar.emails(at: m.started.addingTimeInterval(60)) : []
-        if let service = NSSharingService(named: .composeEmail), service.canPerform(withItems: [mail.body]) {
+    static func recipients(_ m: MeetingFile) -> (event: String?, emails: [String]) {
+        guard MeetingCalendar.allowed, Prefs.meetingCalendar,
+              let found = MeetingCalendar.invited(at: m.started.addingTimeInterval(60)) else { return (nil, []) }
+        return (found.event, found.emails)
+    }
+
+    /// Opens the email in Mail, ready to send. Without a Mail account set up it's copied instead.
+    @MainActor
+    static func open(to: [String], subject: String, body: String) throws {
+        if let service = NSSharingService(named: .composeEmail), service.canPerform(withItems: [body]) {
             service.recipients = to
-            service.subject = mail.subject
-            service.perform(withItems: [mail.body])
+            service.subject = subject
+            service.perform(withItems: [body])
+            log.notice("follow-up email opened in Mail, \(to.count) people to send it to")
         } else {
-            Paster.copy("Subject: \(mail.subject)\n\n\(mail.body)")
+            Paster.copy("Subject: \(subject)\n\n\(body)")
             throw Failure(errorDescription: "Mail isn't set up on this Mac, so the email was copied: paste it where you write emails.")
         }
-        log.notice("follow-up email written, \(to.count) people to send it to")
     }
 
     static func draft(_ m: MeetingFile) async throws -> (subject: String, body: String) {

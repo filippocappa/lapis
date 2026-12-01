@@ -22,82 +22,117 @@ struct MeetingAskView: View {
     @MainActor private static var last: [String: (question: String, answer: MeetingAsk.Answer)] = [:]
     private var key: String { meeting?.url.path ?? "" }
 
+    /// Ask's own mark: the app's accent is graphite, and this is the one place with AI in it.
+    static let sparkle = LinearGradient(colors: [Color(nsColor: .systemPurple), Color(nsColor: .systemBlue)],
+                                        startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    private var examples: [String] {
+        meeting == nil
+            ? ["What did we decide about pricing?", "What did I say I'd do this week?", "When did we last talk about hiring?"]
+            : ["What was decided?", "What do I have to do?", "What did they say about money?"]
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "text.magnifyingglass").foregroundStyle(.secondary)
-                TextField(meeting == nil ? "Ask about your meetings, like “what did we decide about pricing?”"
-                                          : "Ask about this meeting, like “what did they say about investors?”", text: $question)
+            HStack(spacing: 12) {
+                Image(systemName: "sparkles").font(.title2).foregroundStyle(Self.sparkle)
+                TextField(meeting == nil ? "Ask about your meetings" : "Ask about this meeting", text: $question)
                     .textFieldStyle(.plain)
-                    .font(.title3)
+                    .font(.title2)
                     .focused($focused)
                     .onSubmit(ask)
-                if busy { ProgressView().controlSize(.small) }
-            }
-            .padding(16)
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if busy {
-                        Text(meeting == nil ? "Reading your meetings…" : "Reading this meeting…").foregroundStyle(.secondary)
-                    } else if let error {
-                        Text(error).foregroundStyle(.secondary)
-                    } else if let answer {
-                        Text(asked).font(.headline)
-                        Text(styled(answer))
-                            .tint(Color(nsColor: .linkColor))
-                            .textSelection(.enabled)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if !answer.cited.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("From").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                ForEach(answer.cited) { m in
-                                    Button { open(m) } label: {
-                                        HStack(spacing: 6) {
-                                            Text(m.title)
-                                            Text(m.started.formatted(date: .abbreviated, time: .omitted)).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .buttonStyle(.link)
-                                }
-                            }
-                            .padding(.top, 6)
-                        }
-                    } else {
-                        Text(meeting == nil
-                             ? "Claude reads your meeting notes and transcripts to answer, and links to where it found it. They're sent to Anthropic for this."
-                             : "Claude reads this meeting's notes and transcript to answer, with the time each thing was said. They're sent to Anthropic for this.")
-                            .foregroundStyle(.secondary)
+                if busy {
+                    ProgressView().controlSize(.small)
+                } else if !question.isEmpty {
+                    Button(action: ask) {
+                        Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(Self.sparkle)
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-            }
-            .frame(minHeight: 160, maxHeight: 460)
-            .environment(\.openURL, OpenURLAction { url in
-                if url.scheme == "seek" {
-                    seek(String(url.absoluteString.dropFirst("seek:".count)))
-                    return .handled
-                }
-                guard url.scheme == "meeting", let answer, let i = Int(url.absoluteString.dropFirst("meeting:".count)),
-                      answer.meetings.indices.contains(i) else { return .systemAction }
-                open(answer.meetings[i])
-                return .handled
-            })
-
-            Divider()
-            HStack {
-                Spacer()
-                Button("Close") { job?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Ask", action: ask)
+                    .buttonStyle(.plain)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(question.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                    .help("Ask (Return)")
+                }
+                Button { job?.cancel(); dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("Close (Esc)")
             }
-            .padding(12)
+            .padding(.horizontal, 18).padding(.vertical, 16)
+
+            if busy || error != nil || answer != nil {
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if busy {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text(meeting == nil ? "Reading your meetings…" : "Reading this meeting…")
+                            }
+                            .foregroundStyle(.secondary)
+                        } else if let error {
+                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        } else if let answer {
+                            Text(asked).font(.headline)
+                            Text(styled(answer))
+                                .tint(Color(nsColor: .linkColor))
+                                .textSelection(.enabled)
+                                .lineSpacing(4)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if !answer.cited.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("From").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    ForEach(answer.cited) { m in
+                                        Button { open(m) } label: {
+                                            HStack(spacing: 6) {
+                                                Text(m.title)
+                                                Text(m.started.formatted(date: .abbreviated, time: .omitted)).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .buttonStyle(.link)
+                                    }
+                                }
+                                .padding(.top, 6)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(18)
+                }
+                .frame(maxHeight: 460)
+                .fixedSize(horizontal: false, vertical: true)
+                .environment(\.openURL, OpenURLAction { url in
+                    if url.scheme == "seek" {
+                        seek(String(url.absoluteString.dropFirst("seek:".count)))
+                        return .handled
+                    }
+                    guard url.scheme == "meeting", let answer, let i = Int(url.absoluteString.dropFirst("meeting:".count)),
+                          answer.meetings.indices.contains(i) else { return .systemAction }
+                    open(answer.meetings[i])
+                    return .handled
+                })
+            } else {
+                // Nothing asked yet: a few questions to start from.
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        ForEach(examples, id: \.self) { q in
+                            Button { question = q; ask() } label: {
+                                Text(q).font(.callout)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(.fill.tertiary, in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Text(meeting == nil
+                         ? "Claude reads your notes and transcripts to answer, and links to where it found it. They're sent to Anthropic for this."
+                         : "Claude reads this meeting to answer, and gives the minute each thing was said: click one to see it. It's sent to Anthropic for this.")
+                        .font(.caption).foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 18).padding(.bottom, 16)
+            }
         }
-        .frame(width: 600)
+        .frame(width: 640)
         .onAppear {
             focused = true
             if let l = Self.last[key] { asked = l.question; question = l.question; answer = l.answer }

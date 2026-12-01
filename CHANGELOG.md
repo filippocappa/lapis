@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 1 December 2026 (night), clearer buttons
+
+- **Take Notes** is a red button in the Meetings toolbar. It opens three choices with a line each: *Call on This Mac*, *In Person*, *From a Recording…* (which replaces the separate Transcribe button).
+- **Follow-up**, a button on every meeting. It opens a window with the email Claude wrote from the recap: *To* is filled with the people invited to the meeting's event in Calendar, and a line under it says so (or that the event has nobody's address, so you type it). Change anything, then *Open in Mail* or *Copy*.
+- **Ask** has a name in the toolbar and a new window: the question big, a few to start from, the answer with its times and meetings as links.
+- **Times in the transcript** are always on the right of each paragraph, like in the recap. They used to move to the left when the same person kept talking.
+- On a narrow window, the buttons on a meeting become just icons instead of being cut.
+
 ## 1 December 2026 (evening), before and after a meeting
 
 - **What you said last time.** Five minutes before a meeting in Calendar, a notification with the last meeting with the same people (or the same name), its first point and what was left open. Click it to open those notes. Read from the recap, nothing is sent anywhere. Settings → Meetings → Before a meeting.

@@ -37,7 +37,7 @@ and clean text is pasted at your cursor. It also takes meeting notes without a b
 - **Ask your meetings.** "What did we decide about pricing?" Claude reads your notes and transcripts and answers with links to the meetings. Inside a meeting, Ask answers about that one only, with the minute each thing was said: click a time to see that line in the transcript.
 - **Upcoming meetings.** With Calendar on, the next meeting is at the top of Meetings and in the menu bar, with **Join** for Zoom, Meet and Teams links.
 - **Before a meeting.** Five minutes before a meeting in Calendar, a notification says what you talked about last time with the same people (or the last meeting with the same name) and what was left open. Click it to open those notes.
-- **After a meeting.** *Write Follow-up Email* drafts the thank-you with what was decided and who does what, and opens it in Mail addressed to the people invited. *Add Action Items to Reminders* puts the open ones in Reminders, with a due date when the item says one. Both are in the meeting's share menu.
+- **After a meeting.** **Follow-up** on a meeting drafts the thank-you with what was decided and who does what, addressed to the people invited to its event in Calendar; read it, change it, then open it in Mail. *Add Action Items to Reminders*, in the share menu, puts the open ones in Reminders, with a due date when the item says one.
 - **Hear it again.** The call's audio is kept next to the notes (both sides mixed, about 15 MB an hour). Hover a line of the transcript and press play to hear it from there. Turn it off in Settings → Meetings.
 - **Improve a meeting.** If the notes came out badly (a poor connection, audio lost), pick the call's recording, like the video Zoom saves, and the meeting is transcribed again from it, keeping the names and moving the times to match. Or just have the names and recap done again. The old note goes to the Trash first, and a box on the new one says what changed: voices, names, lines.
 - **Learns your words.** A Dictionary of names and terms, filled in by itself when you fix a word it got wrong. Click a word to change how it's written or what it's heard as.
@@ -74,7 +74,7 @@ The screens use sample data. `make shots` makes them again.
 | Command | Double-tap right `⌥`, speak, tap right `⌥` |
 | Translate | Double-tap right `⇧`, speak, tap right `⇧` |
 | Take meeting notes | **Take Notes** on the call pill, or from the menu bar |
-| Notes for a meeting in the room | **In Person** in the menu bar, or hold **Take Notes** in Meetings |
+| Notes for a meeting in the room | **In Person** in the menu bar, or **Take Notes → In Person** in Meetings |
 | Open Verbatim | Menu bar icon. Pages are `⌘1` to `⌘8`. |
 | Settings | `⌘,` |
 
