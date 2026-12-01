@@ -81,14 +81,17 @@ enum MeetingAsk {
 
         My question: \(question)
         """
+        let one = meetings.count == 1
+        let cite = one
+            ? "When something comes from the transcript, put the time it was said in brackets right after, like (12:34)."
+            : "When something comes from a meeting, link to it right after, like [Launch plan, 3 Nov](meeting:12), using the meeting's number."
         let system = """
-        You answer questions about the user's meetings, from the meetings given. Be short and direct, like a \
+        You answer questions about the user's \(one ? "meeting" : "meetings"), from what's given. Be short and direct, like a \
         colleague who was there: the answer first, then only the details that matter. Use plain words, no \
         headings. Bullet points only for a list of several things.
-        When something comes from a meeting, link to it right after, like [Launch plan, 3 Nov](meeting:12), using \
-        the meeting's number. Say who said or decided it when the transcript shows it.
-        If the meetings don't answer the question, say so in one sentence; never guess. Answer in the language of \
-        the question.
+        \(cite) Say who said or decided it when the transcript shows it.
+        If the \(one ? "meeting doesn't" : "meetings don't") answer the question, say so in one sentence; never guess. \
+        Answer in the language of the question.
         """
         let text = try await Claude.send(prompt, system: system, key: key, effort: "medium", maxTokens: 8000, what: "ask")
         return Answer(text: text.trimmingCharacters(in: .whitespacesAndNewlines), meetings: meetings, read: read.map { meetings[$0] })

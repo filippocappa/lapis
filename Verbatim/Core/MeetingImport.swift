@@ -98,10 +98,166 @@ final class MeetingImport {
         DictationController.shared.showMeeting(.saved(notes.file))
     }
 
+    // MARK: Improve
+
+    /// Asks for a better recording of a meeting already in the notes (the call's video from Zoom, say) and
+    /// makes its notes again from it.
+    func pickImprove(_ meeting: MeetingFile) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.types
+        panel.message = "Pick a recording of “\(meeting.title)”, like the call's video. \(AppInfo.name) transcribes it again and keeps the names."
+        panel.prompt = "Improve"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        improve(meeting, with: url)
+    }
+
+    /// Makes a meeting's notes again. With a recording: transcribed from scratch, voices told apart, the old
+    /// note's names offered to Claude, and the times lined up with the old note's. Without one: the names and
+    /// the recap done again on the transcript as it is. The note as it was goes to the Trash first.
+    func improve(_ meeting: MeetingFile, with recording: URL?) {
+        guard !running else { lastError = "Wait for the recording being transcribed now to finish."; return }
+        running = true
+        job = Task {
+            await redo(meeting, from: recording)
+            running = false
+        }
+    }
+
+    private func redo(_ m: MeetingFile, from recording: URL?) async {
+        let old = Self.transcript(of: m.text)
+        guard recording != nil || !old.isEmpty else { fail("This meeting has no transcript to work from."); return }
+        guard keepCopy(of: m) else { fail("Couldn't put a copy of the note in the Trash, so it was left as it was."); return }
+        file = m.url
+        status = "Opening"
+        var samples: [Float] = []
+        if let recording {
+            let scoped = recording.startAccessingSecurityScopedResource()
+            defer { if scoped { recording.stopAccessingSecurityScopedResource() } }
+            do {
+                samples = try await Task.detached { try await AudioFile.load16k(recording) }.value
+            } catch {
+                fail("Couldn't open “\(recording.lastPathComponent)”: \(error.localizedDescription)")
+                return
+            }
+            guard AudioRecorder.speechSeconds(samples) >= 1 else { fail("Nothing is said in “\(recording.lastPathComponent)”."); return }
+        }
+        let rate = AudioRecorder.sampleRate
+        let names = old.map(\.speaker).reduce(into: [String]()) { out, s in
+            if s != "You", s != "Them", !s.hasPrefix("Person "), !out.contains(s) { out.append(s) }
+        }
+        let length = max(m.seconds ?? 0, Double(samples.count) / rate)
+        let notes = MeetingNotes(title: m.title, bundleID: m.bundleID ?? "", service: m.service, started: m.started,
+                                 people: names, length: length > 0 ? length : nil, location: m.location)
+        if samples.isEmpty {
+            notes.load(old)
+        } else {
+            log.notice("improving a meeting from a recording: \(samples.count / Int(rate)) s, \(names.count) names kept")
+            let paced = LocalModels.shared.state(.parakeet) != .ready && Keychain.groqKey != nil && !Prefs.localOnly
+            let audio = CallAudio()
+            let piece = 25 * Int(rate)
+            for start in stride(from: 0, to: samples.count, by: piece) {
+                if Task.isCancelled { break }
+                status = "Transcribing again, \(Int(Double(start) / Double(samples.count) * 100))%"
+                let began = ContinuousClock.now
+                let p = Array(samples[start..<min(start + piece, samples.count)])
+                audio.append(p)
+                await notes.transcribe(p, at: Double(start) / rate, them: true)
+                if paced { try? await Task.sleep(until: began + .seconds(3.2)) }
+            }
+            status = "Telling voices apart"
+            if let f = audio.close() { await notes.tellVoicesApart(f) }
+            audio.delete()
+            notes.nameUnlabelled("Person 1")
+            let offset = Self.offset(of: notes.lines, against: old)
+            log.notice("recording lined up with the old note: \(Int(offset)) s")
+            notes.shift(by: offset)
+        }
+        status = "Writing the recap"
+        let ok = await notes.finish()
+        await LocalSpeech.shared.listen(for: [])
+        // A note renamed by hand gets a new file from the title and time: the old one is in the Trash already.
+        if notes.file.standardizedFileURL != m.url.standardizedFileURL { try? FileManager.default.removeItem(at: m.url) }
+        log.notice("meeting improved, recap written: \(ok)")
+        file = nil
+        status = ""
+        lastFile = notes.file
+        DictationController.shared.showMeeting(.saved(notes.file))
+    }
+
+    /// A copy of the note in the Trash, "… (before Improve)", so nothing is lost if the new one is worse.
+    private func keepCopy(of m: MeetingFile) -> Bool {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let copy = dir.appending(path: m.url.deletingPathExtension().lastPathComponent + " (before Improve).md")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: m.url, to: copy)
+            try FileManager.default.trashItem(at: copy, resultingItemURL: nil)
+            try? FileManager.default.removeItem(at: dir)
+            return true
+        } catch {
+            log.error("couldn't trash a copy of the note: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// The transcript lines of a note: "**12:34 Name:** text".
+    static func transcript(of text: String) -> [(at: Double, speaker: String, text: String)] {
+        let pattern = /^\*\*(\d+(?::\d+){1,2}) ([^*]+?):\*\* (.*)$/
+        return text.split(separator: "\n").compactMap { line in
+            guard let m = try? pattern.wholeMatch(in: String(line)) else { return nil }
+            let at = m.1.split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
+            return (at, String(m.2), String(m.3))
+        }
+    }
+
+    /// How many seconds into the old note the recording began. Each new sentence that reads like an old
+    /// paragraph says the offset is between that paragraph's start and the next one's; the offset most
+    /// sentences agree on wins. 0 when too little matches.
+    static func offset(of new: [MeetingNotes.Line], against old: [(at: Double, speaker: String, text: String)]) -> Double {
+        func words(_ s: String) -> Set<String> {
+            Set(s.lowercased().components(separatedBy: .alphanumerics.inverted).filter { $0.count > 3 })
+        }
+        let olds = old.map { words($0.text) }
+        var ranges: [ClosedRange<Double>] = []
+        for line in new {
+            let w = words(line.text)
+            guard w.count >= 5 else { continue }
+            var best = (score: 0.0, i: -1)
+            for (i, o) in olds.enumerated() {
+                let score = Double(w.intersection(o).count) / Double(w.count)
+                if score > best.score { best = (score, i) }
+            }
+            guard best.score >= 0.6 else { continue }
+            let from = old[best.i].at - line.at
+            let to = (best.i + 1 < old.count ? old[best.i + 1].at : old[best.i].at + 60) - line.at
+            ranges.append(from...max(from, to))
+        }
+        guard ranges.count >= 3,
+              let lo = ranges.map(\.lowerBound).min(), let hi = ranges.map(\.upperBound).max() else { return 0 }
+        var bestCount = 0, bestStart = 0.0, bestEnd = 0.0
+        var t = lo
+        while t <= hi {
+            let c = ranges.filter { $0.contains(t) }.count
+            if c > bestCount { bestCount = c; bestStart = t; bestEnd = t }
+            else if c == bestCount && bestEnd == t - 1 { bestEnd = t }
+            t += 1
+        }
+        return bestCount >= 3 ? ((bestStart + bestEnd) / 2).rounded() : 0
+    }
+
     private func fail(_ message: String) {
         log.error("\(message, privacy: .public)")
         lastError = message
         file = nil
         status = ""
+    }
+}
+
+extension MeetingFile {
+    /// How long the meeting was, from the note's header.
+    var seconds: Double? {
+        let header = text.prefix(600)
+        guard let r = header.range(of: #"length=(\d+)"#, options: .regularExpression) else { return nil }
+        return Double(header[r].dropFirst("length=".count))
     }
 }

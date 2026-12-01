@@ -98,6 +98,14 @@ extension MeetingCalendar.Upcoming {
     }
 }
 
+extension MeetingCalendar.Upcoming {
+    /// Started, and notes were already taken in it (the call ended before the Calendar event did): it's not
+    /// up next any more.
+    func hadNotes(in meetings: [MeetingFile]) -> Bool {
+        start <= Date() && meetings.contains { $0.started >= start.addingTimeInterval(-15 * 60) && $0.started < end }
+    }
+}
+
 /// Turns on reading Calendar, asking macOS first.
 @MainActor
 func turnOnCalendar() {
@@ -111,6 +119,8 @@ struct MeetingsView: View {
     /// The meeting open full page; nil shows the list.
     @State private var open: URL?
     @State private var search = ""
+    /// What to look for inside the open meeting.
+    @State private var find = ""
     @State private var confirmDelete: MeetingFile?
     @State private var asking = false
     @State private var upcoming: [MeetingCalendar.Upcoming] = []
@@ -149,14 +159,20 @@ struct MeetingsView: View {
                     .buttonStyle(.glass)
                 }
             } else if let m = opened {
-                MeetingDetail(meeting: m, live: isLive(m), note: note(m), changed: reload, trash: { confirmDelete = m })
+                MeetingDetail(meeting: m, live: isLive(m), note: note(m), find: $find, changed: reload, trash: { confirmDelete = m })
                     .id(m.url)
             } else {
                 feed
             }
         }
         .navigationTitle("Meetings")
-        .searchable(text: $search, placement: .toolbar, prompt: "Search meetings")
+        // Like the other pages: no title in the toolbar, and no bar behind it when the pointer goes up there.
+        .toolbarTitleDisplayMode(.inline)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // Inside a meeting the field looks in that meeting; back in the list, across all of them.
+        .searchable(text: opened == nil ? $search : $find, placement: .toolbar,
+                    prompt: opened == nil ? "Search meetings" : "Find words in this note")
+        .onChange(of: open) { find = "" }
         .toolbar {
             if opened != nil {
                 ToolbarItem(placement: .navigation) {
@@ -180,17 +196,21 @@ struct MeetingsView: View {
                     .help("Click for a call on this Mac. Hold for a meeting in the room, heard through the mic.")
                 }
             }
+            // Ask works on both: all meetings from the list, only this one inside it.
             ToolbarItem {
                 Button { asking = true } label: { Label("Ask", systemImage: "text.magnifyingglass") }
-                    .help("Ask a question about all your meetings")
+                    .help(opened == nil ? "Ask a question about all your meetings" : "Ask a question about this meeting")
                     .disabled(meetings.isEmpty)
             }
-            ToolbarItem {
-                Button { importer.pick() } label: { Label("Transcribe a Recording", systemImage: "waveform.badge.plus") }
-                    .help("Transcribe a recording or a video into a meeting. You can also drop it here.")
-            }
-            ToolbarItem {
-                Button { NSWorkspace.shared.open(MeetingNotes.folder) } label: { Label("Show Folder", systemImage: "folder") }
+            // Inside a meeting the rest is about all meetings, so it goes.
+            if opened == nil {
+                ToolbarItem {
+                    Button { importer.pick() } label: { Label("Transcribe a Recording", systemImage: "waveform.badge.plus") }
+                        .help("Transcribe a recording or a video into a meeting. You can also drop it here.")
+                }
+                ToolbarItem {
+                    Button { NSWorkspace.shared.open(MeetingNotes.folder) } label: { Label("Show Folder", systemImage: "folder") }
+                }
             }
         }
         .confirmationDialog("Move “\(confirmDelete?.title ?? "")” to the Trash?", isPresented: Binding(
@@ -222,7 +242,7 @@ struct MeetingsView: View {
         #endif
         .onChange(of: search) { _, new in if !new.isEmpty { open = nil } }
         .sheet(isPresented: $asking) {
-            MeetingAskView { m in
+            MeetingAskView(meeting: opened) { m in
                 search = ""
                 open = m.url
                 asking = false
@@ -290,7 +310,7 @@ struct MeetingsView: View {
                     ContentUnavailableView.search(text: search).padding(.top, 40)
                 }
             }
-            .frame(maxWidth: 640)
+            .frame(maxWidth: 1000)
             .padding(.horizontal, 32)
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity)
@@ -305,10 +325,10 @@ struct MeetingsView: View {
     private func note(_ m: MeetingFile) -> String? { importer.file == m.url ? importer.status : nil }
 
     private func reload() {
-        let next = MeetingCalendar.upcoming()
-        if next != upcoming { upcoming = next }
         let fresh = MeetingFile.all()
         if fresh != meetings { meetings = fresh }
+        let next = MeetingCalendar.upcoming().filter { controller.isRecording || !$0.hadNotes(in: fresh) }
+        if next != upcoming { upcoming = next }
         if let o = open, !meetings.contains(where: { $0.url == o }) { open = nil }
     }
 
@@ -503,10 +523,35 @@ private extension Font {
     }
 }
 
-/// A speaker's initial in a circle: yours in the accent colour, everyone else grey.
+/// Each person's colour on a meeting page: yours blue, a voice with no name ("Person 2", "Them") grey, and
+/// everyone else one of the palette's, in order of who spoke most, so the people in one meeting don't share one.
+struct SpeakerColors {
+    var order: [String] = []
+    static let palette: [Color] = [.orange, .purple, .teal, .pink, .green, .indigo, .brown, .mint, .red, .cyan]
+
+    static func unnamed(_ name: String) -> Bool { name == "Them" || name.hasPrefix("Person ") }
+
+    func color(_ name: String) -> Color {
+        if name == "You" { return .blue }
+        if Self.unnamed(name) { return Color(nsColor: .systemGray) }
+        let named = order.filter { $0 != "You" && !Self.unnamed($0) }
+        // Someone who didn't speak (an action item's owner): the same colour every time.
+        let i = named.firstIndex(of: name) ?? name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        // More people than colours: the two who spoke most keep theirs to themselves.
+        let n = Self.palette.count
+        return Self.palette[i < n ? i : 2 + (i - n) % (n - 2)]
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var speakerColors = SpeakerColors()
+}
+
+/// A speaker's initials in a circle of their colour.
 private struct SpeakerAvatar: View {
     let name: String
     var size: CGFloat = 28
+    @Environment(\.speakerColors) private var colors
 
     private var initials: String {
         if name.hasPrefix("Person "), let n = Int(name.dropFirst(7)) { return "\(n)" }
@@ -519,7 +564,7 @@ private struct SpeakerAvatar: View {
             .font(.system(size: size * (initials.count > 1 ? 0.36 : 0.44), weight: .bold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(name == "You" ? Color.blue : Color(nsColor: .systemGray), in: .circle)
+            .background(colors.color(name).gradient, in: .circle)
     }
 }
 
@@ -529,17 +574,32 @@ private struct MeetingDetail: View {
     let meeting: MeetingFile
     let live: Bool
     var note: String?
+    @Binding var find: String
     let changed: () -> Void
     let trash: () -> Void
     /// Where it was, from Calendar, for notes written before the location was saved in them.
     @State private var foundLocation: String?
+    @State private var copied = false
+    /// The transcript line a recap point was clicked for: scrolled to, and lit for a moment.
+    @State private var jump: Int?
+    @State private var lit: Int?
 
     private enum Block: Hashable {
         case section(String), heading(String), bullet(String), task(String, done: Bool, line: Int)
         case line(time: String, speaker: String, text: String, line: Int), note(String), text(String)
     }
 
+    /// The page read from the file once per change of its text: clicking around redraws it many times.
+    @MainActor private static var parsed: (text: String, blocks: [Block])?
+
     private var blocks: [Block] {
+        if let p = Self.parsed, p.text == meeting.text { return p.blocks }
+        let b = parse()
+        Self.parsed = (meeting.text, b)
+        return b
+    }
+
+    private func parse() -> [Block] {
         var out: [Block] = []
         var titleSeen = false
         for (i, raw) in meeting.text.components(separatedBy: "\n").enumerated() {
@@ -621,27 +681,96 @@ private struct MeetingDetail: View {
     private var location: String? { meeting.location ?? foundLocation }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                if shares.count > 1 { spoke.padding(.top, 16) }
-                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                    switch part {
-                    case let .recap(groups): recap(groups)
-                    case let .transcript(lines): transcript(lines)
-                    case let .plain(b): view(b)
+        let keys = keyLines
+        ScrollViewReader { proxy in
+            ScrollView {
+                // Lazy: a long call has hundreds of lines, and laying them all out made scrolling stutter.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    header
+                    if !find.trimmingCharacters(in: .whitespaces).isEmpty {
+                        found(find.trimmingCharacters(in: .whitespaces))
+                    } else {
+                        if shares.count > 1 { spoke.padding(.top, 18) }
+                        ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                            switch part {
+                            case let .recap(groups): recap(groups)
+                            case let .transcript(lines): transcript(lines, keys: keys)
+                            case let .plain(b): view(b)
+                            }
+                        }
                     }
                 }
+                .font(.system(size: 14.5))
+                .frame(maxWidth: 1200, alignment: .leading)
+                .padding(.horizontal, 36)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
+                .textSelection(.enabled)
             }
-            .frame(maxWidth: 720, alignment: .leading)
-            .padding(.horizontal, 32)
-            .padding(.vertical, 24)
-            .frame(maxWidth: .infinity)
-            .textSelection(.enabled)
+            .onChange(of: jump) { _, line in
+                guard let line else { return }
+                jump = nil
+                proxy.scrollTo(line, anchor: .center)
+                lit = line
+                Task {
+                    try? await Task.sleep(for: .seconds(1.8))
+                    if lit == line { withAnimation(.smooth) { lit = nil } }
+                }
+            }
         }
+        .environment(\.speakerColors, SpeakerColors(order: shares.map(\.name)))
         .task(id: meeting.url) {
             if meeting.location == nil { foundLocation = MeetingCalendar.location(at: meeting.started.addingTimeInterval(60)) }
         }
+    }
+
+    // MARK: Search
+
+    /// The lines that say what's searched for. Click one to see it in the whole transcript.
+    @ViewBuilder private func found(_ q: String) -> some View {
+        let hits: [(time: String, speaker: String, text: String, line: Int)] = blocks.compactMap {
+            guard case let .line(time, speaker, text, line) = $0,
+                  text.localizedCaseInsensitiveContains(q) || speaker.localizedCaseInsensitiveContains(q) else { return nil }
+            return (time, speaker, text, line)
+        }
+        Text(hits.isEmpty ? "Nothing in this meeting says “\(q)”." : hits.count == 1 ? "1 line" : "\(hits.count) lines")
+            .font(.callout).foregroundStyle(.secondary)
+            .padding(.top, 28).padding(.bottom, 6)
+        ForEach(hits, id: \.line) { h in
+            Button {
+                find = ""
+                Task { try? await Task.sleep(for: .milliseconds(80)); jump = h.line }
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    SpeakerAvatar(name: h.speaker).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text(h.speaker).font(.callout.weight(.semibold))
+                            Text(h.time).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+                        }
+                        Text(Self.highlight(h.text, q)).lineSpacing(2).multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .background(.fill.quinary, in: .rect(cornerRadius: 10))
+            .padding(.horizontal, -10).padding(.bottom, 6)
+            .help("Show it in the transcript")
+        }
+    }
+
+    private static func highlight(_ text: String, _ q: String) -> AttributedString {
+        var s = AttributedString(text)
+        var from = s.startIndex
+        while from < s.endIndex, let r = s[from...].range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) {
+            s[r].backgroundColor = Color.yellow.opacity(0.35)
+            s[r].foregroundColor = .primary
+            from = r.upperBound
+        }
+        return s
     }
 
     // MARK: Header
@@ -659,62 +788,68 @@ private struct MeetingDetail: View {
                         Circle().fill(.red).frame(width: 7, height: 7)
                         Text("Taking notes now. The transcript fills in as you talk.")
                     } else {
-                        Text(meeting.started.formatted(date: .complete, time: .shortened))
+                        Text(meeting.started.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute()))
                         if let l = meeting.length { Text("·"); Text(l) }
                     }
-                    if let location {
+                    if location != nil || !live {
                         Text("·")
-                        Label(location, systemImage: "mappin.and.ellipse").lineLimit(1)
+                        PlaceField(place: location, save: setLocation)
                     }
                 }
+                .lineLimit(1)
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
             HStack(spacing: 8) {
-                Button("Copy Notes") { Paster.copy(MeetingExport.markdown(meeting)) }
-                Menu("Export") {
-                    ForEach(MeetingExport.Format.allCases, id: \.self) { f in
-                        Button("\(f.rawValue)…") { MeetingExport.save(meeting, as: f) }
+                Button {
+                    Paster.copy(MeetingExport.markdown(meeting))
+                    withAnimation { copied = true }
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        withAnimation { copied = false }
                     }
-                }
-                .fixedSize()
-                .disabled(live)
-                Menu {
-                    Button("Open in Editor") { NSWorkspace.shared.open(meeting.url) }
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
-                    Divider()
-                    Button("Move to Trash", role: .destructive, action: trash)
                 } label: {
-                    Image(systemName: "ellipsis")
+                    Label(copied ? "Copied" : "Copy Notes", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
                 }
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More")
+                .help("Copy the recap and the transcript, to paste anywhere")
+                Button(action: improveMenu) { Label("Improve", systemImage: "wand.and.stars") }
+                    .disabled(live)
+                    .help("Make these notes again: from a better recording, like the call's video, or just the names and the recap")
+                // A plain button that opens the menu: a SwiftUI Menu doesn't take the glass look of the buttons beside it.
+                Button(action: fileMenu) { Image(systemName: "square.and.arrow.up") }
+                    .help("Save as a file, or open it")
+                Button(action: trash) { Image(systemName: "trash") }
+                    .help("Move to Trash")
             }
-            .buttonStyle(.glass).controlSize(.small)
-            .padding(.top, 8)
+            .buttonStyle(.glass).controlSize(.regular)
+            .padding(.top, 6)
         }
     }
 
     /// A thin bar of who spoke how much, and the numbers under it.
     private var spoke: some View {
         let shares = shares
-        let greys = shares.filter { $0.name != "You" }.map(\.name)
-        func fill(_ name: String) -> Color {
-            name == "You" ? .blue : .primary.opacity(max(0.1, 0.45 - Double(greys.firstIndex(of: name) ?? 0) * 0.09))
+        let colors = SpeakerColors(order: shares.map(\.name))
+        var legend = AttributedString()
+        for (i, s) in shares.enumerated() {
+            var dot = AttributedString("● ")
+            dot.foregroundColor = colors.color(s.name)
+            var label = AttributedString("\(s.name) \(Int((s.share * 100).rounded()))%" + (i < shares.count - 1 ? "    " : ""))
+            label.foregroundColor = .secondary
+            legend += dot + label
         }
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geo in
                 HStack(spacing: 2) {
                     ForEach(shares, id: \.name) { s in
-                        Capsule().fill(fill(s.name))
-                            .frame(width: max(2, (geo.size.width - CGFloat(shares.count - 1) * 2) * s.share))
+                        Capsule().fill(colors.color(s.name).gradient)
+                            .frame(width: max(3, (geo.size.width - CGFloat(shares.count - 1) * 2) * s.share))
                     }
                 }
             }
-            .frame(height: 4)
-            Text(shares.map { "\($0.name) \(Int(($0.share * 100).rounded()))%" }.joined(separator: " · "))
-                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            .frame(height: 6)
+            Text(legend).font(.caption).monospacedDigit().lineSpacing(3)
         }
     }
 
@@ -761,14 +896,101 @@ private struct MeetingDetail: View {
         }
     }
 
+    private static func icon(_ heading: String) -> (name: String, color: Color) {
+        let l = heading.lowercased()
+        return l.contains("summary") ? ("text.alignleft", .secondary)
+            : l.contains("decision") ? ("checkmark.seal.fill", .green)
+            : l.contains("action") ? ("checklist", .orange)
+            : l.contains("question") ? ("questionmark.circle", .secondary) : ("number", .secondary)
+    }
+
     private func heading(_ t: String) -> some View {
-        let l = t.lowercased()
-        let icon = l.contains("summary") ? "text.alignleft"
-            : l.contains("decision") ? "checkmark.seal"
-            : l.contains("action") ? "checklist"
-            : l.contains("question") ? "questionmark.circle" : "number"
-        return Label(t, systemImage: icon)
-            .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+        let icon = Self.icon(t)
+        return Label {
+            Text(t).foregroundStyle(.secondary)
+        } icon: {
+            Image(systemName: icon.name).foregroundStyle(icon.color)
+        }
+        .font(.callout.weight(.semibold))
+    }
+
+    // MARK: Key points
+
+    /// "… sales were almost zero (8:17)" → the point, and the times in the transcript it comes from.
+    static func cited(_ t: String) -> (text: String, times: [String]) {
+        let time = "\\d{1,2}:\\d{2}(?::\\d{2})?"
+        guard let r = t.range(of: "\\s*\\((\(time))(\\s*[,;]\\s*\(time))*\\)\\s*$", options: .regularExpression) else { return (t, []) }
+        let times = t[r].components(separatedBy: CharacterSet(charactersIn: "0123456789:").inverted).filter { $0.contains(":") }
+        return (String(t[..<r.lowerBound]), times)
+    }
+
+    private static func seconds(_ time: String) -> Int? {
+        let p = time.split(separator: ":").compactMap { Int($0) }
+        guard p.count == time.split(separator: ":").count, (2...3).contains(p.count) else { return nil }
+        return p.reduce(0) { $0 * 60 + $1 }
+    }
+
+    /// The transcript line a time falls in: the last one that starts by then.
+    private func line(at time: String) -> Int? {
+        guard let t = Self.seconds(time) else { return nil }
+        var best: Int?
+        for case let .line(start, _, _, line) in blocks {
+            guard let s = Self.seconds(start) else { continue }
+            if s <= t { best = line } else { break }
+        }
+        return best
+    }
+
+    /// The lines the recap's points come from, with what the recap says about them.
+    private var keyLines: [Int: KeyPoint] {
+        var out: [Int: KeyPoint] = [:]
+        for case let .recap(groups) in parts {
+            for g in groups {
+                let icon = Self.icon(g.title ?? "")
+                for item in g.items {
+                    let t: String
+                    switch item {
+                    case let .bullet(b): t = b
+                    case let .task(b, _, _): t = b
+                    default: continue
+                    }
+                    let c = Self.cited(t)
+                    for time in c.times {
+                        guard let l = line(at: time) else { continue }
+                        if let k = out[l] { out[l] = KeyPoint(icon: k.icon, color: k.color, text: k.text + "\n" + c.text) }
+                        else { out[l] = KeyPoint(icon: icon.name, color: icon.color, text: c.text) }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private func bullet(_ t: String) -> some View {
+        let c = Self.cited(t)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("•").foregroundStyle(.secondary)
+            Text(inline(c.text))
+            chips(c.times)
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// The times a point was said: click one to see it in the transcript.
+    private func chips(_ times: [String]) -> some View {
+        ForEach(times, id: \.self) { time in
+            if let l = line(at: time) {
+                Button { jump = l } label: {
+                    Text(time).font(.caption.weight(.medium)).monospacedDigit()
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(.fill.tertiary, in: .capsule)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Show it in the transcript")
+                .fixedSize()
+            }
+        }
     }
 
     /// "Paolo: Send the hoodie" → whose it is, and what.
@@ -780,7 +1002,8 @@ private struct MeetingDetail: View {
     }
 
     private func taskRow(_ t: String, done: Bool, line: Int) -> some View {
-        let o = owner(t)
+        let c = Self.cited(t)
+        let o = owner(c.text)
         return HStack(spacing: 10) {
             Button { toggle(line) } label: {
                 Image(systemName: done ? "checkmark.square.fill" : "square").foregroundStyle(done ? .primary : .secondary)
@@ -788,6 +1011,7 @@ private struct MeetingDetail: View {
             .buttonStyle(.plain)
             Text(inline(o.what)).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            chips(c.times)
             if let who = o.who {
                 SpeakerAvatar(name: who, size: 22).help(who)
             }
@@ -797,7 +1021,24 @@ private struct MeetingDetail: View {
 
     // MARK: Transcript
 
-    @ViewBuilder private func transcript(_ lines: [Block]) -> some View {
+    /// The names people say, to show in the colour of whoever they mean: full names, and a first name when
+    /// only one person on the call has it ("Luca", not "Simone" with two Simones).
+    private func mentions(_ colors: SpeakerColors) -> [(name: String, color: Color)] {
+        let named = speakers.filter { $0 != "You" && !SpeakerColors.unnamed($0) }
+        let firsts = named.compactMap { $0.split(separator: " ").first.map(String.init) }
+        var out = named.map { (name: $0, color: colors.color($0)) }
+        for n in named {
+            let words = n.split(separator: " ")
+            guard words.count > 1, let first = words.first.map(String.init), first.count >= 3,
+                  firsts.filter({ $0 == first }).count == 1 else { continue }
+            out.append((first, colors.color(n)))
+        }
+        return out.sorted { $0.name.count > $1.name.count }
+    }
+
+    @ViewBuilder private func transcript(_ lines: [Block], keys: [Int: KeyPoint]) -> some View {
+        let colors = SpeakerColors(order: shares.map(\.name))
+        let mentions = mentions(colors)
         Text("Transcript").font(.title3.weight(.semibold)).padding(.top, 30).padding(.bottom, 4)
         ForEach(Array(lines.enumerated()), id: \.offset) { i, b in
             if case let .line(time, speaker, text, line) = b {
@@ -806,10 +1047,12 @@ private struct MeetingDetail: View {
                     return prev == speaker
                 }()
                 TranscriptLine(time: time, speaker: speaker, text: text, speakers: speakers, editable: !live, continued: continued,
+                               mentions: mentions.filter { !speaker.hasPrefix($0.name) }, key: keys[line], lit: lit == line,
                                rename: { rename(speaker, to: $0) },
                                edit: { setLine(line, text: $0) },
                                saidBy: { setSpeaker(line, time: time, to: $0) },
                                delete: { removeLine(line) })
+                .id(line)
             } else {
                 view(b)
             }
@@ -823,11 +1066,7 @@ private struct MeetingDetail: View {
         case let .heading(t):
             heading(t).padding(.top, 14).padding(.bottom, 4)
         case let .bullet(t):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("•").foregroundStyle(.secondary)
-                Text(inline(t))
-            }
-            .padding(.vertical, 2)
+            bullet(t)
         case let .task(t, done, line):
             taskRow(t, done: done, line: line).padding(.horizontal, -14)
         case .line:
@@ -859,6 +1098,42 @@ private struct MeetingDetail: View {
         try? (recap + "\n## Transcript" + transcript).write(to: meeting.url, atomically: true, encoding: .utf8)
         VoiceBook.renamed(old, to: new, in: meeting.url)
         changed()
+    }
+
+    private func fileMenu() {
+        let menu = ClosureMenu()
+        menu.header("Save As")
+        for f in MeetingExport.Format.allCases {
+            menu.add("\(f.rawValue)…", enabled: !live) { MeetingExport.save(meeting, as: f) }
+        }
+        menu.separator()
+        menu.add("Open in Editor", symbol: "square.and.pencil") { NSWorkspace.shared.open(meeting.url) }
+        menu.add("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
+        menu.show()
+    }
+
+    private func improveMenu() {
+        let menu = ClosureMenu()
+        menu.header("Improve These Notes")
+        menu.add("From a Recording…", symbol: "waveform") { MeetingImport.shared.pickImprove(meeting) }
+        menu.add("Names and Recap Again", symbol: "text.badge.checkmark") { MeetingImport.shared.improve(meeting, with: nil) }
+        menu.separator()
+        menu.add("The note as it is now goes to the Trash first.", enabled: false) {}
+        menu.show()
+    }
+
+    /// Puts the place in the note's header, where the list and the next launch read it. Empty takes it out.
+    private func setLocation(_ place: String) {
+        var lines = meeting.text.components(separatedBy: "\n")
+        guard let i = lines.firstIndex(where: { $0.hasPrefix("<!-- verbatim ") }) else { return }
+        var head = lines[i].replacingOccurrences(of: " location=[^ ]*", with: "", options: .regularExpression)
+        let place = place.trimmingCharacters(in: .whitespaces)
+        if !place.isEmpty, let encoded = MeetingFile.encode(place) {
+            head = head.replacingOccurrences(of: " -->", with: " location=\(encoded) -->")
+        }
+        lines[i] = head
+        foundLocation = nil
+        save(lines)
     }
 
     // MARK: Editing one line
@@ -906,6 +1181,82 @@ private struct MeetingDetail: View {
     }
 }
 
+/// An AppKit menu whose items run closures, shown where the mouse is.
+@MainActor private final class ClosureMenu: NSObject {
+    private let menu = NSMenu()
+    private var actions: [() -> Void] = []
+
+    func header(_ title: String) { menu.addItem(.sectionHeader(title: title)) }
+    func separator() { menu.addItem(.separator()) }
+
+    func add(_ title: String, symbol: String? = nil, enabled: Bool = true, _ action: @escaping () -> Void) {
+        let item = NSMenuItem(title: title, action: enabled ? #selector(run(_:)) : nil, keyEquivalent: "")
+        item.target = self
+        item.tag = actions.count
+        item.isEnabled = enabled
+        if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+        actions.append(action)
+        menu.addItem(item)
+    }
+
+    @objc private func run(_ item: NSMenuItem) { actions[item.tag]() }
+
+    /// Returns when the menu closes, so self lives until then.
+    func show() { menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+}
+
+/// Where the meeting was, in the header. Click to change it, or to add one.
+private struct PlaceField: View {
+    let place: String?
+    let save: (String) -> Void
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var hover = false
+
+    var body: some View {
+        Button { draft = place ?? ""; editing = true } label: {
+            Label(place ?? "Add Place", systemImage: "mappin.and.ellipse")
+                .lineLimit(1)
+                .underline(hover && place != nil, color: .secondary)
+                .foregroundStyle(place == nil ? .tertiary : .secondary)
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(place == nil ? "Add where it was" : "Change where it was")
+        .popover(isPresented: $editing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Where was it?").font(.headline)
+                TextField("Place", text: $draft, prompt: Text("Address or place"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 260)
+                    .onSubmit(done)
+                HStack {
+                    if place != nil {
+                        Button("Remove", role: .destructive) { editing = false; save("") }
+                    }
+                    Spacer()
+                    Button("Cancel") { editing = false }
+                    Button("Save", action: done).keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private func done() {
+        editing = false
+        if draft != place { save(draft) }
+    }
+}
+
+/// A transcript line the recap takes a point from.
+private struct KeyPoint {
+    let icon: String
+    let color: Color
+    /// What the recap says, for the tooltip.
+    let text: String
+}
+
 /// One line of the transcript. Right-click (or the pencil) to fix what was heard, give it to another speaker,
 /// or delete it.
 private struct TranscriptLine: View {
@@ -916,6 +1267,12 @@ private struct TranscriptLine: View {
     let editable: Bool
     /// The same person as the line before: no initial or name again.
     var continued = false
+    /// Names said in the line, shown in their person's colour.
+    var mentions: [(name: String, color: Color)] = []
+    /// The recap takes a point from this line: highlighted, with the point on hover.
+    var key: KeyPoint?
+    /// Just jumped to from the recap.
+    var lit = false
     let rename: (String) -> Void
     let edit: (String) -> Void
     let saidBy: (String) -> Void
@@ -928,16 +1285,28 @@ private struct TranscriptLine: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             if continued {
-                Color.clear.frame(width: 28, height: 1)
+                // Where the avatar would be: when this paragraph was said.
+                Text(time).font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width: 28).padding(.top, 3)
             } else {
                 SpeakerAvatar(name: speaker).padding(.top, 2)
             }
             VStack(alignment: .leading, spacing: 2) {
-                if !continued {
+                if !continued || key != nil {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        SpeakerName(name: speaker, canRename: speaker != "You" && editable,
-                                    others: speakers.filter { $0 != speaker && $0 != "You" }, rename: rename)
-                        Text(time).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+                        if !continued {
+                            SpeakerName(name: speaker, canRename: speaker != "You" && editable,
+                                        others: speakers.filter { $0 != speaker && $0 != "You" }, rename: rename)
+                            Text(time).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+                        }
+                        Spacer(minLength: 8)
+                        if let key {
+                            Label("Key point", systemImage: key.icon)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(key.color)
+                                .help(key.text)
+                        }
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -953,8 +1322,7 @@ private struct TranscriptLine: View {
                             .background(.quaternary, in: .rect(cornerRadius: 6))
                             .padding(.horizontal, -6).padding(.vertical, -3)
                     } else {
-                        Text(text).lineSpacing(2).frame(maxWidth: .infinity, alignment: .leading)
-                            .help(continued ? time : "")
+                        Text(marked).lineSpacing(2).frame(maxWidth: .infinity, alignment: .leading)
                         if editable {
                             Button { start() } label: { Image(systemName: "pencil").foregroundStyle(.secondary) }
                                 .buttonStyle(.plain)
@@ -965,6 +1333,17 @@ private struct TranscriptLine: View {
                 }
             }
         }
+        .padding(.horizontal, 10).padding(.vertical, key == nil ? 0 : 6)
+        .background {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(lit ? Color.accentColor.opacity(0.18) : key != nil ? Color.primary.opacity(0.045) : .clear)
+        }
+        .overlay(alignment: .leading) {
+            if let key {
+                Capsule().fill(key.color.opacity(0.5)).frame(width: 3).padding(.vertical, 6)
+            }
+        }
+        .padding(.horizontal, -10)
         .padding(.top, continued ? 4 : 12)
         .padding(.bottom, 2)
         .contentShape(Rectangle())
@@ -982,6 +1361,23 @@ private struct TranscriptLine: View {
         }
     }
 
+    /// The text with the names people say in their colour.
+    private var marked: AttributedString {
+        var s = AttributedString(text)
+        for m in mentions {
+            var from = s.startIndex
+            while from < s.endIndex, let r = s[from...].range(of: m.name) {
+                let before = r.lowerBound > s.startIndex ? s.characters[s.characters.index(before: r.lowerBound)] : " "
+                let after = r.upperBound < s.endIndex ? s.characters[r.upperBound] : " "
+                if !before.isLetter && !after.isLetter {
+                    s[r].foregroundColor = m.color
+                }
+                from = r.upperBound
+            }
+        }
+        return s
+    }
+
     private func start() {
         draft = text
         editing = true
@@ -997,6 +1393,7 @@ private struct TranscriptLine: View {
 /// it's the same person as another voice (the call split one person in two).
 private struct SpeakerName: View {
     let name: String
+    var color: Color = .primary
     let canRename: Bool
     var others: [String] = []
     let rename: (String) -> Void
@@ -1005,7 +1402,7 @@ private struct SpeakerName: View {
     @State private var hover = false
 
     var body: some View {
-        let text = Text(name).font(.callout.weight(.semibold))
+        let text = Text(name).font(.callout.weight(.semibold)).foregroundStyle(color)
             .lineLimit(1).truncationMode(.tail)
         if canRename {
             Button { draft = name.hasPrefix("Person ") || name == "Them" ? "" : name; editing = true } label: {

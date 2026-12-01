@@ -118,6 +118,28 @@ private struct MeetingRow: View {
     private var meetings: MeetingController { .shared }
 
     var body: some View {
+        VStack(spacing: 12) {
+            if meetings.isRecording || next != nil || last != nil { card }
+            // Starting notes isn't about the meeting above: its own row.
+            if !meetings.isRecording {
+                HStack(spacing: 8) {
+                    Button { dismiss(); meetings.start() } label: {
+                        Label("Take Notes", systemImage: "record.circle").frame(maxWidth: .infinity)
+                    }
+                    .help("For a call on this Mac it didn't notice")
+                    Button { dismiss(); meetings.startInPerson() } label: {
+                        Label("In Person", systemImage: "person.2").frame(maxWidth: .infinity)
+                    }
+                    .help("A meeting in the room: only the mic, and the voices told apart at the end")
+                }
+                .buttonStyle(.glass).controlSize(.regular)
+            }
+        }
+        .onAppear(perform: refresh)
+        .onChange(of: meetings.isRecording) { refresh() }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             if case let .recording(call, started) = meetings.state {
                 HStack(spacing: 10) {
@@ -145,7 +167,7 @@ private struct MeetingRow: View {
                         .tint(.red)
                 }
                 .buttonStyle(.glass).controlSize(.small)
-            } else {
+            } else if next != nil || last != nil {
                 Text("Meetings").font(.caption).foregroundStyle(.secondary)
                 if let next {
                     HStack(spacing: 10) {
@@ -180,27 +202,24 @@ private struct MeetingRow: View {
                     .buttonStyle(.plain)
                     .help("Open these notes")
                 }
-                HStack(spacing: 8) {
-                    Button { meetings.start() } label: {
-                        Label("Take Notes", systemImage: "record.circle").frame(maxWidth: .infinity)
-                    }
-                    .help("For a call on this Mac it didn't notice")
-                    Button { meetings.startInPerson() } label: {
-                        Label("In Person", systemImage: "person.2").frame(maxWidth: .infinity)
-                    }
-                    .help("A meeting in the room: only the mic, and the voices told apart at the end")
-                }
-                .buttonStyle(.glass).controlSize(.small)
             }
         }
         .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.fill.quaternary, in: .rect(cornerRadius: 10))
-        .onAppear {
-            last = MeetingFile.all().first
-            next = MeetingCalendar.upcoming(days: 1).first { $0.start < Date().addingTimeInterval(12 * 3600) }
-        }
-        .onChange(of: meetings.isRecording) { last = MeetingFile.all().first }
     }
+
+    private func refresh() {
+        let all = MeetingFile.all()
+        // The last meeting stays for 3 hours after it ended, then it's in the app's Meetings page.
+        last = all.first.flatMap { ended($0) > Date().addingTimeInterval(-3 * 3600) ? $0 : nil }
+        next = MeetingCalendar.upcoming(days: 1).first {
+            $0.start < Date().addingTimeInterval(12 * 3600) && (meetings.isRecording || !$0.hadNotes(in: all))
+        }
+    }
+
+    /// When a meeting ended: its start plus its length.
+    private func ended(_ m: MeetingFile) -> Date { m.started.addingTimeInterval(m.seconds ?? 0) }
 
     /// The recap's first point, or how long it was.
     private func recap(_ m: MeetingFile) -> String {

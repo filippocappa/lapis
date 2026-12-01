@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// Ask a question across every meeting. The answer links to the meetings it came from.
+/// Ask a question across every meeting, or about the one that's open. The answer links to where it came from.
 struct MeetingAskView: View {
+    /// Only this meeting; nil asks across all of them.
+    var meeting: MeetingFile? = nil
     let open: (MeetingFile) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
@@ -17,7 +19,8 @@ struct MeetingAskView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "text.magnifyingglass").foregroundStyle(.secondary)
-                TextField("Ask about your meetings, like “what did we decide about pricing?”", text: $question)
+                TextField(meeting == nil ? "Ask about your meetings, like “what did we decide about pricing?”"
+                                          : "Ask about this meeting, like “what did they say about investors?”", text: $question)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)
@@ -30,7 +33,7 @@ struct MeetingAskView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if busy {
-                        Text("Reading your meetings…").foregroundStyle(.secondary)
+                        Text(meeting == nil ? "Reading your meetings…" : "Reading this meeting…").foregroundStyle(.secondary)
                     } else if let error {
                         Text(error).foregroundStyle(.secondary)
                     } else if let answer {
@@ -55,7 +58,9 @@ struct MeetingAskView: View {
                             .padding(.top, 6)
                         }
                     } else {
-                        Text("Claude reads your meeting notes and transcripts to answer, and links to where it found it. They're sent to Anthropic for this.")
+                        Text(meeting == nil
+                             ? "Claude reads your meeting notes and transcripts to answer, and links to where it found it. They're sent to Anthropic for this."
+                             : "Claude reads this meeting's notes and transcript to answer, with the time each thing was said. They're sent to Anthropic for this.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -92,7 +97,7 @@ struct MeetingAskView: View {
         answer = nil
         job = Task {
             do {
-                answer = try await MeetingAsk.answer(q)
+                answer = try await MeetingAsk.answer(q, in: meeting.map { [$0] } ?? MeetingFile.all())
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }

@@ -258,17 +258,30 @@ final class MeetingNotes {
     /// With Meet's captions on, each "Them" sentence gets the name of whoever's captions moved while it
     /// was said. Captions run about a second behind the voice. A sentence with no captions gets the name
     /// its voice had most often elsewhere.
+    /// Gives the other side's sentences the names seen while they were said: Meet's captions, or Zoom's
+    /// active speaker. Each voice takes the name it got at least 60% of the time.
+    ///
+    /// Meet's captions name the sentence itself, so a sentence's own name wins. Zoom's speaker tile lags and
+    /// sticks to whoever spoke last, and an open mic with noise can take it, so there the voice's name wins.
+    /// A sentence gets its own name when its voice has none and the tile agreed at least twice, or when the
+    /// tile clearly showed someone else for most of it.
     func nameFromCaptions() {
         guard !captioned.isEmpty else { return }
-        var byLine: [Int: String] = [:]
+        let zoom = bundleID == "us.zoom.xos"
+        // A caption moving at c was spoken about a second before; Zoom moves its tile about a second in.
+        let (lead, lag) = zoom ? (1.0, 1.0) : (1.0, 1.5)
+        var byLine: [Int: (name: String, votes: Int, total: Int)] = [:]
         var byVoice: [String: [String: Int]] = [:]
         for (i, line) in lines.enumerated() where line.them {
             var count: [String: Int] = [:]
-            // A caption moving at c was spoken about a second before.
-            for c in captioned where c.at >= line.at + 1 && c.at <= line.end + 1.5 { count[c.name, default: 0] += 1 }
+            for c in captioned where c.at >= line.at + lead && c.at <= line.end + lag { count[c.name, default: 0] += 1 }
             guard let best = count.max(by: { $0.value < $1.value }) else { continue }
-            byLine[i] = best.key
-            if let v = line.voice { byVoice[v, default: [:]][best.key, default: 0] += best.value }
+            byLine[i] = (best.key, best.value, count.values.reduce(0, +))
+            if let v = line.voice {
+                // Zoom: every vote counts for the voice, not just the sentence's winner.
+                if zoom { for (name, n) in count { byVoice[v, default: [:]][name, default: 0] += n } }
+                else { byVoice[v, default: [:]][best.key, default: 0] += best.value }
+            }
         }
         var voiceName: [String: String] = [:]
         for (v, count) in byVoice {
@@ -277,14 +290,40 @@ final class MeetingNotes {
         }
         var named = 0
         for i in lines.indices where lines[i].them {
-            if let name = byLine[i] ?? lines[i].voice.flatMap({ voiceName[$0] }) {
+            let ofVoice = lines[i].voice.flatMap { voiceName[$0] }
+            let ofLine = byLine[i].flatMap { line -> String? in
+                guard zoom else { return line.name }
+                return line.votes >= 2 && Double(line.votes) >= 0.6 * Double(line.total) ? line.name : nil
+            }
+            // Two similar voices can end up as one: a question from the audience inside the guest's voice.
+            // When Zoom showed someone else for most of a sentence (4 s or more), that sentence is theirs.
+            let overrides = byLine[i].map { $0.votes >= 4 && Double($0.votes) >= 0.8 * Double($0.total) } ?? false
+            if let name = zoom ? (overrides ? ofLine : ofVoice ?? ofLine) : (ofLine ?? ofVoice) {
                 lines[i].speaker = name
                 sureNames.insert(name)
                 named += 1
             }
         }
-        log.notice("captions named \(named) of \(self.lines.filter(\.them).count) sentences")
+        log.notice("\(zoom ? "zoom tiles" : "captions", privacy: .public) named \(named) of \(self.lines.filter(\.them).count) sentences")
         if named > 0 { write(recap: nil) }
+    }
+
+    /// Moves every line by `seconds`: a recording that began after the notes did (Zoom's starts when someone
+    /// presses Record, not when the call does).
+    func shift(by seconds: Double) {
+        guard seconds != 0 else { return }
+        lines = lines.map { Line(at: $0.at + seconds, end: $0.end + seconds, them: $0.them, text: $0.text,
+                                 speaker: $0.speaker, voice: $0.voice) }
+        write(recap: nil)
+    }
+
+    /// A transcript read back from a note, to put names on it and write its recap again.
+    func load(_ old: [(at: Double, speaker: String, text: String)]) {
+        lines = old.enumerated().map { i, l in
+            Line(at: l.at, end: i + 1 < old.count ? old[i + 1].at : l.at + 10, them: l.speaker != "You", text: l.text,
+                 speaker: l.speaker == "You" || l.speaker == "Them" ? nil : l.speaker, voice: nil)
+        }
+        write(recap: nil)
     }
 
     /// Lines the voices didn't put a name on get this one, if no line has a name yet.
@@ -439,7 +478,7 @@ final class MeetingNotes {
             for (i, p) in parts.enumerated() {
                 if i > 0 { try await Task.sleep(for: pause) }
                 notes.append(try await Groq.chat([
-                    ["role": "system", "content": "You take notes on part of a meeting transcript. Write dense bullet points of everything discussed, decided and assigned, with who said it. Same language as the transcript. No preamble."],
+                    ["role": "system", "content": "You take notes on part of a meeting transcript. Write dense bullet points of everything discussed, decided and assigned, with who said it. Start each bullet with the time of the line it comes from, as written in the transcript, like [12:34]. Same language as the transcript. No preamble."],
                     ["role": "user", "content": p],
                 ], key: key, model: model, maxTokens: 1500, timeout: timeout, server: server))
             }
@@ -458,6 +497,8 @@ final class MeetingNotes {
             ### Action items
             - [ ] who: what
             ### Open questions
+            End every bullet, action items too, with the time it comes from, as written in the transcript or the \
+            notes, in brackets: "… sales were almost zero (8:17)". Pick the moment it is said, decided or assigned.
             Be specific and short. Don't invent anything that isn't in the text. No preamble.
             """],
             ["role": "user", "content": source],
