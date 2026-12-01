@@ -125,6 +125,9 @@ struct MeetingsView: View {
     @State private var asking = false
     /// The ways to start notes, open under the Take Notes button.
     @State private var starting = false
+    /// Where the Take Notes button and this page are in the window, to drop its panel under it.
+    @State private var startFrame: CGRect = .zero
+    @State private var pageFrame: CGRect = .zero
     /// A time Ask's answer pointed to ("12:34"): the open meeting shows that line.
     @State private var seek: String?
     @State private var upcoming: [MeetingCalendar.Upcoming] = []
@@ -169,6 +172,10 @@ struct MeetingsView: View {
                 feed
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
+        .dropdown(isPresented: $starting, anchor: startFrame.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY), edge: .leading) {
+            TakeNotesPanel(call: { controller.start() }, inPerson: { controller.startInPerson() }, recording: { importer.pick() })
+        }
         .navigationTitle("Meetings")
         // Like the other pages: no title in the toolbar, and no bar behind it when the pointer goes up there.
         .toolbarTitleDisplayMode(.inline)
@@ -195,18 +202,13 @@ struct MeetingsView: View {
                 } else {
                     // Red glass: the toolbar's own prominent button, so it's the same size as the rest, with a
                     // see-through red rather than a flat one.
-                    Button { starting.toggle() } label: {
+                    Button { withAnimation(.snappy(duration: 0.22)) { starting.toggle() } } label: {
                         Label("Take Notes", systemImage: "record.circle").labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(.glassProminent)
                     .tint(Color(nsColor: .systemRed).opacity(0.7))
                     .help("Start notes for a call, a meeting in the room, or a recording")
-                    .popover(isPresented: $starting, arrowEdge: .bottom) {
-                        TakeNotesChoices(
-                            call: { starting = false; controller.start() },
-                            inPerson: { starting = false; controller.startInPerson() },
-                            recording: { starting = false; importer.pick() })
-                    }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { startFrame = $0 }
                 }
             }
             .sharedBackgroundVisibility(.hidden)
@@ -253,11 +255,11 @@ struct MeetingsView: View {
         #if DEBUG
         // -openMeeting <path> opens one meeting at launch, for checking the page.
         .onAppear {
-            guard let path = UserDefaults.standard.string(forKey: "openMeeting") else { return }
-            open = URL(fileURLWithPath: path)
             // -demoAsk YES / -demoStart YES: the Ask window, or the ways to start notes.
             asking = UserDefaults.standard.bool(forKey: "demoAsk")
             starting = UserDefaults.standard.bool(forKey: "demoStart")
+            guard let path = UserDefaults.standard.string(forKey: "openMeeting") else { return }
+            open = URL(fileURLWithPath: path)
             // -demoPlayer YES: the recording's player, paused a few seconds in.
             if UserDefaults.standard.bool(forKey: "demoPlayer"), let m = MeetingFile(url: URL(fileURLWithPath: path)),
                let r = MeetingRecording.existing(for: m.started) {
@@ -626,6 +628,10 @@ private struct MeetingDetail: View {
     /// The call's audio, when it was kept.
     @State private var recording: URL?
     @State private var followUp = false
+    /// The Improve and ⋯ panels, and where their buttons are.
+    @State private var improving = false
+    @State private var more = false
+    @State private var actionsFrame: CGRect = .zero
 
     private enum Block: Hashable {
         case section(String), heading(String), bullet(String), task(String, done: Bool, line: Int)
@@ -764,6 +770,9 @@ private struct MeetingDetail: View {
                 }
             }
         }
+        .coordinateSpace(.named("detail"))
+        .dropdown(isPresented: $improving, anchor: actionsFrame) { improvePanel }
+        .dropdown(isPresented: $more, anchor: actionsFrame) { morePanel }
         .environment(\.speakerColors, SpeakerColors(order: shares.map(\.name)))
         .onChange(of: seek, initial: true) { _, time in
             guard let time else { return }
@@ -863,14 +872,19 @@ private struct MeetingDetail: View {
                 .padding(.top, 6)
                 .sheet(isPresented: $followUp) { FollowUpView(meeting: meeting) }
                 #if DEBUG
-                // -demoFollowUp YES: the follow-up email's window.
-                .onAppear { if UserDefaults.standard.bool(forKey: "demoFollowUp") { followUp = true } }
+                // -demoFollowUp / -demoMore / -demoImprove YES: the follow-up email's window, or a panel open.
+                .onAppear {
+                    let d = UserDefaults.standard
+                    if d.bool(forKey: "demoFollowUp") { followUp = true }
+                    if d.bool(forKey: "demoMore") { more = true }
+                    if d.bool(forKey: "demoImprove") { improving = true }
+                }
                 #endif
         }
     }
 
-    /// Copy, Improve and the rest, as three icons in one glass capsule like the toolbar's. The menus open
-    /// under their icon.
+    /// Copy, Improve and the rest, as three icons in one glass capsule like the toolbar's. Improve and ⋯ drop
+    /// a panel under them.
     private var actions: some View {
         HStack(spacing: 0) {
             Button {
@@ -884,58 +898,75 @@ private struct MeetingDetail: View {
                 ActionIcon(symbol: copied ? "checkmark" : "doc.on.doc")
             }
             .help("Copy the recap and the transcript, to paste anywhere")
-            Menu {
-                Section("Improve These Notes") {
-                    Button("From a Recording…", systemImage: "waveform") { MeetingImport.shared.pickImprove(meeting) }
-                    Button("Names and Recap Again", systemImage: "text.badge.checkmark") { MeetingImport.shared.improve(meeting, with: nil) }
-                }
-                Divider()
-                Text("The note as it is now goes to the Trash first.")
-            } label: {
-                ActionIcon(symbol: "wand.and.stars")
+            Button { withAnimation(.snappy(duration: 0.22)) { improving.toggle(); more = false } } label: {
+                ActionIcon(symbol: "wand.and.stars", on: improving)
             }
             .disabled(live)
-            .help("Improve: make these notes again from a better recording, or just the names and the recap")
-            Menu { moreMenu } label: {
+            .help("Improve: make these notes again")
+            Button { withAnimation(.snappy(duration: 0.22)) { more.toggle(); improving = false } } label: {
                 if working { ProgressView().controlSize(.small).frame(width: 40, height: 32) }
-                else { ActionIcon(symbol: "ellipsis") }
+                else { ActionIcon(symbol: "ellipsis", on: more) }
             }
-            .help("Follow-up email, Reminders, the recording, save as a file, Move to Trash")
+            .help("Follow-up email, Reminders, save as a file, Move to Trash")
         }
         .buttonStyle(.plain)
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
         .glassEffect(.regular.interactive(), in: .capsule)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("detail")) } action: { actionsFrame = $0 }
     }
 
-    @ViewBuilder private var moreMenu: some View {
+    private var improvePanel: some View {
+        DropPanel {
+            DropNote(text: "Make these notes again")
+            DropRow(symbol: "waveform", tint: Color(nsColor: .systemPurple), title: "From a Better Recording…",
+                    detail: "Like the video Zoom or Drive keeps. Names and times carry over.") {
+                MeetingImport.shared.pickImprove(meeting)
+            }
+            DropRow(symbol: "person.text.rectangle", tint: Color(nsColor: .systemIndigo), title: "Names and Recap Again",
+                    detail: "Same transcript: who said what, and a new recap.") {
+                MeetingImport.shared.improve(meeting, with: nil)
+            }
+            DropDivider()
+            DropNote(text: "The note as it is now goes to the Trash first, in case you liked it better.")
+        }
+    }
+
+    private var morePanel: some View {
         let todo = openItems
-        Button("Write Follow-up Email…", systemImage: "envelope") { followUp = true }
+        return DropPanel {
+            DropRow(symbol: "envelope.fill", tint: Color(nsColor: .systemBlue), title: "Follow-up Email…",
+                    detail: "Thanks, decisions and who does what, to read before it goes to Mail.") { followUp = true }
+                .disabled(live)
+            DropRow(symbol: "checklist", tint: Color(nsColor: .systemOrange), title: "Add to Reminders",
+                    detail: todo.isEmpty ? "No open action items." : todo.count == 1 ? "The open action item." : "The \(todo.count) open action items.") {
+                run {
+                    let n = try await MeetingCalendar.remind(todo, from: meeting.title, on: meeting.started, note: meeting.url)
+                    if n == 0 { MeetingImport.shared.lastError = "They're in Reminders already." }
+                }
+            }
+            .disabled(todo.isEmpty || working)
+            if let r = recording {
+                DropRow(symbol: "play.fill", tint: Color(nsColor: .systemPink), title: "Play the Recording",
+                        detail: "Or hover a line of the transcript to hear it.") { NotePlayer.shared.play(r, at: 0) }
+            }
+            DropDivider()
+            HStack(spacing: 6) {
+                Text("Save as").font(.system(size: 12)).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                ForEach(MeetingExport.Format.allCases, id: \.self) { f in
+                    SaveChip(title: f.rawValue) { more = false; MeetingExport.save(meeting, as: f) }
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4)
             .disabled(live)
-        Button(todo.isEmpty ? "No Action Items for Reminders" : todo.count == 1 ? "Add 1 Action Item to Reminders" : "Add \(todo.count) Action Items to Reminders",
-               systemImage: "checklist") {
-            run {
-                let n = try await MeetingCalendar.remind(todo, from: meeting.title, on: meeting.started, note: meeting.url)
-                if n == 0 { MeetingImport.shared.lastError = "They're in Reminders already." }
+            DropRow(symbol: "folder.fill", tint: Color(nsColor: .systemGray), title: "Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([meeting.url])
             }
-        }
-        .disabled(todo.isEmpty || working)
-        if let r = recording {
-            Divider()
-            Button("Play Recording", systemImage: "play") { NotePlayer.shared.play(r, at: 0) }
-            Button("Show Recording in Finder", systemImage: "waveform") { NSWorkspace.shared.activateFileViewerSelecting([r]) }
-        }
-        Divider()
-        Menu("Save As", systemImage: "square.and.arrow.down") {
-            ForEach(MeetingExport.Format.allCases, id: \.self) { f in
-                Button("\(f.rawValue)…") { MeetingExport.save(meeting, as: f) }
+            DropRow(symbol: "square.and.pencil", tint: Color(nsColor: .systemGray), title: "Open in Editor") {
+                NSWorkspace.shared.open(meeting.url)
             }
+            DropDivider()
+            DropRow(symbol: "trash.fill", tint: Color(nsColor: .systemRed), title: "Move to Trash", destructive: true, action: trash)
         }
-        .disabled(live)
-        Button("Open in Editor", systemImage: "square.and.pencil") { NSWorkspace.shared.open(meeting.url) }
-        Button("Show in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.url]) }
-        Divider()
-        Button("Move to Trash…", systemImage: "trash", role: .destructive, action: trash)
     }
 
     /// What Improve changed, until it's closed.
@@ -1323,6 +1354,8 @@ private struct MeetingDetail: View {
 /// One icon in a meeting's actions: all the same size, whatever the symbol.
 private struct ActionIcon: View {
     let symbol: String
+    /// Its panel is open.
+    var on = false
     @State private var hover = false
 
     var body: some View {
@@ -1331,8 +1364,25 @@ private struct ActionIcon: View {
             .contentTransition(.symbolEffect(.replace))
             .frame(width: 40, height: 32)
             .contentShape(.rect)
-            .background(hover ? Color.primary.opacity(0.08) : .clear, in: .capsule)
+            .background(on ? Color.primary.opacity(0.14) : hover ? Color.primary.opacity(0.08) : .clear, in: .capsule)
             .onHover { hover = $0 }
+    }
+}
+
+/// "Markdown", "PDF"…: a small button in the ⋯ panel.
+private struct SaveChip: View {
+    let title: String
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 11.5, weight: .medium))
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(Color.primary.opacity(hover ? 0.14 : 0.07), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
 
