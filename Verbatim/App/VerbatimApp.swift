@@ -119,7 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let answers = AnswerPanel()
         self.answers = answers
         controller.onAnswer = { [weak answers] question, answer in answers?.show(question: question, answer: answer) }
-        // Meetings live in iCloud Drive: find the folder, and again when the iCloud account changes.
+        // Meetings live in iCloud Drive. Notes iCloud took off this Mac to save space come back when read,
+        // even when the app was started from a process that turned that off (a Terminal, a test run).
+        setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
+        // Find the folder, and again when the iCloud account changes.
         MeetingNotes.connectCloud()
         NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { MeetingNotes.connectCloud() }
