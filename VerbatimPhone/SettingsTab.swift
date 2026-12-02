@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What's synced, and the lock.
 struct SettingsTab: View {
-    @AppStorage("lockWithFaceID") private var lock = true
+    @AppStorage("lockWithFaceID") private var lock = false
     @State private var inCloud = MeetingNotes.inCloud
     @State private var groq = Keychain.groqKey != nil
     @State private var claude = Keychain.claudeKey != nil

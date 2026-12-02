@@ -1,11 +1,11 @@
 import LocalAuthentication
 import SwiftUI
 
-/// Face ID (or the passcode) before anything shows, and again each time the app comes back from the background.
+/// Off unless turned on in Settings. Face ID (or the passcode) before anything shows, and again each time the app comes back from the background.
 struct Lock: ViewModifier {
-    @AppStorage("lockWithFaceID") private var enabled = true
+    @AppStorage("lockWithFaceID") private var enabled = false
     @Environment(\.scenePhase) private var phase
-    @State private var locked = UserDefaults.standard.object(forKey: "lockWithFaceID") as? Bool ?? true
+    @State private var locked = UserDefaults.standard.object(forKey: "lockWithFaceID") as? Bool ?? false
     @State private var asking = false
 
     func body(content: Content) -> some View {
