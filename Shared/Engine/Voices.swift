@@ -30,9 +30,11 @@ actor Voices {
         if let atLeast, atLeast > 1 { config.clustering.minSpeakers = atLeast }
         #if DEBUG
         let d = UserDefaults.standard
-        if d.bool(forKey: "reembed") { config.zeroVoteReembed = .init(enabled: true, minDurationSeconds: d.object(forKey: "reembedMin") as? Double ?? 0.4) }
-        if let v = d.object(forKey: "minEmbed") as? Double { config.embedding.minSegmentDurationSeconds = v }
-        if let v = d.object(forKey: "threshold") as? Double { config.clustering.threshold = v }
+        // Arguments come in as text: double(forKey:) reads them.
+        func number(_ k: String) -> Double? { d.object(forKey: k) == nil ? nil : d.double(forKey: k) }
+        if d.bool(forKey: "reembed") { config.zeroVoteReembed = .init(enabled: true, minDurationSeconds: number("reembedMin") ?? 0.4) }
+        if let v = number("minEmbed") { config.embedding.minSegmentDurationSeconds = v }
+        if let v = number("threshold") { config.clustering.threshold = v }
         #endif
         let manager = OfflineDiarizerManager(config: config)
         try await manager.prepareModels(directory: Self.folder)
