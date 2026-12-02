@@ -508,32 +508,49 @@ final class MeetingNotes {
 
     // MARK: Names
 
-    /// Claude reads the whole transcript, fixes misheard names and says who "Person 1", "Person 2"… are
-    /// when the transcript makes it clear. Before the recap is written.
-    /// Without a Claude key, with "Only this Mac", or if it fails, the transcript stays as it was.
+    /// Claude reads the whole transcript, fixes misheard names and says who "Person 1", "Person 2"… are:
+    /// sure when the transcript makes it clear, a guess ("Luca?", to confirm) from a clue like "come ha detto
+    /// Luca". Before the recap is written. Without a Claude key, Groq's model does it the same way.
+    /// With "Only this Mac", or if it fails, the transcript stays as it was.
     @discardableResult
     func review() async -> Claude.Review? {
-        guard let key = Keychain.claudeKey, !Prefs.localOnly, !lines.isEmpty else { return nil }
-        // Voices still without a name: "Person 1"… (captions or a call of two may have named them already).
+        guard !Prefs.localOnly, !lines.isEmpty else { return nil }
+        // Voices still without a name: "Person 1"… (captions or a call of two may have named them already),
+        // and guesses from last time, "Luca?", to look at again.
         var labels: [String] = []
         for l in lines where l.them {
-            if let s = l.speaker, s.hasPrefix("Person "), !labels.contains(s) { labels.append(s) }
+            if let s = l.speaker, s.hasPrefix("Person ") || s.hasSuffix("?"), !labels.contains(s) { labels.append(s) }
         }
         let people = seen + invited.filter { !seen.contains($0) }
+        // In a room you're one of the voices: someone calling you by name names you.
+        let inRoom = service == Self.inPersonService || service == Self.recordingService
+        let recorder = inRoom ? Self.myName : nil
+        let transcript = plainTranscript()
         do {
-            // In a room you're one of the voices: Claude can name you when someone calls you by name.
-            let recorder = service == Self.inPersonService ? Self.myName : nil
-            let review = try await Claude.review(transcript: plainTranscript(), title: title, names: knownNames,
-                                                 labels: labels, people: people, recorder: recorder, key: key)
+            let review: Claude.Review
+            if let key = Keychain.claudeKey {
+                review = try await Claude.review(transcript: transcript, title: title, names: knownNames, labels: labels,
+                                                 people: people, inRoom: inRoom, recorder: recorder, key: key)
+            } else if let key = Keychain.groqKey {
+                let (prompt, schema) = Claude.reviewPrompt(transcript: transcript, title: title, names: knownNames,
+                                                           labels: labels, people: people, inRoom: inRoom, recorder: recorder)
+                let shape = String(decoding: (try? JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
+                let text = try await Groq.chat([["role": "user", "content": prompt + "\n\nAnswer with JSON only, matching this JSON schema:\n" + shape]],
+                                               key: key, model: Prefs.recapModel, maxTokens: 8000, timeout: 90, json: true)
+                review = try Claude.decodeReview(text, labels: labels)
+            } else {
+                return nil
+            }
             for s in review.speakers {
-                for i in lines.indices where lines[i].them && lines[i].speaker == s.label { lines[i].speaker = s.name }
+                for i in lines.indices where lines[i].them && lines[i].speaker == s.label { lines[i].speaker = s.shown }
             }
             for i in lines.indices { lines[i].text = Claude.apply(review.fixes, to: lines[i].text) }
             if !review.fixes.isEmpty || !review.speakers.isEmpty { write(recap: nil) }
-            log.notice("claude fixed \(review.fixes.count) names, named \(review.speakers.count) of \(labels.count) voices")
+            let guesses = review.speakers.filter { $0.sure == false }.count
+            log.notice("review fixed \(review.fixes.count) names, named \(review.speakers.count) of \(labels.count) voices, \(guesses) of them guesses")
             return review
         } catch {
-            log.error("claude review failed: \(error.localizedDescription, privacy: .public)")
+            log.error("review of the names failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }

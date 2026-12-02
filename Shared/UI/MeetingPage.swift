@@ -1,3 +1,4 @@
+import NaturalLanguage
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -829,6 +830,7 @@ struct MeetingDetail: View {
                 TranscriptLine(time: time, speaker: speaker, text: text, speakers: speakers, editable: !live, continued: continued,
                                mentions: mentions.filter { !speaker.hasPrefix($0.name) }, key: keys[line], lit: lit == line,
                                rename: { rename(speaker, to: $0) },
+                               about: { about(speaker) },
                                edit: { setLine(line, text: $0) },
                                saidBy: { setSpeaker(line, time: time, to: $0) },
                                delete: { removeLine(line) },
@@ -861,6 +863,31 @@ struct MeetingDetail: View {
 
     private func inline(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s)) ?? AttributedString(s)
+    }
+
+    /// What the sheet for putting a name on `speaker` shows: what they said, and names it could be.
+    private func about(_ speaker: String) -> SpeakerAbout {
+        var said: [(at: Int, time: String, text: String)] = []
+        var all = ""
+        for case let .line(time, s, text, _) in blocks {
+            all += text + "\n"
+            if s == speaker { said.append((said.count, time, text)) }
+        }
+        let guess = speaker.hasSuffix("?") ? String(speaker.dropLast()) : nil
+        let taken = Set(speakers.map { $0.hasSuffix("?") ? String($0.dropLast()) : $0 })
+        var names: [String] = []
+        let add = { (n: String) in
+            let n = n.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !n.isEmpty, n != "You", n != guess, !taken.contains(n), !names.contains(n) { names.append(n) }
+        }
+        MeetingCalendar.attendees(at: meeting.started).forEach(add)
+        if let me = MeetingNotes.myName { add(me) }
+        SpeakerAbout.mentioned(in: all).forEach(add)
+        let free = (1...20).map { "Person \($0)" }.first { !speakers.contains($0) } ?? "Person 1"
+        let quotes = said.sorted { $0.text.count > $1.text.count }.prefix(3).sorted { $0.at < $1.at }
+        return SpeakerAbout(lines: said.count, quotes: quotes.map { ($0.time, $0.text) }, names: Array(names.prefix(8)),
+                            guess: guess, unnamed: free,
+                            play: recording.map { url in { time in NotePlayer.shared.play(url, at: Self.seconds(time).map(Double.init) ?? 0) } })
     }
 
     /// Puts a name on a voice everywhere in the file: transcript labels and the recap.
@@ -1104,6 +1131,7 @@ private struct TranscriptLine: View {
     /// Just jumped to from the recap.
     var lit = false
     let rename: (String) -> Void
+    var about: () -> SpeakerAbout = { SpeakerAbout() }
     let edit: (String) -> Void
     let saidBy: (String) -> Void
     let delete: () -> Void
@@ -1140,7 +1168,7 @@ private struct TranscriptLine: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if !continued {
                             SpeakerName(name: speaker, canRename: speaker != "You" && editable,
-                                        others: speakers.filter { $0 != speaker && $0 != "You" }, rename: rename)
+                                        others: speakers.filter { $0 != speaker && $0 != "You" }, about: about, rename: rename)
                         }
                         Spacer(minLength: 8)
                         if let key {
@@ -1255,69 +1283,277 @@ private struct TranscriptLine: View {
     }
 }
 
-/// A speaker's name in the transcript. Click a voice from the other side to put a real name on it, or to say
-/// it's the same person as another voice (the call split one person in two).
+/// A speaker's name in the transcript. Tap a voice from the other side to put a real name on it, confirm a
+/// guess ("Luca?"), or say it's the same person as another voice (the call split one person in two).
 private struct SpeakerName: View {
     let name: String
     var color: Color = .primary
     let canRename: Bool
     var others: [String] = []
+    var about: () -> SpeakerAbout = { SpeakerAbout() }
     let rename: (String) -> Void
-    @State private var editing = false
-    @State private var draft = ""
+    @State private var shown: SpeakerAbout?
     @State private var hover = false
+    #if DEBUG
+    @MainActor private static var opened = false
+    #endif
 
     var body: some View {
-        let text = Text(name).font(.callout.weight(.semibold)).foregroundStyle(color)
-            .lineLimit(1).truncationMode(.tail)
+        let guess = name.hasSuffix("?")
+        let text = HStack(spacing: 4) {
+            Text(guess ? String(name.dropLast()) : name).font(.callout.weight(.semibold)).foregroundStyle(color)
+                .lineLimit(1).truncationMode(.tail)
+            if guess {
+                // A guess from what was said: a small mark asking to confirm it.
+                Image(systemName: "questionmark.circle.fill").font(.caption).foregroundStyle(.orange)
+            }
+        }
         if canRename {
-            Button { draft = name.hasPrefix("Person ") || name == "Them" ? "" : name; editing = true } label: {
+            Button { shown = about() } label: {
                 text.underline(hover, color: .secondary)
             }
             .buttonStyle(.plain)
             .onHover { hover = $0 }
-            .help("Rename \(name)")
-            .popover(isPresented: $editing, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Who is \(name)?").font(.headline)
-                    TextField("Name", text: $draft, prompt: Text("Name"))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 200)
-                        .onSubmit(save)
-                    Text("Changes it everywhere in this meeting.").font(.caption).foregroundStyle(.secondary)
-                    if !others.isEmpty {
-                        Divider()
-                        Text("Or the same person as").font(.caption).foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(others, id: \.self) { other in
-                                Button(other) { editing = false; rename(other) }
-                                    #if os(macOS)
-                                    .buttonStyle(.link)
-                                    #endif
-                            }
-                        }
-                    }
-                    HStack {
-                        Spacer()
-                        Button("Cancel") { editing = false }
-                        Button("Rename", action: save).keyboardShortcut(.defaultAction)
-                            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
+            .help(guess ? "Is this \(name.dropLast())?" : "Rename \(name)")
+            #if DEBUG
+            // -nameSheet "Luca?": opens that voice's sheet once, for checking it.
+            .task {
+                if UserDefaults.standard.string(forKey: "nameSheet") == name, !Self.opened {
+                    Self.opened = true
+                    try? await Task.sleep(for: .seconds(1))
+                    shown = about()
                 }
-                .padding(14)
-                .presentationCompactAdaptation(.popover)
             }
+            #endif
+            #if os(iOS)
+            .sheet(item: $shown) { a in
+                SpeakerSheet(name: name, about: a, others: others) { new in
+                    shown = nil
+                    if let new { rename(new) }
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            #else
+            .popover(item: $shown, arrowEdge: .bottom) { a in
+                SpeakerSheet(name: name, about: a, others: others) { new in
+                    shown = nil
+                    if let new { rename(new) }
+                }
+                .frame(width: 380)
+            }
+            #endif
         } else {
             text
         }
     }
-
-    private func save() {
-        editing = false
-        rename(draft)
-    }
 }
 
+/// What the sheet for naming a voice shows.
+struct SpeakerAbout: Identifiable {
+    let id = UUID()
+    var lines = 0
+    /// Their longest few lines, in order: time and text.
+    var quotes: [(time: String, text: String)] = []
+    /// Names it could be: the people invited, yours, and names said in the meeting, none of them taken.
+    var names: [String] = []
+    /// "Luca", when the note guessed "Luca?".
+    var guess: String?
+    /// The label to go back to when the guess is wrong: "Person 3".
+    var unnamed = "Person 1"
+    /// Plays the recording from a time, when there is one.
+    var play: ((String) -> Void)?
+
+    /// People's names said in the meeting, most said first.
+    static func mentioned(in text: String) -> [String] {
+        let tagger = NLTagger(tagSchemes: [.nameType])
+        tagger.string = text
+        var count: [String: Int] = [:]
+        tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .nameType,
+                             options: [.omitWhitespace, .omitPunctuation, .joinNames]) { tag, range in
+            if tag == .personalName {
+                let n = String(text[range])
+                if n.first?.isUppercase == true, n.count > 1 { count[n, default: 0] += 1 }
+            }
+            return true
+        }
+        // What Apple's tagger misses, mostly Italian: someone spoken to ("Marco, did we…", "grazie Luca",
+        // "come ha detto Sara").
+        let cue = /(?:^|[.?!]\s+)(\p{Lu}\p{Ll}{2,}),|(?i:grazie|bravo|brava|ciao|con|detto|thanks|thank you|hi|hey|with)\s+(\p{Lu}\p{Ll}{2,})\b/
+        for m in text.matches(of: cue) {
+            guard let n = (m.output.1 ?? m.output.2).map(String.init), !Self.notNames.contains(n.lowercased()) else { continue }
+            count[n, default: 0] += 1
+        }
+        return count.sorted { $0.value > $1.value }.map(\.key)
+    }
+
+    /// Words that start a sentence with a comma after them but aren't names.
+    private static let notNames: Set<String> = ["allora", "quindi", "però", "ecco", "comunque", "cioè", "infatti", "okay",
+        "sì", "no", "bene", "certo", "perfetto", "beh", "dunque", "anyway", "well", "yes", "yeah", "so", "now", "right",
+        "also", "but", "and", "then", "sure", "poi", "ma", "anche", "inoltre", "invece", "insomma", "praticamente"]
+}
+
+/// Putting a name on a voice: who it sounds like, what they said (and hear it), names it could be, or the same
+/// person as another voice. A sheet on the iPhone, a popover on the Mac.
+private struct SpeakerSheet: View {
+    let name: String
+    let about: SpeakerAbout
+    let others: [String]
+    /// The new name, or nil to leave it as it is.
+    let done: (String?) -> Void
+    @State private var draft = ""
+    @FocusState private var typing: Bool
+
+    private var title: String { about.guess ?? name }
+    private var trimmed: String { draft.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            ScrollView { content.padding(.horizontal, 20).padding(.bottom, 20) }
+                .scrollBounceBehavior(.basedOnSize)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(role: .cancel) { done(nil) }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(role: .confirm) { done(trimmed) }
+                            .disabled(trimmed.isEmpty)
+                    }
+                }
+        }
+        #else
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView { content.padding(18) }
+                .frame(maxHeight: 520)
+                .scrollBounceBehavior(.basedOnSize)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
+                Button("Rename") { done(trimmed) }.keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty)
+            }
+            .padding(14)
+        }
+        #endif
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 14) {
+                SpeakerAvatar(name: name, size: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(about.guess != nil ? "Is this \(title)?" : "Who is \(name)?").font(.title3.weight(.semibold))
+                    Text(about.lines == 1 ? "1 line in this meeting" : "\(about.lines) lines in this meeting")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 6)
+
+            if let guess = about.guess {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("A guess from what was said: someone called them \(guess). Changes it everywhere in this meeting.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button { done(guess) } label: {
+                            Label("Yes, it's \(guess)", systemImage: "checkmark").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassProminent)
+                        Button { done(about.unnamed) } label: {
+                            Text("No").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass)
+                    }
+                    .controlSize(.large)
+                }
+                .padding(14)
+                .background(.orange.opacity(0.1), in: .rect(cornerRadius: 18))
+            }
+
+            if !about.quotes.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    heading("What they said")
+                    ForEach(Array(about.quotes.enumerated()), id: \.offset) { _, q in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text("“\(q.text)”")
+                                .font(.callout)
+                                .lineLimit(4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let play = about.play {
+                                Button { play(q.time) } label: {
+                                    Label(q.time, systemImage: "play.fill")
+                                        .font(.caption.weight(.medium)).monospacedDigit()
+                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                        .background(.fill.tertiary, in: .capsule)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Hear it")
+                            } else {
+                                Text(q.time).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+                            }
+                        }
+                        .padding(12)
+                        .background(.fill.quaternary, in: .rect(cornerRadius: 14))
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                heading(about.guess != nil ? "Or someone else" : "Name")
+                if !about.names.isEmpty {
+                    FlowLayout(spacing: 8) {
+                        ForEach(about.names, id: \.self) { n in
+                            Button { draft = n; typing = false } label: { chip(n, on: trimmed == n) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                }
+                TextField("Another name", text: $draft)
+                    .focused($typing)
+                    .textContentType(.name)
+                    .submitLabel(.done)
+                    .onSubmit { if !trimmed.isEmpty { done(trimmed) } }
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(.fill.tertiary, in: .rect(cornerRadius: 12))
+                    #if os(macOS)
+                    .textFieldStyle(.plain)
+                    #endif
+            }
+
+            if !others.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    heading("Or the same person as")
+                    FlowLayout(spacing: 8) {
+                        ForEach(others, id: \.self) { o in
+                            Button { done(o) } label: {
+                                HStack(spacing: 6) {
+                                    SpeakerAvatar(name: o, size: 20)
+                                    Text(o).font(.callout.weight(.medium))
+                                }
+                                .padding(.leading, 5).padding(.trailing, 12).padding(.vertical, 5)
+                                .background(.fill.tertiary, in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    Text("Their lines become one voice.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func heading(_ t: String) -> some View {
+        Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+    }
+
+    private func chip(_ n: String, on: Bool) -> some View {
+        Text(n).font(.callout.weight(.medium))
+            .padding(.horizontal, 13).padding(.vertical, 7)
+            .foregroundStyle(on ? Color.white : .primary)
+            .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary), in: .capsule)
+    }
+}
 
 /// "▶ 3:09" in the transcript, small and grey.
 private struct TimeLabel: LabelStyle {

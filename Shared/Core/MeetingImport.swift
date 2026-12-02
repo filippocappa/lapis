@@ -80,8 +80,10 @@ final class MeetingImport {
         let rate = Clip.sampleRate
         guard Clip.speechSeconds(samples) >= 1 else { fail("Nothing is said in “\(name)”."); return }
         let seconds = Double(samples.count) / rate
+        let started = await AudioFile.recordedAt(url)
+        // Who was invited to what was on at the time, for putting names on the voices.
         let notes = MeetingNotes(title: name, bundleID: "", service: MeetingNotes.recordingService,
-                                 started: await AudioFile.recordedAt(url), length: seconds)
+                                 started: started, people: MeetingCalendar.attendees(at: started), length: seconds)
         file = notes.file
         log.notice("transcribing a recording: \(Int(seconds)) s")
 
@@ -196,7 +198,7 @@ final class MeetingImport {
         }
         let rate = Clip.sampleRate
         let names = old.map(\.speaker).reduce(into: [String]()) { out, s in
-            if s != "You", s != "Them", !s.hasPrefix("Person "), !out.contains(s) { out.append(s) }
+            if s != "You", s != "Them", !s.hasPrefix("Person "), !s.hasSuffix("?"), !out.contains(s) { out.append(s) }
         }
         let length = max(m.seconds ?? 0, Double(samples.count) / rate)
         let notes = MeetingNotes(title: m.title, bundleID: m.bundleID ?? "", service: m.service, started: m.started,
@@ -243,6 +245,20 @@ final class MeetingImport {
 
     /// A copy of the note in the Trash, "… (before Improve)", so nothing is lost if the new one is worse.
     private func keepCopy(of m: MeetingFile) -> Bool {
+        #if os(iOS)
+        // No Trash on the iPhone: the copy goes in the app's own folder instead.
+        do {
+            let dir = URL.applicationSupportDirectory.appending(path: "Before Improve")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let copy = dir.appending(path: m.url.deletingPathExtension().lastPathComponent + " (before Improve).md")
+            try? FileManager.default.removeItem(at: copy)
+            try FileManager.default.copyItem(at: m.url, to: copy)
+            return true
+        } catch {
+            log.error("couldn't keep a copy of the note: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+        #else
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let copy = dir.appending(path: m.url.deletingPathExtension().lastPathComponent + " (before Improve).md")
         do {
@@ -255,6 +271,7 @@ final class MeetingImport {
             log.error("couldn't trash a copy of the note: \(error.localizedDescription, privacy: .public)")
             return false
         }
+        #endif
     }
 
     /// "4 voices, 2 without a name, 312 lines": to see what Improve changed.

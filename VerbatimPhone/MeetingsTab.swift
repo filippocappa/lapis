@@ -207,6 +207,11 @@ struct MeetingsTab: View {
                 if old == 0, UserDefaults.standard.object(forKey: "openMeeting") != nil, meetings.indices.contains(i) {
                     path = [meetings[i].url]
                 }
+                // -redoMeeting 0: names and recap again on that meeting, for checking the names.
+                let r = UserDefaults.standard.integer(forKey: "redoMeeting")
+                if old == 0, UserDefaults.standard.object(forKey: "redoMeeting") != nil, meetings.indices.contains(r) {
+                    importer.improve(meetings[r], with: nil)
+                }
             }
             #endif
         }
@@ -254,6 +259,15 @@ private struct MeetingScreen: View {
                 }
             }
             .onDisappear { NotePlayer.shared.stop() }
+            #if DEBUG
+            // -seekTo 0:45: shows that moment of the transcript, for checking it.
+            .task {
+                if let t = UserDefaults.standard.string(forKey: "seekTo") {
+                    try? await Task.sleep(for: .seconds(1))
+                    seek = t
+                }
+            }
+            #endif
     }
 }
 

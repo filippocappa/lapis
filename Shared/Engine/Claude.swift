@@ -16,10 +16,15 @@ enum Claude {
         let correct: String
     }
 
-    /// "Person 2" is "Sara Bianchi". `name` is empty when the transcript doesn't make it clear.
+    /// "Person 2" is "Sara Bianchi". `name` is empty when there's no clue. `sure` is false for a guess from a
+    /// clue ("come ha detto Luca"), which the note shows as "Luca?" until it's confirmed.
     struct Speaker: Decodable, Equatable {
         let label: String
         let name: String
+        var sure: Bool? = true
+
+        /// As the note shows it: "Luca", or "Luca?" for a guess.
+        var shown: String { sure == false ? name + "?" : name }
     }
 
     struct Review: Decodable {
@@ -35,26 +40,48 @@ enum Claude {
     /// The names that were misheard in `transcript`, and who each of `labels` ("Person 1"…) is.
     /// `names` are spellings known to be right (the people in the call and the Dictionary); `people` are
     /// the people known to be in the call, besides the one recording.
-    /// `recorder`: for a meeting in the room, the name of whoever recorded it, who is then one of the labels
-    /// rather than "You".
+    /// `inRoom`: recorded in a room, so the person recording is one of the labels rather than "You";
+    /// `recorder` is their name, when it's known.
     static func review(transcript: String, title: String, names: [String], labels: [String], people: [String],
-                       recorder: String? = nil, key: String) async throws -> Review {
+                       inRoom: Bool = false, recorder: String? = nil, key: String) async throws -> Review {
+        let (prompt, schema) = reviewPrompt(transcript: transcript, title: title, names: names, labels: labels,
+                                            people: people, inRoom: inRoom, recorder: recorder)
+        let text = try await send(prompt, key: key, effort: "medium", schema: schema, maxTokens: 16000, what: "names")
+        return try decodeReview(text, labels: labels)
+    }
+
+    /// The same, asked of any other model that answers in JSON (Groq, OpenAI…), for when there's no Claude key.
+    static func reviewPrompt(transcript: String, title: String, names: [String], labels: [String], people: [String],
+                             inRoom: Bool, recorder: String?) -> (prompt: String, schema: [String: Any]) {
         let known = names.isEmpty ? "" : "\nNames and words known to be spelled right:\n" + names.joined(separator: "\n") + "\n"
         var who = ""
         if !labels.isEmpty {
             let list = people.isEmpty ? "The names of the people in the call aren't known."
                 : "The other people in the call: " + people.joined(separator: ", ") + "."
-            let voices = recorder.map {
-                "It was recorded in a room, so every voice, including \($0) who recorded it, was told apart by sound " +
-                "and labelled \(labels.joined(separator: ", ")). One of them is probably \($0)."
-            } ?? "\"You\" is the person who recorded the call. The other voices were told apart by sound and labelled " +
-                 "\(labels.joined(separator: ", "))."
+            let voices: String
+            if inRoom {
+                let me = recorder.map { "\($0) who recorded it" } ?? "the person who recorded it"
+                voices = "It was recorded in a room, so every voice, including \(me), was told apart by sound and " +
+                    "labelled \(labels.joined(separator: ", ")). One of them is probably \(recorder ?? "whoever recorded it"), " +
+                    "but name a voice \(recorder ?? "that way") only when someone in the transcript calls it by that name, " +
+                    "as for anyone else. Speaking first, most, or running the meeting is no clue."
+            } else {
+                voices = "\"You\" is the person who recorded the call. The other voices were told apart by sound and " +
+                    "labelled \(labels.joined(separator: ", "))."
+            }
             who = """
 
-            \(voices) \(list) For each label, say who it is, but only when the transcript \
-            makes it clear: someone calls them by name and they answer, they introduce themselves, they're asked \
-            something by name and reply, and so on. Prefer the names in the list. Two labels can be the same \
-            person. If it isn't clear, leave the name empty: a wrong name is worse than none.
+            \(voices) \(list) For each label, say who it is.
+            Sure (sure: true) only when the transcript makes it clear: someone calls them by name and they answer, \
+            they introduce themselves, they're asked something by name and reply.
+            A guess (sure: false) when there's a good clue but no proof: a voice is thanked or praised by name \
+            ("bravo Luca", "grazie Marco"); someone says "I agree with Luca" or "as Luca said" right after one \
+            voice made the point (that voice is Luca, not the one agreeing); a question is put to someone by name ("Marco, did we…?") \
+            and the next voice answers it (that voice is Marco); the others talk to that voice by name. A guess is \
+            shown to the user with a question mark to confirm, so a wrong guess costs little: whenever a name is \
+            said in the meeting, work out which voice it most likely belongs to and give that guess.
+            Prefer the names in the list. Two labels can be the same person, but don't give two labels the same \
+            name unless they surely are. With no clue at all, leave the name empty.
 
             """
         }
@@ -78,8 +105,8 @@ enum Claude {
                     "type": "array",
                     "items": [
                         "type": "object",
-                        "properties": ["label": ["type": "string"], "name": ["type": "string"]],
-                        "required": ["label", "name"],
+                        "properties": ["label": ["type": "string"], "name": ["type": "string"], "sure": ["type": "boolean"]],
+                        "required": ["label", "name", "sure"],
                         "additionalProperties": false,
                     ],
                 ],
@@ -96,13 +123,17 @@ enum Claude {
             "required": ["fixes", "speakers"],
             "additionalProperties": false,
         ]
-        let text = try await send(prompt, key: key, effort: "low", schema: schema, maxTokens: 16000, what: "names")
+        return (prompt, schema)
+    }
+
+    /// The review's answer, without empty names, "You", or labels that weren't asked about.
+    static func decodeReview(_ text: String, labels: [String]) throws -> Review {
         let review = try JSONDecoder().decode(Review.self, from: Data(text.utf8))
-        let name = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let name = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines.union(["?"])) }
         return Review(fixes: review.fixes.filter { !$0.heard.isEmpty && $0.heard != $0.correct },
                       speakers: review.speakers.filter { labels.contains($0.label) && !name($0.name).isEmpty
                           && name($0.name).lowercased() != "you" }
-                          .map { Speaker(label: $0.label, name: name($0.name)) })
+                          .map { Speaker(label: $0.label, name: name($0.name), sure: $0.sure ?? true) })
     }
 
     /// One request; returns the text of the answer (JSON when there's a `schema`).

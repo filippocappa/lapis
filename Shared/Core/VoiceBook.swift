@@ -121,9 +121,10 @@ enum VoiceBook {
         printsFolder.appending(path: meeting.deletingPathExtension().lastPathComponent + ".json")
     }
 
-    /// A person's name, not a placeholder label.
+    /// A person's name, not a placeholder label or a guess still to confirm ("Luca?").
     static func isName(_ label: String) -> Bool {
         !(label.hasPrefix("Person ") && Int(label.dropFirst(7)) != nil) && !["You", "Them", "Speaker"].contains(label)
+            && !label.hasSuffix("?")
     }
 
     // MARK: Maths
