@@ -195,9 +195,12 @@ enum Demo {
                 let all = load16k(URL(fileURLWithPath: path))
                 let rate = Int(Clip.sampleRate)
                 try? await LocalSpeech.shared.warm(.parakeet)
-                for at in (d.string(forKey: "at") ?? "0").split(separator: ",").compactMap({ Int($0) }) {
-                    let p = Array(all[(at * rate)..<min((at + 27) * rate, all.count)])
-                    let t = try? await LocalSpeech.shared.transcribe(Clip.boost(p), model: .parakeet, language: nil, prompt: nil, timed: true, names: false)
+                // -names "Sara,Liam": listens for these, as in a meeting.
+                if let names = d.string(forKey: "names") { await LocalSpeech.shared.listen(for: names.components(separatedBy: ",")) }
+                let len = d.double(forKey: "len") > 0 ? d.double(forKey: "len") : 27
+                for at in (d.string(forKey: "at") ?? "0").split(separator: ",").compactMap({ Double($0) }) {
+                    let p = Array(all[Int(at * Double(rate))..<min(Int((at + len) * Double(rate)), all.count)])
+                    let t = try? await LocalSpeech.shared.transcribe(Clip.boost(p), model: .parakeet, language: nil, prompt: nil, timed: true, names: d.string(forKey: "names") != nil)
                     print("[\(at) s] TEXT: \(t?.text ?? "failed")")
                     let filled = await MeetingNotes.fillGaps(in: Clip.boost(p), t?.segments ?? [])
                     for seg in filled { print(String(format: "   %5.1f–%5.1f ", seg.start, seg.end) + seg.text) }
@@ -347,6 +350,15 @@ enum Demo {
                 let n = d.integer(forKey: "atLeast")
                 guard let r = try? await Voices.shared.turns(in: URL(fileURLWithPath: path), atLeast: n > 0 ? n : nil) else { print("failed"); exit(1) }
                 for t in r.turns { print(String(format: "%6.1f–%6.1f ", t.start, t.end) + t.speaker) }
+                // -spans "82.8-84.4,111.2-113.6": which voice each stretch sounds like.
+                if let s = d.string(forKey: "spans") {
+                    let spans = s.components(separatedBy: ",").map { $0.components(separatedBy: "-").compactMap(Double.init) }.map { $0[0]..<$0[1] }
+                    let like = await Voices.shared.likeness(spans, in: URL(fileURLWithPath: path), among: r.prints)
+                    for (span, l) in zip(spans, like) {
+                        let s = l.sorted { $0.value > $1.value }.map { String(format: "%@ %.2f", $0.key, $0.value) }.joined(separator: ", ")
+                        print(String(format: "%6.1f–%6.1f → ", span.lowerBound, span.upperBound) + s)
+                    }
+                }
                 exit(0)
             }
             return

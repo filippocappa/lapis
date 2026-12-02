@@ -295,6 +295,23 @@ final class LiveCaptions {
         return turns.isEmpty ? [(-.infinity, nil)] : turns
     }
 
+    /// The voice that talked most between two moments (seconds from the start of the recording), numbered as on
+    /// screen: the note's lines get it while the notes are being taken, so they don't all run together as "Them".
+    func voice(from: Double, to: Double) -> Int? {
+        guard let voices else { return nil }
+        // The model hears a voice about 0.4 s after it's said.
+        let lag = 0.4
+        let timeline = voices.frames(from: from + lag)
+        var frames: [Int8: Int] = [:]
+        for (i, v) in timeline.voices.enumerated() {
+            if timeline.start + Double(i) * LiveVoices.frame > to + lag { break }
+            if v >= 0 { frames[v, default: 0] += 1 }
+        }
+        guard let slot = frames.max(by: { $0.value < $1.value })?.key else { return nil }
+        if numbers[slot] == nil { numbers[slot] = numbers.count + 1 }
+        return numbers[slot]
+    }
+
     /// The meeting's first lines, from the pieces: if they're in a language it isn't listening for, listen for
     /// that one instead. The device's own language is only a guess at what's spoken in the room.
     func check(_ text: String) {

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 enum AppInfo {
@@ -141,12 +142,38 @@ enum Keychain {
         return q
     }
 
+    /// The keys once read. A meeting goes on with the Mac locked or the iPhone in a pocket, and keys saved
+    /// before Dec 2026 can't be read then (they were "only while unlocked"): the notes came out with no Claude
+    /// and no Groq.
+    private static let remembered = OSAllocatedUnfairLock(initialState: [String: String]())
+
     private static func read(_ account: String) -> String? {
-        if let s = read(account, synced: true) { return s }
+        if let s = stored(account) {
+            remembered.withLock { $0[account] = s }
+            return s
+        }
+        return remembered.withLock { $0[account] }
+    }
+
+    private static func stored(_ account: String) -> String? {
+        if let s = read(account, synced: true) {
+            readableWhenLocked(account)
+            return s
+        }
         // From before iCloud: move it over, once that works.
         guard let old = read(account, synced: false) else { return nil }
         if add(account, old, synced: true) { SecItemDelete(base(account, synced: false) as CFDictionary) }
         return old
+    }
+
+    /// Keys saved before Dec 2026 could only be read while unlocked: from now on, after the first unlock.
+    private static func readableWhenLocked(_ account: String) {
+        let flag = "keyReadableWhenLocked." + account
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        let change = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        if SecItemUpdate(base(account, synced: true) as CFDictionary, change as CFDictionary) == errSecSuccess {
+            UserDefaults.standard.set(true, forKey: flag)
+        }
     }
 
     private static func read(_ account: String, synced: Bool) -> String? {
@@ -163,7 +190,9 @@ enum Keychain {
     private static func write(_ account: String, _ value: String?) {
         SecItemDelete(base(account, synced: true) as CFDictionary)
         SecItemDelete(base(account, synced: false) as CFDictionary)
-        guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return }
+        let v = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        remembered.withLock { $0[account] = v?.isEmpty == false ? v : nil }
+        guard let v, !v.isEmpty else { return }
         if !add(account, v, synced: true) { add(account, v, synced: false) }
     }
 
@@ -171,6 +200,7 @@ enum Keychain {
     private static func add(_ account: String, _ value: String, synced: Bool) -> Bool {
         var add = base(account, synced: synced)
         add[kSecValueData as String] = Data(value.utf8)
+        if synced { add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock }
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 }

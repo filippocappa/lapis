@@ -119,6 +119,7 @@ final class MeetingController {
                                  people: phone ? [] : MeetingCalendar.attendees(at: startDate),
                                  location: phone ? nil : MeetingCalendar.location(at: startDate))
         self.notes = notes
+        notes.liveVoice = { [theirsLive] in theirsLive.voice(from: $0, to: $1) }
         findPlace(notes)
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
@@ -190,6 +191,7 @@ final class MeetingController {
                                  people: MeetingCalendar.attendees(at: startDate),
                                  location: MeetingCalendar.location(at: startDate))
         self.notes = notes
+        notes.liveVoice = { [mineLive] in mineLive.voice(from: $0, to: $1) }
         findPlace(notes)
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []

@@ -419,38 +419,35 @@ private struct LaterRow: View {
 
 /// A past meeting in the list: what it was, when, and the recap's first point.
 
-/// What's being said now, word by word, at the bottom of the meeting being recorded: a block for each person.
-/// The transcript above fills in from the pieces, which are better, a little later.
+/// What's being said now, word by word, at the bottom of the meeting being recorded: who's talking and their
+/// newest words, two lines at most. What was said before is in the transcript above, by voice too.
 private struct LiveWords: View {
     let controller: MeetingController
 
     var body: some View {
         let mine = controller.mineLive, theirs = controller.theirsLive
         if mine.on || theirs.on {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Circle().fill(.red).frame(width: 7, height: 7)
-                    Text("Live").font(.callout.weight(.semibold))
-                    Text("Word by word as it's said. The transcript above is the better one.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                ScrollView {
-                    if mine.blocks.isEmpty && theirs.blocks.isEmpty {
-                        Text("Listening…").foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
-                    } else if theirs.on {
-                        LiveBlocks(mine: mine.blocks, theirs: theirs.blocks, font: .body)
-                    } else {
-                        LiveBlocks(mine.blocks, font: .body)
-                    }
-                }
-                .defaultScrollAnchor(.bottom)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-                .scrollIndicators(.never)
-                .frame(maxHeight: 200)
+            let now = theirs.on
+                ? LiveBlocks(mine: Array(mine.blocks.suffix(1)), theirs: Array(theirs.blocks.suffix(1))).turns.last
+                : LiveBlocks(Array(mine.blocks.suffix(1))).turns.last
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Circle().fill(.red).frame(width: 7, height: 7)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                Text(now?.who ?? "Live")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(now?.who == nil ? Color.primary : now!.color)
+                    .fixedSize()
+                Text(now?.text ?? "Listening…")
+                    .foregroundStyle(now == nil ? .tertiary : .primary)
+                    .lineLimit(2)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentTransition(.identity)
             }
-            .padding(16)
+            .padding(.horizontal, 16).padding(.vertical, 12)
             .frame(maxWidth: 1000)
-            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .glassEffect(.regular, in: .rect(cornerRadius: 16))
+            .help("What's being said now. The transcript above fills in a few seconds later, and is the better one.")
             .padding(.horizontal, 32)
             .padding(.bottom, 16)
         }

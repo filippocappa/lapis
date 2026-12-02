@@ -18,6 +18,8 @@ final class MeetingNotes {
         var speaker: String?
         /// Which voice said it, when the voices were told apart.
         var voice: String?
+        /// `speaker` is the live voice ("Voice 2"), until the whole recording is told apart at the end.
+        var live = false
         var label: String { them ? speaker ?? "Them" : "You" }
     }
 
@@ -221,6 +223,13 @@ final class MeetingNotes {
     func transcribe(_ samples: [Float], at: Double, them: Bool) async {
         let speech = Clip.speechSeconds(samples)
         guard speech >= 0.8 else { return }
+        #if DEBUG
+        // -savePieces <folder>: each piece as heard, to replay with -testParakeet.
+        if let dir = UserDefaults.standard.string(forKey: "savePieces") {
+            let name = String(format: "%06.1f-%@.wav", at, them ? "them" : "me")
+            try? WAV.encode(samples).write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+        }
+        #endif
         let audio = Clip.boost(samples)
         var text: String?
         var segments: [Groq.Segment] = []
@@ -294,7 +303,14 @@ final class MeetingNotes {
             lines.append(Line(at: at, end: at + length, them: them, text: t))
         } else {
             // Sentence by sentence, so the two sides interleave and each sentence can get its own voice.
-            lines += timed.map { Line(at: at + $0.start, end: at + min($0.end, length), them: them, text: $0.text) }
+            lines += timed.map { seg in
+                var line = Line(at: at + seg.start, end: at + min(seg.end, length), them: them, text: seg.text)
+                if them, let n = liveVoice?(line.at, line.end) {
+                    line.speaker = "Voice \(n)"
+                    line.live = true
+                }
+                return line
+            }
         }
         write(recap: nil)
     }
@@ -324,20 +340,30 @@ final class MeetingNotes {
             return Double(rms[a..<b].filter { $0 > threshold }.count) * 0.02
         }
         let sorted = segments.sorted { $0.start < $1.start }
-        var gaps: [(Double, Double)] = []
+        // Gaps between sentences need 1.2 s with 0.8 s of talking: Parakeet stops a sentence short and squeezes the
+        // rest into a gap that small ("The TikTok video," then 1.5 s with "did most of the work, to be fair", Dec 2026).
+        // At the start and end of a piece 1 s with 0.6 s of talking: a piece is cut at a pause, so the last
+        // sentence is often a short one ("I'd be careful with that.", lost in 1.7 s at the end of a piece).
+        var gaps: [(Double, Double, Double)] = []
         var covered = 0.0
         for seg in sorted {
-            if seg.start - covered >= 2 { gaps.append((covered, seg.start)) }
+            let edge = covered == 0
+            if seg.start - covered >= (edge ? 1 : 1.2) { gaps.append((covered, seg.start, edge ? 0.6 : 0.8)) }
             covered = max(covered, seg.end)
         }
-        if length - covered >= 2 { gaps.append((covered, length)) }
+        if length - covered >= 1 { gaps.append((covered, length, 0.6)) }
         var found: [Groq.Segment] = []
-        for (from, to) in gaps where talking(from, to) >= 1 {
+        for (from, to, least) in gaps where talking(from, to) >= least {
             let a = max(0, from - 0.2), b = min(length, to + 0.2)
             let slice = Array(audio[Int(a * rate)..<Int(b * rate)])
             guard let t = try? await LocalSpeech.shared.transcribe(slice, model: .parakeet, language: nil, prompt: nil,
                                                                    timed: true, names: true) else { continue }
-            let heard = t.segments.filter { !$0.text.isEmpty && !Cleanup.isHallucination($0.text) }
+            // What the sentence next to it already says is a sentence that ran long, not one that was skipped.
+            func plain(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+            let around = plain(sorted.filter { $0.end >= from - 3 && $0.start <= to + 3 }.map(\.text).joined())
+            let heard = t.segments.filter {
+                !$0.text.isEmpty && !Cleanup.isHallucination($0.text) && !around.contains(plain($0.text))
+            }
             Logger(subsystem: AppInfo.bundleID, category: "meetings")
                 .notice("parakeet skipped \(to - from, format: .fixed(precision: 1)) s, heard again: \(heard.count) sentences")
             found += heard.map { Groq.Segment(start: a + $0.start, end: a + $0.end, text: $0.text) }
@@ -351,6 +377,9 @@ final class MeetingNotes {
     /// they first speak. With only one voice it stays "Them".
     /// How many voices the live captions heard talking, if they did: the note finds at least that many.
     var liveTalkers: Int?
+    /// While the notes are being taken: the live voice of a stretch of the recording, numbered as in the Live
+    /// panel, so the transcript shows who's talking before the voices are told apart at the end.
+    var liveVoice: ((Double, Double) -> Int?)?
 
     func tellVoicesApart(_ file: URL) async {
         guard lines.contains(where: \.them) else { return }
@@ -359,18 +388,53 @@ final class MeetingNotes {
             log.error("couldn't tell the voices apart: \(error.localizedDescription, privacy: .public)")
             return
         }
+        // The live voices were for while it was being said: the whole recording tells them apart better.
+        for i in lines.indices where lines[i].live {
+            lines[i].speaker = nil
+            lines[i].live = false
+        }
         var who: [Int: String] = [:]
+        var missed: [Int] = []
+        var unsure: [Int] = []
         for (i, line) in lines.enumerated() where line.them {
             var overlap: [String: Double] = [:]
+            var shortest = Double.infinity
             for t in turns where t.end > line.at && t.start < line.end {
                 overlap[t.speaker, default: 0] += min(t.end, line.end) - max(t.start, line.at)
+                shortest = min(shortest, t.end - t.start)
             }
-            if let best = overlap.max(by: { $0.value < $1.value })?.key {
-                who[i] = best
-            } else if let near = turns.min(by: { distance($0, line) < distance($1, line) }), distance(near, line) < 3 {
-                // A short sentence can fall just outside every turn ("Hi both."): the closest voice said it.
-                who[i] = near.speaker
+            if let best = overlap.max(by: { $0.value < $1.value }) {
+                who[i] = best.key
+                // Mostly outside every turn: heard again below. Short, or in a short turn: checked below.
+                if best.value < (line.end - line.at) * 0.4 { missed.append(i) }
+                else if line.end - line.at <= 3 || shortest <= 3 { unsure.append(i) }
+            } else {
+                missed.append(i)
+                if let near = turns.min(by: { distance($0, line) < distance($1, line) }), distance(near, line) < 3 {
+                    // A short sentence can fall just outside every turn ("Hi both."): the closest voice said it.
+                    who[i] = near.speaker
+                }
             }
+        }
+        // The sentences the turns missed sound like someone: that voice, rather than the one nearest in time.
+        // Missed sentences right after one another are one stretch, a longer bit of voice to go on.
+        var groups: [[Int]] = []
+        for i in missed.sorted(by: { lines[$0].at < lines[$1].at }) {
+            if let last = groups.last?.last, lines[i].at - lines[last].end < 0.6 { groups[groups.count - 1].append(i) } else { groups.append([i]) }
+        }
+        // A short sentence the turns did cover is checked alone: only another voice that's clearly closer moves it.
+        let checked = groups + unsure.map { [$0] }
+        let spans = checked.map { g in (g.map { lines[$0].at }.min()! - 0.1)..<(g.map { lines[$0].end }.max()! + 0.1) }
+        let like = await Voices.shared.likeness(spans, in: file, among: prints)
+        var moved = 0
+        for (n, (g, l)) in zip(checked, like).enumerated() {
+            // Too short or too noisy to sound like anyone.
+            guard let best = l.max(by: { $0.value < $1.value }), best.value > 0.2 else { continue }
+            if n >= groups.count, let now = who[g[0]], let mine = l[now], best.value - mine < 0.1 { continue }
+            for i in g where who[i] != best.key { who[i] = best.key; moved += 1 }
+        }
+        if !checked.isEmpty {
+            log.notice("\(groups.count) stretches outside the turns and \(unsure.count) short sentences checked: \(moved) moved to the voice they sound like")
         }
         // Voices met in earlier meetings get their name; the rest are numbered in the order they first speak.
         let known = VoiceBook.names(for: prints.filter { who.values.contains($0.key) })
@@ -382,6 +446,14 @@ final class MeetingNotes {
             names[who[i]!] = "Person \(numbered)"
         }
         for (i, id) in who { lines[i].voice = id }
+        #if DEBUG
+        if let dir = UserDefaults.standard.string(forKey: "savePieces") {
+            var out = turns.map { String(format: "%7.1f–%6.1f %@", $0.start, $0.end, $0.speaker) }
+            out += lines.indices.map { String(format: "%7.1f–%6.1f %@ %@", lines[$0].at, lines[$0].end, who[$0] ?? "-", lines[$0].text) }
+            try? out.joined(separator: "\n").write(toFile: dir + "/turns.txt", atomically: true, encoding: .utf8)
+            try? FileManager.default.copyItem(at: file, to: URL(fileURLWithPath: dir).appendingPathComponent("voices." + file.pathExtension))
+        }
+        #endif
         guard names.count > 1 || !known.isEmpty else { return }
         for (i, id) in who { lines[i].speaker = names[id] }
         write(recap: nil)
@@ -572,7 +644,7 @@ final class MeetingNotes {
         // and guesses from last time, "Luca?", to look at again.
         var labels: [String] = []
         for l in lines where l.them {
-            if let s = l.speaker, s.hasPrefix("Person ") || s.hasSuffix("?"), !labels.contains(s) { labels.append(s) }
+            if let s = l.speaker, s.hasPrefix("Person ") || s.hasPrefix("Voice ") || s.hasSuffix("?"), !labels.contains(s) { labels.append(s) }
         }
         let people = seen + invited.filter { !seen.contains($0) }
         // In a room you're one of the voices: someone calling you by name names you.

@@ -77,6 +77,7 @@ final class PhoneMeeting {
         let notes = MeetingNotes(title: title, bundleID: "", service: MeetingNotes.inPersonService, started: now,
                                  people: MeetingCalendar.attendees(at: now), location: place)
         self.notes = notes
+        notes.liveVoice = { [captions] in captions.voice(from: $0, to: $1) }
         if place == nil, Prefs.meetingLocation {
             Task {
                 if let p = await MeetingPlace.shared.current(), self.notes === notes {

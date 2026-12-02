@@ -28,12 +28,63 @@ actor Voices {
         let started = Date()
         var config = OfflineDiarizerConfig.default
         if let atLeast, atLeast > 1 { config.clustering.minSpeakers = atLeast }
+        #if DEBUG
+        let d = UserDefaults.standard
+        if d.bool(forKey: "reembed") { config.zeroVoteReembed = .init(enabled: true, minDurationSeconds: d.object(forKey: "reembedMin") as? Double ?? 0.4) }
+        if let v = d.object(forKey: "minEmbed") as? Double { config.embedding.minSegmentDurationSeconds = v }
+        if let v = d.object(forKey: "threshold") as? Double { config.clustering.threshold = v }
+        #endif
         let manager = OfflineDiarizerManager(config: config)
         try await manager.prepareModels(directory: Self.folder)
         let result = try await manager.process(file)
         let turns = result.segments.map { Turn(start: Double($0.startTimeSeconds), end: Double($0.endTimeSeconds), speaker: $0.speakerId) }
         log.notice("voices: \(Set(turns.map(\.speaker)).count) (at least \(atLeast ?? 0)) in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
         return (turns, result.speakerDatabase ?? [:])
+    }
+
+    /// How much each stretch of `file` sounds like each of the meeting's voices (`prints`, from `turns`): cosine,
+    /// 1 for the same voice. Empty when it can't tell. For sentences the turns got wrong: they miss a quick reply
+    /// between two sentences of someone else ("Quanto chiede?", "Legend. Thanks, Sara!", Dec 2026), and give a short
+    /// answer to whoever asked ("About 60% organic.").
+    func likeness(_ spans: [Range<Double>], in file: URL, among prints: [String: [Float]]) async -> [[String: Float]] {
+        let none = spans.map { _ in [String: Float]() }
+        guard !spans.isEmpty, prints.count > 1, let f = try? AVAudioFile(forReading: file) else { return none }
+        let rate = f.processingFormat.sampleRate
+        // Only the stretches, one after another.
+        var samples: [Float] = []
+        var local: [Range<Double>] = []
+        for span in spans {
+            let from = AVAudioFramePosition(max(0, span.lowerBound) * rate)
+            let count = AVAudioFrameCount(max(0, span.upperBound - span.lowerBound) * rate)
+            let start = Double(samples.count) / rate
+            if count > 0, from < f.length, let buffer = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: count) {
+                f.framePosition = from
+                try? f.read(into: buffer, frameCount: count)
+                if let channel = buffer.floatChannelData?[0] {
+                    samples += UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
+                }
+            }
+            // An empty stretch still needs a place: a sliver that embeds to nothing useful.
+            if Double(samples.count) / rate <= start { samples += [Float](repeating: 0, count: Int(rate * 0.1)) }
+            local.append(start..<(Double(samples.count) / rate))
+        }
+        do {
+            let manager = OfflineDiarizerManager(config: .default)
+            try await manager.prepareModels(directory: Self.folder)
+            let found = try await manager.embedSpans(audioSource: ArrayAudioSampleSource(samples: samples), spans: local)
+            func unit(_ v: [Float]) -> [Float] {
+                let n = v.reduce(0) { $0 + $1 * $1 }.squareRoot()
+                return n > 0 ? v.map { $0 / n } : v
+            }
+            let voices = prints.mapValues(unit)
+            return found.map { e in
+                let e = unit(e)
+                return voices.mapValues { v in zip(e, v).reduce(Float(0)) { $0 + $1.0 * $1.1 } }
+            }
+        } catch {
+            log.error("couldn't match the missed sentences to voices: \(error.localizedDescription, privacy: .public)")
+            return none
+        }
     }
 }
 

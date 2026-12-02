@@ -122,10 +122,16 @@ struct SpeakerColors {
     var order: [String] = []
     static let palette: [Color] = [.orange, .purple, .teal, .pink, .green, .indigo, .brown, .mint, .red, .cyan]
 
-    static func unnamed(_ name: String) -> Bool { name == "Them" || name.hasPrefix("Person ") }
+    static func unnamed(_ name: String) -> Bool { name == "Them" || name.hasPrefix("Person ") || voice(name) != nil }
+
+    /// "Voice 2": a voice told apart live, while the notes are being taken. The same colour as in the Live panel.
+    static func voice(_ name: String) -> Int? {
+        name.hasPrefix("Voice ") ? Int(name.dropFirst(6)) : nil
+    }
 
     func color(_ name: String) -> Color {
         if name == "You" { return .blue }
+        if let n = Self.voice(name), n > 0 { return Self.palette[(n - 1) % Self.palette.count] }
         if Self.unnamed(name) { return .gray }
         let named = order.filter { $0 != "You" && !Self.unnamed($0) }
         // Someone who didn't speak (an action item's owner): the same colour every time.
