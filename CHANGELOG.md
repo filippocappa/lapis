@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 2 December 2026, the iPhone app, and who's talking live
+
+- **An iPhone app.** Meetings, History, Stats and Settings, read from the same Verbatim folder in iCloud Drive, with the same meeting page as the Mac. It takes notes too: record a meeting in the room with the phone on the table, or transcribe a recording from Files. While it records, the words show up as they're said, the newest line is on the Lock Screen and in the Dynamic Island with Stop, and a recording cut off by closing the app comes back on the next launch. Face ID lock in Settings, off unless you turn it on.
+- **iCloud only.** Meetings live in Verbatim's iCloud Drive folder; History, the Dictionary and snippets sync through CloudKit; keys through iCloud Keychain. Keys can now be read with the Mac locked or the iPhone in a pocket (before, Claude and Groq stopped working then).
+- **Who's talking, live.** While notes are taken, the transcript is split by voice as it goes ("Voice 2", coloured), and a one-line Live panel at the bottom of the meeting shows who's talking and their newest words, on the Mac and the iPhone. Italian and English can be mixed: each turn is written in the language it sounds surer in.
+- **Every sentence kept.** Where Parakeet skips a stretch of talk (it dropped whole sentences where the room switched language), that stretch is heard again on its own. Quick replies ("Quanto chiede?", "Legend. Thanks, Sara") go to whoever said them, not to the person before.
+- **Names from clues.** Claude, or Groq without a Claude key, guesses who a voice is from "bravo Luca" or "Marco, did we…?", and the note shows "Luca?" for you to confirm. Clicking a name opens a new sheet: what they said, names from the meeting and Calendar, Yes or No for a guess, and "same person as" another voice.
+- **How many people talked.** With the meeting in Calendar, the voices at the end look for at least as many people as were invited. On a note with its recording, Improve (or the ⋯ menu on the iPhone) takes "2…6 people" and tells the voices apart again into that many. It helps when two voices came out as one; two very similar voices (two Italian men, say) can still stay together.
+- **Milestone cards** tilt with the phone, each holo with its own colours and print; the arrows go round the cards of one kind. They no longer lag.
+- **Groq's new free limits** (from 14 December): a model that answers "too many requests" rests, the recap uses its own model, imports are paced.
+
 ## 1 December 2026 (night), less on the page
 
 - **Take Notes** is red glass in the Meetings toolbar, the same size as the buttons next to it, and Ask no longer shares a capsule with the folder button. It drops a glass panel with three choices and a line each: *Call on This Mac*, *In Person*, *From a Recording…* (which replaces the separate Transcribe button).

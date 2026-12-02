@@ -7,9 +7,11 @@
 **Talk anywhere on your Mac. The text lands where you're typing.**
 
 A native macOS dictation app. Tap a key, speak in English or Italian, tap again,<br>
-and clean text is pasted at your cursor. It also takes meeting notes without a bot joining the call.
+and clean text is pasted at your cursor. It also takes meeting notes without a bot joining the call,<br>
+and an iPhone app has the same notes and takes them in the room.
 
 [![macOS 26+](https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white)](#requirements)
+[![iOS 26+](https://img.shields.io/badge/iOS-26%2B-000000?logo=apple&logoColor=white)](#iphone)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![Version](https://img.shields.io/badge/version-0.1-blue)](project.yml)
 
@@ -30,7 +32,8 @@ and clean text is pasted at your cursor. It also takes meeting notes without a b
 - **Translate.** Double-tap right `⇧` and speak Italian to paste English, or the other way round.
 - **Fast.** Audio is compressed before upload, and long dictations are sent in parts at your natural pauses, so only the last bit is left when you stop.
 - **Online or fully on your Mac.** Groq's Whisper by default. Download Parakeet or Whisper large v3 turbo in Settings to run speech on the Mac, and the text is cleaned up there too, as a backup or for everything: by Apple Intelligence, or by your own model through [Ollama](https://ollama.com), LM Studio or anything else that answers OpenAI's chat API.
-- **Meeting notes, no bot.** Notices when Zoom, Meet, Teams, Webex, FaceTime, Slack or Discord starts a call and offers to take notes, or starts them by itself if you want. It hears the call app and the mic the call is using as two sides, writes the transcript as it goes, tells the other voices apart, and adds a recap (summary, decisions, action items, open questions) when the call ends. Names come out right more often: Parakeet checks your Dictionary, the people invited in Calendar and the names on Google Meet's video tiles against the audio, and Claude can fix misheard names after the call. In Google Meet with captions on, each sentence gets the name of who said it; in Zoom, the name comes from whoever's tile is speaking. Without either, Claude works out who's who from the conversation. Voices you've named are recognised in later meetings. Fix any line of the transcript by hand, move it to another speaker, or merge two speakers. Export any meeting as Markdown, text or PDF.
+- **Meeting notes, no bot.** Notices when Zoom, Meet, Teams, Webex, FaceTime, Slack or Discord starts a call and offers to take notes, or starts them by itself if you want. It hears the call app and the mic the call is using as two sides, writes the transcript as it goes, tells the other voices apart, and adds a recap (summary, decisions, action items, open questions) when the call ends. Names come out right more often: Parakeet checks your Dictionary, the people invited in Calendar and the names on Google Meet's video tiles against the audio, and Claude can fix misheard names after the call. In Google Meet with captions on, each sentence gets the name of who said it; in Zoom, the name comes from whoever's tile is speaking. Without either, Claude (or Groq without a Claude key) works out who's who from the conversation: sure names go straight in, guesses from clues like "bravo Luca" show as "Luca?" for you to confirm. Voices you've named are recognised in later meetings. Fix any line of the transcript by hand, move it to another speaker, or merge two speakers. Export any meeting as Markdown, text or PDF.
+- **Who's talking, live.** While the notes are taken, a one-line Live panel at the bottom of the meeting shows who's talking and their newest words, and the transcript is already split by voice ("Voice 2", in the same colour). Italian and English can be mixed in the same meeting: each turn is written in the language it sounds surer in.
 - **Meetings in the room.** For a meeting that isn't on the Mac (the office, a talk, a client's place), start **In Person** and leave the Mac on the table. It listens through the mic, tells the voices apart at the end (Person 1, Person 2…, or the names of voices it has met before) and writes the same transcript and recap as for a call.
 - **Transcribe a recording.** Drop an audio or video file on Meetings and it becomes a meeting with a transcript, speakers and a recap.
 - **Notes in iCloud, and only there.** Each meeting is a plain Markdown file in the **Verbatim** folder of iCloud Drive, so the iPhone app has it too. There's no other folder to pick: no vault, no Dropbox. Signed out of iCloud, the notes wait in Documents → Verbatim Meetings and move to iCloud when you sign in.
@@ -39,7 +42,7 @@ and clean text is pasted at your cursor. It also takes meeting notes without a b
 - **Before a meeting.** Five minutes before a meeting in Calendar, a notification says what you talked about last time with the same people (or the last meeting with the same name) and what was left open. Click it to open those notes.
 - **After a meeting.** *Write Follow-up Email*, in a meeting's ⋯ menu, drafts the thank-you with what was decided and who does what, addressed to the people invited to its event in Calendar; read it, change it, then open it in Mail. *Add Action Items to Reminders*, in the same menu, puts the open ones in Reminders, with a due date when the item says one.
 - **Hear it again.** The call's audio is kept next to the notes (both sides mixed, about 15 MB an hour). Hover a line of the transcript and press play to hear it from there. Turn it off in Settings → Meetings.
-- **Improve a meeting.** If the notes came out badly (a poor connection, audio lost), pick the call's recording, like the video Zoom saves, and the meeting is transcribed again from it, keeping the names and moving the times to match. Or just have the names and recap done again. The old note goes to the Trash first, and a box on the new one says what changed: voices, names, lines.
+- **Improve a meeting.** If the notes came out badly (a poor connection, audio lost), pick the call's recording, like the video Zoom saves, and the meeting is transcribed again from it, keeping the names and moving the times to match. Or just have the names and recap done again. The old note goes to the Trash first, and a box on the new one says what changed: voices, names, lines. If two people came out as one, say how many talked (2 to 6) and the voices are told apart again into that many.
 - **Learns your words.** A Dictionary of names and terms, filled in by itself when you fix a word it got wrong. Click a word to change how it's written or what it's heard as.
 - **Words as you talk** (off by default). Your words appear in a card on the pill while you speak, grey until they settle, already formatted.
 - **Format by voice.** Say "new line", "bullet", "comma" or "question mark" ("a capo", "virgola" in Italian). End with "send" and it presses Return too.
@@ -86,11 +89,24 @@ The screens use sample data. `make shots` makes them again.
 | **Home** | Today's words, time saved and your speaking speed |
 | **Stats** | Words over time, speed, apps you dictate into, fun facts |
 | **History** | Every dictation, searchable, with the app and engine. Click one, then ⌘C to copy it or Delete to remove it |
-| **Meetings** | The next meeting from Calendar, then calls by day. A meeting opens full page with the recap and the transcript (You, Person 1, Person 2… click a name to rename it), Ask, Improve, the follow-up email, Reminders, the recording, and a search in its words |
+| **Meetings** | The next meeting from Calendar, then calls by day. A meeting opens full page with the recap and the transcript (You, Person 1, Person 2… click a name to see what they said, confirm a guess like "Luca?", pick a name or merge them with another voice), Ask, Improve, the follow-up email, Reminders, the recording, and a search in its words |
 | **Dictionary** | Words and names it should always get right |
 | **Snippets** | Short phrases that expand into longer text |
 | **Style** | The tone for each app, with examples and editable instructions |
 | **Commands** | Your saved commands and your own sites to open and search |
+
+## iPhone
+
+The iPhone app reads the same Verbatim folder in iCloud Drive, so every meeting taken on the Mac is there, and the other way round.
+
+- **Meetings, History, Stats and Settings** tabs, with the same meeting page as the Mac: recap, transcript, names, the recording, Ask.
+- **Take notes in the room.** Record a meeting with the phone on the table. The words show up as they're said, a new line each time the voice changes, in Italian and English at once. The newest line is on the Lock Screen and in the Dynamic Island, with Stop. A recording cut off by closing the app comes back on the next launch, to be written or thrown away.
+- **Transcribe a recording** picked from Files, one or several at once.
+- **Ask** opens out of its button at the top into a bar at the bottom.
+- **Milestones** as cards that tilt with the phone.
+- **Face ID lock**, off unless you turn it on.
+
+Keys come from iCloud Keychain, set on the Mac. Parakeet is downloaded in Settings to transcribe on the phone.
 
 ## Speech engines
 
@@ -124,7 +140,7 @@ cd verbatim
 make install      # Release build into /Applications, then launch
 ```
 
-`make run` builds and launches a Debug copy instead.
+`make run` builds and launches a Debug copy instead. The iPhone app is the `VerbatimPhone` scheme in Xcode.
 
 Add your [Groq](https://console.groq.com/keys) key in **Settings → Speech**. For name fixes in meeting notes, add an [Anthropic](https://console.anthropic.com/settings/keys) key in **Settings → Meetings**. Both are stored in iCloud Keychain, so the iPhone app has them too.
 
@@ -136,7 +152,7 @@ Add your [Groq](https://console.groq.com/keys) key in **Settings → Speech**. F
 
 ### Requirements
 
-- macOS 26 or later
+- macOS 26 or later, iOS 26 or later for the iPhone app
 - Xcode 27 / Swift 6
 - A free Groq API key, or a local model downloaded in Settings
 
@@ -156,7 +172,7 @@ right ⌘ ×2 ──▶ mic ──▶ compress ──▶ Groq Whisper ──▶ 
 3. **Clean up.** The text goes to a Groq language model with the tone set for the app you're in and your Dictionary. If Groq is slow the text model on the Mac (Apple Intelligence or your own) starts too after about a second; offline or with *Only this Mac*, it does it alone.
 4. **Paste.** It's pasted at your cursor and saved to History.
 
-Meetings use a Core Audio process tap to hear only the call app, plus the mic. Both sides are transcribed about every 25 seconds, with Parakeet on the Mac when it's downloaded (Groq otherwise), into a Markdown file in the Verbatim folder in iCloud Drive. In person there's no call app: only the mic, and every voice it hears goes through the same telling apart. A small CTC model checks the names from the Dictionary and Calendar against the audio of each piece. When the call ends, FluidAudio's speaker models tell apart the voices on the other side, from a temporary file. Voices you've named are kept as voice prints (numbers, not audio) and matched in later meetings. With an Anthropic key, Claude then fixes misheard names in the transcript and says who Person 1, Person 2… are when the conversation makes it clear (someone is called by name, or introduces themselves). Then the recap is written from the named transcript, by Groq, your own model or Apple Intelligence. With *Keep the recording* on (Settings → Meetings), the two sides are mixed into one AAC file in `Recordings` next to the notes, named by the meeting's start time; with it off, no audio is saved.
+Meetings use a Core Audio process tap to hear only the call app, plus the mic. Both sides are transcribed about every 25 seconds, with Parakeet on the Mac when it's downloaded (Groq otherwise), into a Markdown file in the Verbatim folder in iCloud Drive. In person there's no call app: only the mic, and every voice it hears goes through the same telling apart. A small CTC model checks the names from the Dictionary and Calendar against the audio of each piece. While it records, FluidAudio's streaming Sortformer guesses who's talking, about a second behind, for the Live panel and the first split of the transcript. When the call ends, FluidAudio's offline speaker models tell apart the voices on the other side again from a temporary file, which is more accurate: they look for at least as many voices as were heard live, and as were invited in Calendar. Short replies and stretches the voice turns miss are matched to the voice they sound like. Voices you've named are kept as voice prints (numbers, not audio) and matched in later meetings. With an Anthropic key, Claude then fixes misheard names in the transcript and says who Person 1, Person 2… are when the conversation makes it clear (someone is called by name, or introduces themselves). Then the recap is written from the named transcript, by Groq, your own model or Apple Intelligence. With *Keep the recording* on (Settings → Meetings), the two sides are mixed into one AAC file in `Recordings` next to the notes, named by the meeting's start time; with it off, no audio is saved.
 
 ## Project structure
 
@@ -169,7 +185,8 @@ Meetings use a Core Audio process tap to hear only the call app, plus the mic. B
 | `Verbatim/App/` | Entry point, menu bar and window setup |
 | `Verbatim/Core/` | Dictation and meeting controllers, backup, permissions, the pre-meeting notice |
 | `Verbatim/Engine/` | Hotkeys, the mic, system audio tap, call detection, people on the call, screen reading, pasting, commands |
-| `VerbatimPhone/` | The iPhone app (just started) |
+| `VerbatimPhone/` | The iPhone app: tabs, recording in the room, iCloud files, Face ID lock |
+| `VerbatimLive/` | The iPhone's Lock Screen and Dynamic Island while recording |
 | `Verbatim/UI/Main/` | The main window pages |
 | `Verbatim/UI/Pill/` | The pill and the notch island |
 | `Verbatim/UI/Settings/` · `Onboarding/` · `MenuBar/` | Settings, first launch, menu bar menu |
