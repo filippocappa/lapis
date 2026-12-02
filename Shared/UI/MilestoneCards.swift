@@ -70,7 +70,7 @@ struct MilestonesView: View {
     var body: some View {
         let inner = max(0, width - margin * 2)
         let columns = max(2, Int((inner + gap) / (140 + gap)))
-        let card = max(60, min(170, (inner - gap * CGFloat(columns - 1)) / CGFloat(columns)))
+        let card = max(60, (inner - gap * CGFloat(columns - 1)) / CGFloat(columns))
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 VStack(alignment: .leading, spacing: 4) {

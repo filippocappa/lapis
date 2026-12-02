@@ -9,6 +9,7 @@ struct MeetingsTab: View {
     @State private var asking = false
     @State private var showRecorder = false
     @State private var importing = false
+    @State private var choosing = false
     @State private var confirmDelete: MeetingFile?
     @State private var background: UIBackgroundTaskIdentifier?
     private let cloud = CloudFiles.shared
@@ -94,23 +95,23 @@ struct MeetingsTab: View {
                         .buttonStyle(.glassProminent)
                         .tint(.red.opacity(0.75))
                     } else {
-                        Menu {
-                            Button {
-                                Task {
-                                    await meeting.start()
-                                    showRecorder = true
-                                }
-                            } label: {
-                                Label("Record in the Room", systemImage: "mic")
-                            }
-                            Button { importing = true } label: {
-                                Label("Transcribe a Recording…", systemImage: "waveform.badge.plus")
-                            }
-                        } label: {
+                        // A button, not a Menu: a menu in the bar loses the red.
+                        Button { choosing = true } label: {
                             Label("Take Notes", systemImage: "record.circle").labelStyle(.titleAndIcon)
                         }
                         .buttonStyle(.glassProminent)
                         .tint(.red.opacity(0.75))
+                        .confirmationDialog("Take Notes", isPresented: $choosing) {
+                            Button("Record in the Room") {
+                                Task {
+                                    await meeting.start()
+                                    showRecorder = true
+                                }
+                            }
+                            Button("Transcribe a Recording…") { importing = true }
+                        } message: {
+                            Text("Record a meeting around you, or pick a voice memo, an audio or a video file.")
+                        }
                     }
                 }
             }
