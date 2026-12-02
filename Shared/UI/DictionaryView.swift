@@ -42,21 +42,26 @@ struct DictionaryView: View {
                     let learned = shown.filter(\.learned)
                     if !mine.isEmpty { group("Added by you", mine) }
                     if !learned.isEmpty { group("Learned from your fixes", learned) }
-                    Text("Click a word to change how it's written: it's pasted exactly like that. “Always swap” replaces its “heard as” spellings with it every time; off, the cleanup model is only told about the word and decides.")
+                    Text("\(PageLayout.isPhone ? "Tap" : "Click") a word to change how it's written: it's pasted exactly like that. “Always swap” replaces its “heard as” spellings with it every time; off, the cleanup model is only told about the word and decides.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, PageLayout.margin)
             .padding(.vertical, 22)
             .frame(maxWidth: 1100, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .navigationTitle("Dictionary")
         .toolbarTitleDisplayMode(.inline)
+        #if os(macOS)
         .searchable(text: $search, placement: .toolbar, prompt: "Search words")
+        #else
+        .searchable(text: $search, prompt: "Search words")
+        #endif
     }
 
     private var addBar: some View {
+        #if os(macOS)
         HStack(spacing: 10) {
             Image(systemName: "plus.circle.fill").foregroundStyle(.tint).font(.title3)
             TextField("Word or name", text: $newWord)
@@ -65,14 +70,37 @@ struct DictionaryView: View {
             Divider().frame(height: 18)
             TextField("Heard as, if it comes out wrong (optional)", text: $newHeard)
                 .onSubmit(add)
-            Button("Add", action: add)
-                .buttonStyle(.glass)
-                .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
-                .keyboardShortcut(.defaultAction)
+            addButton
         }
         .textFieldStyle(.plain)
         .padding(.horizontal, 14).padding(.vertical, 10)
         .tile()
+        #else
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Word or name", text: $newWord)
+                .focused($addFocused)
+                .textInputAutocapitalization(.never)
+                .onSubmit(add)
+                .padding(.vertical, 10)
+            Divider()
+            HStack {
+                TextField("Heard as (optional)", text: $newHeard)
+                    .textInputAutocapitalization(.never)
+                    .onSubmit(add)
+                addButton
+            }
+            .padding(.vertical, 6)
+        }
+        .padding(.horizontal, 14)
+        .tile()
+        #endif
+    }
+
+    private var addButton: some View {
+            Button("Add", action: add)
+                .buttonStyle(.glass)
+                .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
+                .keyboardShortcut(.defaultAction)
     }
 
     private func group(_ title: String, _ items: [VocabEntry]) -> some View {
@@ -126,10 +154,12 @@ private struct WordRow: View {
                 Button("Cancel") { editing = false }
                 Button("Save", action: commit).buttonStyle(.glass).keyboardShortcut(.defaultAction)
             } else {
+                #if os(macOS)
                 Button(action: delete) { Image(systemName: "trash").foregroundStyle(.secondary) }
                     .buttonStyle(.plain)
                     .help("Delete")
                     .opacity(hover ? 1 : 0)
+                #endif
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -169,7 +199,9 @@ private struct WordRow: View {
         }
         .textFieldStyle(.plain)
         .onSubmit(commit)
+        #if os(macOS)
         .onExitCommand { editing = false }
+        #endif
     }
 
     private func edit() {

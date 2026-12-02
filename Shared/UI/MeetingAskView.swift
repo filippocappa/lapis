@@ -25,7 +25,7 @@ struct MeetingAskView: View {
     private var key: String { meeting?.url.path ?? "" }
 
     /// Ask's own mark: the app's accent is graphite, and this is the one place with AI in it.
-    static let sparkle = LinearGradient(colors: [Color(nsColor: .systemPurple), Color(nsColor: .systemBlue)],
+    static let sparkle = LinearGradient(colors: [.purple, .blue],
                                         startPoint: .topLeading, endPoint: .bottomTrailing)
 
     private var examples: [String] {
@@ -76,7 +76,7 @@ struct MeetingAskView: View {
                             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                         } else if let answer {
                             Text(styled(answer))
-                                .tint(Color(nsColor: .linkColor))
+                                .tint(.blue)
                                 .textSelection(.enabled)
                                 .lineSpacing(4)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -90,7 +90,9 @@ struct MeetingAskView: View {
                                                 Text(m.started.formatted(date: .abbreviated, time: .omitted)).foregroundStyle(.secondary)
                                             }
                                         }
+                                        #if os(macOS)
                                         .buttonStyle(.link)
+                                        #endif
                                     }
                                 }
                                 .padding(.top, 6)
@@ -116,7 +118,7 @@ struct MeetingAskView: View {
             } else {
                 // Nothing asked yet: a few questions to start from.
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
+                    FlowLayout(spacing: 8) {
                         ForEach(examples, id: \.self) { q in
                             Button { question = q; ask() } label: {
                                 Text(q).font(.callout)
@@ -128,13 +130,18 @@ struct MeetingAskView: View {
                     }
                     Text(meeting == nil
                          ? "Claude reads your notes and transcripts to answer, and links to where it found it. They're sent to Anthropic for this."
-                         : "Claude reads this meeting to answer, and gives the minute each thing was said: click one to see it. It's sent to Anthropic for this.")
+                         : "Claude reads this meeting to answer, and gives the minute each thing was said: tap one to see it. It's sent to Anthropic for this.")
                         .font(.caption).foregroundStyle(.tertiary)
                 }
                 .padding(.horizontal, 18).padding(.bottom, 16)
             }
         }
+        #if os(macOS)
         .frame(width: 640)
+        #else
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        #endif
         .onAppear {
             focused = true
             if let l = Self.last[key] { asked = l.question; question = l.question; answer = l.answer }

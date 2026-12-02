@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// A quiet grouped surface for content (glass is reserved for controls and floating chrome).
@@ -34,36 +33,6 @@ struct SectionTitle: View {
             Spacer()
             if let detail { Text(detail).font(.callout).foregroundStyle(.secondary) }
         }
-    }
-}
-
-/// The real icon of the app a dictation went into.
-struct AppIconView: View {
-    let bundleID: String?
-    var size: CGFloat = 18
-
-    var body: some View {
-        Image(nsImage: AppIconCache.icon(for: bundleID))
-            .resizable()
-            .interpolation(.high)
-            .frame(width: size, height: size)
-    }
-}
-
-enum AppIconCache {
-    private static var cache: [String: NSImage] = [:]
-
-    static func icon(for bundleID: String?) -> NSImage {
-        let key = bundleID ?? ""
-        if let hit = cache[key] { return hit }
-        let image: NSImage
-        if let bundleID, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            image = NSWorkspace.shared.icon(forFile: url.path)
-        } else {
-            image = NSWorkspace.shared.icon(for: .application)
-        }
-        cache[key] = image
-        return image
     }
 }
 
@@ -118,4 +87,15 @@ extension Font {
             ? .system(size: 30, weight: .semibold)
             : .system(size: 32, weight: .medium, design: .serif)
     }
+}
+
+/// The side margin of a page: roomy on the Mac, a phone's width on the iPhone.
+enum PageLayout {
+    #if os(macOS)
+    static let margin: CGFloat = 28
+    static let isPhone = false
+    #else
+    static let margin: CGFloat = 16
+    static let isPhone = true
+    #endif
 }

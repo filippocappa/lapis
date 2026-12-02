@@ -27,7 +27,7 @@ struct SnippetsView: View {
                 if snippets.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Start from one of these").font(.headline)
-                        Text("Click one to put it in the boxes above, change it to yours, then Add.")
+                        Text("\(PageLayout.isPhone ? "Tap" : "Click") one to put it in the boxes above, change it to yours, then Add.")
                             .font(.callout).foregroundStyle(.secondary)
                         VStack(spacing: 6) {
                             ForEach(Self.ideas, id: \.trigger) { idea in
@@ -51,7 +51,7 @@ struct SnippetsView: View {
                         ForEach(snippets) { s in
                             SnippetLine(trigger: s.trigger, text: s.text, uses: s.uses)
                                 .contentShape(.rect)
-                                .onTapGesture(count: 2) { editing = s }
+                                .onTapGesture(count: PageLayout.isPhone ? 1 : 2) { editing = s }
                                 .contextMenu {
                                     Button("Edit…") { editing = s }
                                     Button("Delete", role: .destructive) { context.delete(s); try? context.save() }
@@ -60,11 +60,11 @@ struct SnippetsView: View {
                     }
                     .padding(10)
                     .tile()
-                    Text("Double-click a snippet to edit it. Right-click to delete.")
+                    Text(PageLayout.isPhone ? "Tap a snippet to edit it. Touch and hold to delete." : "Double-click a snippet to edit it. Right-click to delete.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, PageLayout.margin)
             .padding(.vertical, 22)
             .frame(maxWidth: 1100, alignment: .leading)
             .frame(maxWidth: .infinity)
@@ -85,6 +85,7 @@ struct SnippetsView: View {
     ]
 
     private var addBar: some View {
+        #if os(macOS)
         HStack(spacing: 8) {
             TextField("When you say, e.g. my email", text: $newTrigger)
                 .focused($addFocused)
@@ -92,12 +93,27 @@ struct SnippetsView: View {
                 .onSubmit(add)
             TextField("It writes", text: $newText)
                 .onSubmit(add)
-            Button("Add", action: add)
-                .buttonStyle(.glass)
-                .disabled(!canAdd)
-                .keyboardShortcut(.defaultAction)
+            addButton
         }
         .textFieldStyle(.roundedBorder)
+        #else
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("When you say, e.g. my email", text: $newTrigger)
+                .focused($addFocused)
+                .textInputAutocapitalization(.never)
+            TextField("It writes", text: $newText, axis: .vertical)
+                .lineLimit(1...4)
+            addButton.frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .textFieldStyle(.roundedBorder)
+        #endif
+    }
+
+    private var addButton: some View {
+        Button("Add", action: add)
+            .buttonStyle(.glass)
+            .disabled(!canAdd)
+            .keyboardShortcut(.defaultAction)
     }
 
     private var canAdd: Bool {
@@ -183,6 +199,10 @@ private struct SnippetEditor: View {
             }
         }
         .padding(20)
+        #if os(macOS)
         .frame(width: 460)
+        #else
+        .presentationDetents([.medium, .large])
+        #endif
     }
 }

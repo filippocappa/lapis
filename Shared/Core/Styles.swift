@@ -83,6 +83,7 @@ nonisolated enum Tone: String, CaseIterable, Identifiable, Sendable {
         var all = UserDefaults.standard.dictionary(forKey: Self.rulesKey) as? [String: String] ?? [:]
         all[rawValue] = text
         UserDefaults.standard.set(all, forKey: Self.rulesKey)
+        SyncedStyle.push(Self.rulesKey)
     }
 
     static let rulesKey = "toneRules"
@@ -183,6 +184,7 @@ enum Styles {
         var saved = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
         saved[bundleID] = tone.rawValue
         UserDefaults.standard.set(saved, forKey: key)
+        SyncedStyle.push(key)
     }
 }
 
@@ -203,6 +205,7 @@ enum ToneExamples {
 
     static func clear() {
         UserDefaults.standard.removeObject(forKey: key)
+        SyncedStyle.push(key)
         tried.removeAll()
     }
 
@@ -221,6 +224,7 @@ enum ToneExamples {
             var all = UserDefaults.standard.dictionary(forKey: key) as? [String: [String: String]] ?? [:]
             for (id, tones) in made where chunk.contains(id) { all[id] = tones; any = true }
             UserDefaults.standard.set(all, forKey: key)
+            SyncedStyle.push(key)
         }
         return any
     }
@@ -260,5 +264,41 @@ enum ToneExamples {
             out[id] = tones
         }
         return out
+    }
+}
+
+
+/// The tone of each app, the tones' instructions and their examples, the same on the Mac and the iPhone:
+/// kept in UserDefaults as before, and copied through iCloud's key-value store.
+nonisolated enum SyncedStyle {
+    static let keys = ["appTones", "toneRules", "toneExamples"]
+    /// Posted when the other device changed one.
+    static let changed = Notification.Name("SyncedStyleChanged")
+
+    static func start() {
+        let store = NSUbiquitousKeyValueStore.default
+        NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+                                               object: store, queue: .main) { note in
+            let changed = note.userInfo?[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String] ?? keys
+            pull(changed)
+        }
+        store.synchronize()
+        // First run with sync: what this Mac has goes up; what's already in iCloud comes down.
+        for k in keys {
+            if store.object(forKey: k) != nil { pull([k]) } else { push(k) }
+        }
+    }
+
+    static func push(_ key: String) {
+        let store = NSUbiquitousKeyValueStore.default
+        if let v = UserDefaults.standard.dictionary(forKey: key) { store.set(v, forKey: key) } else { store.removeObject(forKey: key) }
+    }
+
+    private static func pull(_ changed: [String]) {
+        let store = NSUbiquitousKeyValueStore.default
+        for k in changed where keys.contains(k) {
+            if let v = store.dictionary(forKey: k) { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) }
+        }
+        NotificationCenter.default.post(name: Self.changed, object: nil)
     }
 }

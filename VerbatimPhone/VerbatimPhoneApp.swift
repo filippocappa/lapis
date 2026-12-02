@@ -9,6 +9,7 @@ struct VerbatimPhoneApp: App {
         Prefs.registerDefaults()
         MeetingNotes.connectCloud()
         CloudFiles.shared.start()
+        SyncedStyle.start()
         // A meeting's recording plays with the ring switch on silent, like any audio app.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
     }
@@ -22,9 +23,17 @@ struct VerbatimPhoneApp: App {
 }
 
 struct RootView: View {
-    @State private var tab = Tabs.meetings
+    @State private var tab = Self.firstTab
 
-    enum Tabs { case history, meetings, stats, settings }
+    enum Tabs: String { case history, meetings, stats, settings }
+
+    /// -tab stats (debug builds): opens on that tab, for checking a page from the Mac.
+    private static var firstTab: Tabs {
+        #if DEBUG
+        if let t = UserDefaults.standard.string(forKey: "tab").flatMap(Tabs.init(rawValue:)) { return t }
+        #endif
+        return .meetings
+    }
 
     var body: some View {
         TabView(selection: $tab) {

@@ -5,50 +5,75 @@ import SwiftUI
 /// Every number, all time, plus the fun ones.
 struct StatsView: View {
     /// Stats' own color: the app's accent is graphite on purpose, and the charts read better with a touch of color.
-    static let accent = Color(nsColor: .systemBlue)
+    static let accent = Color.blue
     @Query(sort: \Dictation.date, order: .reverse) private var history: [Dictation]
     @Query private var vocab: [VocabEntry]
     @AppStorage(Prefs.Key.typingWPM) private var typingWPM = 40
+    @State private var spotlight: Milestone?
+
+    #if os(macOS)
+    static let margin: CGFloat = 28
+    static let wide = true
+    static let emptyText = "Your numbers show up here after the first dictation. Double-tap the right ⌘ in any app and talk."
+    #else
+    static let margin: CGFloat = 16
+    static let wide = false
+    static let emptyText = "Your numbers show up here after the first dictation on your Mac."
+    #endif
 
     var body: some View {
         let stats = Stats(items: history, typingWPM: max(10, typingWPM))
         // The per-day chart covers the days you've actually used it, from a week up to 30 days.
         let span = history.last.map { min(30, max(7, (Calendar.current.dateComponents([.day], from: $0.date, to: .now).day ?? 0) + 1)) } ?? 7
         let info = Insights(items: history, vocab: vocab, days: span)
+        let milestones = Milestones.all(items: history, typingWPM: max(10, typingWPM))
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header(info)
                     .padding(.bottom, 4)
                 if history.isEmpty {
-                    Text("Your numbers show up here after the first dictation. Double-tap the right ⌘ in any app and talk.")
+                    Text(Self.emptyText)
                         .foregroundStyle(.secondary)
                 } else {
                     Numbers(stats: stats, info: info, recent: Array(history.prefix(20).reversed()))
+                    MilestoneRow(milestones: Milestones.shown(milestones), total: milestones.count, shown: $spotlight)
+                        .padding(.top, 10)
                     FunFacts(info: info)
                         .padding(.top, 10)
                     PerDayChart(info: info, span: span)
                         .padding(.top, 10)
                     // Hour and weekday patterns mean little until there's about a week of history.
                     if info.daysActive >= 5 {
-                        HStack(alignment: .top, spacing: 12) {
+                        if Self.wide {
+                            HStack(alignment: .top, spacing: 12) {
+                                HourChart(info: info).tile()
+                                WeekdayChart(info: info).tile()
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        } else {
                             HourChart(info: info).tile()
                             WeekdayChart(info: info).tile()
                         }
-                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    HStack(alignment: .top, spacing: 12) {
-                        TopWords(words: info.topWords).tile()
-                        VStack(spacing: 12) {
-                            Languages(info: info).tile()
-                            AllApps(apps: info.apps).tile()
+                    if Self.wide {
+                        HStack(alignment: .top, spacing: 12) {
+                            TopWords(words: info.topWords).tile()
+                            VStack(spacing: 12) {
+                                Languages(info: info).tile()
+                                AllApps(apps: info.apps).tile()
+                            }
+                            .frame(width: 300)
                         }
-                        .frame(width: 300)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        TopWords(words: info.topWords).tile()
+                        Languages(info: info).tile()
+                        AllApps(apps: info.apps).tile()
                     }
-                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, Self.margin)
             .padding(.vertical, 22)
             .frame(maxWidth: 1100, alignment: .leading)
             .frame(maxWidth: .infinity)
@@ -58,6 +83,20 @@ struct StatsView: View {
         #endif
         // `.tint` alone goes grey whenever the window isn't the front one.
         .tint(Self.accent)
+        .overlay {
+            if let m = spotlight {
+                MilestoneSpotlight(milestone: m, total: milestones.count) { spotlight = nil }
+            }
+        }
+        #if DEBUG
+        // -spotlight YES: holds up the first milestone card.
+        .task {
+            if UserDefaults.standard.bool(forKey: "spotlight") {
+                try? await Task.sleep(for: .seconds(1))
+                spotlight = Milestones.shown(Milestones.all(items: history, typingWPM: max(10, typingWPM))).first
+            }
+        }
+        #endif
         .navigationTitle("Stats")
         .toolbarTitleDisplayMode(.inline)
     }
@@ -89,8 +128,8 @@ private struct Numbers: View {
         let days = { (n: Int) in (0..<n).reversed().map { cal.date(byAdding: .day, value: -$0, to: today)! } }
         let typedSeconds = info.talkSeconds + stats.secondsSaved
 
-        Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 12) {
-            GridRow {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: StatsView.wide ? 4 : 2),
+                  alignment: .leading, spacing: 12) {
                 Number(title: "Time talking", value: Format.duration(info.talkSeconds), detail: "each day, last 2 weeks") {
                     MiniBars(values: days(14).map { info.dayTalk[$0] ?? 0 })
                 }
@@ -105,8 +144,6 @@ private struct Numbers: View {
                 Number(title: "Per dictation", value: "\(info.averageWords) words", detail: "your last 20") {
                     MiniBars(values: recent.suffix(20).map { Double($0.words) })
                 }
-            }
-            GridRow {
                 Number(title: "Days you dictated", value: Format.number(info.daysActive), detail: "last 4 weeks") {
                     DayDots(active: days(28).map { (info.dayWords[$0] ?? 0) > 0 })
                 }
@@ -120,7 +157,6 @@ private struct Numbers: View {
                 Number(title: "Wait to paste", value: Format.seconds(stats.medianLatencyMs), detail: "your last 20") {
                     MiniBars(values: recent.suffix(20).map { Double($0.latencyMs) })
                 }
-            }
         }
     }
 
@@ -137,6 +173,7 @@ private struct Number<Visual: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.callout).foregroundStyle(.secondary)
             Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 12)
             visual.frame(height: 30, alignment: .bottom)
             if let detail {
@@ -294,7 +331,7 @@ private struct FunFacts: View {
                     arrow("chevron.right") { go(1, facts.count) }
                 }
             }
-            .padding(20)
+            .padding(StatsView.wide ? 20 : 16)
             .tile()
             .onHover { hovering = $0 }
             // Moves on by itself every few seconds, but holds still while the pointer is over it.
@@ -320,18 +357,19 @@ private struct FunFacts: View {
     private func slide(_ fact: Fact, isBook: Bool) -> some View {
         HStack(spacing: 18) {
             Image(systemName: fact.symbol)
-                .font(.system(size: 22))
-                .frame(width: 56, height: 56)
+                .font(.system(size: StatsView.wide ? 22 : 18))
+                .frame(width: StatsView.wide ? 56 : 44, height: StatsView.wide ? 56 : 44)
                 .background(.fill.tertiary, in: .circle)
             VStack(alignment: .leading, spacing: 4) {
                 Text(fact.value)
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: StatsView.wide ? 24 : 20, weight: .semibold))
                     .monospacedDigit()
+                    .lineLimit(2).minimumScaleFactor(0.8)
                 Text(fact.detail)
-                    .font(.title3)
+                    .font(StatsView.wide ? .title3 : .callout)
                     .foregroundStyle(.secondary)
                 if isBook {
-                    Text("Click for another book").font(.caption).foregroundStyle(.tertiary).padding(.top, 2)
+                    Text(StatsView.wide ? "Click for another book" : "Tap for another book").font(.caption).foregroundStyle(.tertiary).padding(.top, 2)
                 }
             }
             Spacer(minLength: 0)
@@ -495,7 +533,7 @@ private struct TopWords: View {
                             Text("\(i + 1)")
                                 .font(.callout).foregroundStyle(.tertiary).monospacedDigit()
                                 .frame(width: 18, alignment: .trailing)
-                            Text(w.name).lineLimit(1).frame(width: 120, alignment: .leading)
+                            Text(w.name).lineLimit(1).frame(width: StatsView.wide ? 120 : 96, alignment: .leading)
                             GeometryReader { geo in
                                 Capsule()
                                     .fill(i == 0 ? AnyShapeStyle(StatsView.accent) : AnyShapeStyle(.primary.opacity(0.3)))

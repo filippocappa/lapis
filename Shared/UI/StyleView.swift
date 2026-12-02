@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftData
 import SwiftUI
 
@@ -10,32 +12,42 @@ struct StyleView: View {
     @State private var examplesRound = 0
     @State private var editingTones = UserDefaults.standard.bool(forKey: "editTones")
 
+    #if os(macOS)
+    private static let columns = 2
+    private static let margin: CGFloat = 28
+    #else
+    private static let columns = 1
+    private static let margin: CGFloat = 16
+    #endif
+
     var body: some View {
         let apps = rows
+        let names = AppToneRow.names(from: history)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("How you sound in each app")
-                            .font(.pageTitle)
-                        Text("Slide to pick a tone. The example shows how the same thing comes out.")
-                            .foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .bottom) {
+                        heading
+                        Spacer()
+                        editButton
                     }
-                    Spacer()
-                    Button("Edit Tones", systemImage: "slider.horizontal.3") { editingTones = true }
-                        .buttonStyle(.glass)
-                        .help("See and change what each tone tells the AI")
+                    VStack(alignment: .leading, spacing: 12) {
+                        heading
+                        editButton
+                    }
                 }
                 .padding(.bottom, 4)
 
                 Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 12) {
-                    ForEach(Array(stride(from: 0, to: apps.count + 1, by: 2)), id: \.self) { start in
+                    ForEach(Array(stride(from: 0, to: apps.count + (Self.columns > 1 ? 1 : 0), by: Self.columns)), id: \.self) { start in
                         GridRow {
-                            ForEach(start..<start + 2, id: \.self) { i in
+                            ForEach(start..<start + Self.columns, id: \.self) { i in
                                 if i < apps.count {
-                                    AppToneCard(bundleID: apps[i], version: $version)
+                                    AppToneCard(bundleID: apps[i], name: names[apps[i]] ?? AppToneRow.name(apps[i]), version: $version)
                                 } else if i == apps.count {
+                                    #if os(macOS)
                                     addCard
+                                    #endif
                                 } else {
                                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                                 }
@@ -44,12 +56,12 @@ struct StyleView: View {
                     }
                 }
 
-                Text("Apps not listed here use Normal. Chat apps start as Casual and mail apps as Formal. Exact skips cleanup, so you get what was heard, fillers and all. Custom follows instructions you write in Edit Tones.")
+                Text(Self.footnote)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.top, 4)
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, Self.margin)
             .padding(.vertical, 22)
             .frame(maxWidth: 1100, alignment: .leading)
             .frame(maxWidth: .infinity)
@@ -57,12 +69,38 @@ struct StyleView: View {
         .navigationTitle("Style")
         .toolbarTitleDisplayMode(.inline)
         .sheet(isPresented: $editingTones, onDismiss: { version += 1; examplesRound += 1 }) { ToneEditor() }
+        // The other device changed a tone.
+        .onReceive(NotificationCenter.default.publisher(for: SyncedStyle.changed)) { _ in version += 1 }
+        #if os(macOS)
         // Apps without a tailored example get one from the model, in the background.
         .task(id: "\(apps)\(examplesRound)") {
             if await ToneExamples.fill(apps, name: AppToneRow.name) { version += 1 }
         }
+        #endif
     }
 
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("How you sound in each app")
+                .font(.pageTitle)
+            Text("Slide to pick a tone. The example shows how the same thing comes out.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var editButton: some View {
+        Button("Edit Tones", systemImage: "slider.horizontal.3") { editingTones = true }
+            .buttonStyle(.glass)
+            .help("See and change what each tone tells the AI")
+    }
+
+    #if os(macOS)
+    private static let footnote = "Apps not listed here use Normal. Chat apps start as Casual and mail apps as Formal. Exact skips cleanup, so you get what was heard, fillers and all. Custom follows instructions you write in Edit Tones."
+    #else
+    private static let footnote = "The apps you dictate into on your Mac, kept the same on both. Apps not listed here use Normal. Chat apps start as Casual and mail apps as Formal. Exact skips cleanup, so you get what was heard, fillers and all."
+    #endif
+
+#if os(macOS)
     private var addCard: some View {
         Button(action: pickApp) {
             VStack(spacing: 8) {
@@ -78,6 +116,9 @@ struct StyleView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
     }
 
+    #endif
+
+    #if os(macOS)
     /// Chat and mail apps that are installed, apps you've dictated into, and any you added.
     private var rows: [String] {
         _ = version
@@ -113,10 +154,31 @@ struct StyleView: View {
             if let id = Bundle(url: url)?.bundleIdentifier { added.append(id) }
         }
     }
+    #else
+    /// The Mac's apps: the ones with a tone picked, then the ones you dictate into most.
+    private var rows: [String] {
+        _ = version
+        let names = AppToneRow.names(from: history)
+        var seen = Set<String>()
+        var out: [String] = []
+        func add(_ id: String) {
+            guard !seen.contains(id), id != AppInfo.bundleID, names[id] != nil else { return }
+            seen.insert(id)
+            out.append(id)
+        }
+        let saved = (UserDefaults.standard.dictionary(forKey: Styles.key) as? [String: String])?.keys.sorted() ?? []
+        saved.forEach(add)
+        var used: [String: Int] = [:]
+        for d in history { if let id = d.appBundleID { used[id, default: 0] += d.words } }
+        used.sorted { $0.value > $1.value }.prefix(20).map(\.key).forEach(add)
+        return out.sorted { (names[$0] ?? $0).localizedCaseInsensitiveCompare(names[$1] ?? $1) == .orderedAscending }
+    }
+    #endif
 }
 
 private struct AppToneCard: View {
     let bundleID: String
+    let name: String
     @Binding var version: Int
 
     var body: some View {
@@ -126,10 +188,8 @@ private struct AppToneCard: View {
         )
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Image(nsImage: AppToneRow.icon(bundleID))
-                    .resizable()
-                    .frame(width: 26, height: 26)
-                Text(AppToneRow.name(bundleID)).font(.headline)
+                AppIconView(bundleID: bundleID, size: 26)
+                Text(name).font(.headline)
             }
             ToneSlider(selection: tone)
             let _ = version
@@ -202,15 +262,23 @@ private struct ToneSlider: View {
 
 enum AppToneRow {
     static func name(_ id: String) -> String {
+        #if os(macOS)
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return id }
         return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        #else
+        return id
+        #endif
     }
 
-    static func icon(_ id: String) -> NSImage {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            return NSImage(systemSymbolName: "app", accessibilityDescription: nil) ?? NSImage()
-        }
-        return NSWorkspace.shared.icon(forFile: url.path)
+    /// App names by bundle ID, as History saved them. On the iPhone that's the only place the Mac's apps' names are.
+    static func names(from history: [Dictation]) -> [String: String] {
+        #if os(macOS)
+        return [:]
+        #else
+        var out: [String: String] = [:]
+        for d in history { if let id = d.appBundleID, out[id] == nil, let n = d.appName { out[id] = n } }
+        return out
+        #endif
     }
 }
 
@@ -284,7 +352,9 @@ private struct ToneEditor: View {
             }
             .padding(16)
         }
+        #if os(macOS)
         .frame(width: 560, height: 640)
+        #endif
     }
 
     private func binding(_ tone: Tone) -> Binding<String> {

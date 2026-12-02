@@ -123,9 +123,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // even when the app was started from a process that turned that off (a Terminal, a test run).
         setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
         // Find the folder, and again when the iCloud account changes.
+        SyncedStyle.start()
         MeetingNotes.connectCloud()
         NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { MeetingNotes.connectCloud() }
+        }
+        // Once iCloud is found: the icons of the apps in History and the meetings, for the iPhone to show.
+        NotificationCenter.default.addObserver(forName: MeetingNotes.folderChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AppIconCache.shareKnownApps() }
         }
         #if DEBUG
         // A test run (-test…) does its job and quits: no shortcuts, no meeting watching, next to the real app.
