@@ -461,8 +461,8 @@ struct MilestoneCard: View {
                 .blendMode(.overlay)
                 .opacity(look.crown ? 0.95 : 0.8)
             Canvas { ctx, size in
-                let ink = GraphicsContext.Shading.color(.white.opacity(look.crown ? 0.12 : 0.09))
-                let line = 0.6 * s
+                let ink = GraphicsContext.Shading.color(.white.opacity(look.crown ? 0.14 : 0.17))
+                let line = 0.8 * s
                 switch look.print {
                 case .lines, .crosshatch:
                     let step: CGFloat = 3.5 * s
@@ -477,13 +477,13 @@ struct MilestoneCard: View {
                     }
                     ctx.stroke(p, with: ink, lineWidth: line)
                 case .dots:
-                    let step: CGFloat = 6 * s
+                    let step: CGFloat = 7 * s
                     var p = Path()
                     var y: CGFloat = step / 2, row = 0
                     while y < size.height {
                         var x: CGFloat = row % 2 == 0 ? step / 2 : step
                         while x < size.width {
-                            p.addEllipse(in: CGRect(x: x - 0.9 * s, y: y - 0.9 * s, width: 1.8 * s, height: 1.8 * s))
+                            p.addEllipse(in: CGRect(x: x - 1.3 * s, y: y - 1.3 * s, width: 2.6 * s, height: 2.6 * s))
                             x += step
                         }
                         y += step * 0.87; row += 1
@@ -503,6 +503,15 @@ struct MilestoneCard: View {
                         y += step
                     }
                     ctx.stroke(p, with: ink, lineWidth: line)
+                case .rays:
+                    let c = CGPoint(x: size.width * 0.5, y: size.height * 0.36)
+                    var p = Path()
+                    for k in 0..<36 {
+                        let a = Double(k) / 36 * 2 * .pi
+                        p.move(to: c)
+                        p.addLine(to: CGPoint(x: c.x + cos(a) * size.height, y: c.y + sin(a) * size.height))
+                    }
+                    ctx.stroke(p, with: ink, lineWidth: line * 1.6)
                 case .rings:
                     let c = CGPoint(x: size.width * 0.5, y: size.height * 0.36)
                     var p = Path()
@@ -545,11 +554,12 @@ struct MilestoneCard: View {
     }
 }
 
-/// How one holo card looks. Words are violet, dictations teal, streaks ember, time saved emerald and speed
-/// neon; within a kind each card gets the next print and its foil turned another way.
-private struct HoloLook {
-    enum Print { case lines, dots, waves, crosshatch, rings }
+/// How one holo card looks. Every holo in the set has its own foil, named like a colour of ink: Aurora,
+/// Sunset, Lagoon… and its own print, so no two look alike. The last of each kind is the black holo.
+struct HoloLook {
+    enum Print { case lines, dots, waves, crosshatch, rings, rays }
 
+    let name: String
     let base: [Color]
     let print: Print
     /// Which way the rainbow runs.
@@ -557,23 +567,44 @@ private struct HoloLook {
     /// The last card of its kind.
     let crown: Bool
 
+    private static func c(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
+
+    private static let foils: [(String, [Color])] = [
+        ("Aurora", [c(0.16, 0.12, 0.48), c(0.45, 0.25, 0.80), c(0.05, 0.45, 0.50)]),
+        ("Sunset", [c(0.62, 0.10, 0.38), c(0.95, 0.42, 0.20), c(0.85, 0.65, 0.15)]),
+        ("Lagoon", [c(0.02, 0.32, 0.42), c(0.10, 0.62, 0.70), c(0.10, 0.25, 0.60)]),
+        ("Ember", [c(0.50, 0.05, 0.10), c(0.88, 0.30, 0.12), c(0.35, 0.05, 0.30)]),
+        ("Jade", [c(0.02, 0.32, 0.20), c(0.15, 0.62, 0.45), c(0.02, 0.22, 0.28)]),
+        ("Nebula", [c(0.22, 0.04, 0.38), c(0.80, 0.22, 0.60), c(0.05, 0.08, 0.35)]),
+        ("Glacier", [c(0.30, 0.48, 0.70), c(0.62, 0.78, 0.90), c(0.32, 0.40, 0.62)]),
+        ("Rosé", [c(0.72, 0.32, 0.48), c(0.95, 0.62, 0.55), c(0.55, 0.40, 0.70)]),
+        ("Citrus", [c(0.25, 0.48, 0.08), c(0.80, 0.78, 0.15), c(0.08, 0.45, 0.30)]),
+        ("Midnight", [c(0.04, 0.08, 0.30), c(0.15, 0.30, 0.78), c(0.05, 0.55, 0.75)]),
+        ("Lava", [c(0.30, 0.02, 0.04), c(0.85, 0.15, 0.08), c(0.95, 0.55, 0.10)]),
+        ("Opal", [c(0.42, 0.62, 0.66), c(0.78, 0.55, 0.78), c(0.50, 0.50, 0.80)]),
+        ("Cosmic", [c(0.04, 0.40, 0.45), c(0.40, 0.15, 0.62), c(0.80, 0.12, 0.50)]),
+    ]
+
     init(_ m: Milestone) {
-        let holos = (Milestones.goals[m.kind] ?? []).filter { $0.1 == .holo }.map(\.0)
-        let i = holos.firstIndex(of: m.goal) ?? 0
-        crown = m.goal == (Milestones.goals[m.kind] ?? []).last?.0
-        print = [Print.lines, .dots, .waves, .crosshatch, .rings][i % 5]
-        angle = [CGPoint(x: 1, y: 1), CGPoint(x: 1, y: -0.4), CGPoint(x: -0.3, y: 1), CGPoint(x: 1, y: 0.2), CGPoint(x: 0.6, y: 1)][i % 5]
-        func c(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
-        if crown {
-            base = [c(0.05, 0.05, 0.08), c(0.16, 0.14, 0.22), c(0.02, 0.02, 0.05)]
-            return
+        let goals = Milestones.goals[m.kind] ?? []
+        crown = m.goal == goals.last?.0
+        // Its place among every holo in the set, the kinds in order, the black ones left out.
+        var i = 0
+        outer: for kind in Milestone.Kind.allCases {
+            let all = Milestones.goals[kind] ?? []
+            for (goal, tier) in all where tier == .holo && goal != all.last?.0 {
+                if kind == m.kind, goal == m.goal { break outer }
+                i += 1
+            }
         }
-        switch m.kind {
-        case .words: base = [c(0.20, 0.16, 0.45), c(0.36, 0.30, 0.70), c(0.10, 0.22, 0.40)]
-        case .dictations: base = [c(0.04, 0.25, 0.32), c(0.10, 0.48, 0.58), c(0.05, 0.15, 0.32)]
-        case .streak: base = [c(0.42, 0.08, 0.20), c(0.78, 0.28, 0.20), c(0.30, 0.05, 0.25)]
-        case .saved: base = [c(0.03, 0.28, 0.20), c(0.10, 0.52, 0.38), c(0.02, 0.18, 0.24)]
-        case .speed: base = [c(0.36, 0.06, 0.42), c(0.78, 0.20, 0.62), c(0.18, 0.05, 0.42)]
+        let prints: [Print] = [.lines, .dots, .waves, .crosshatch, .rings, .rays]
+        print = prints[i % prints.count]
+        angle = [CGPoint(x: 1, y: 1), CGPoint(x: 1, y: -0.4), CGPoint(x: -0.3, y: 1), CGPoint(x: 1, y: 0.2), CGPoint(x: 0.6, y: 1)][i % 5]
+        if crown {
+            name = "Black"
+            base = [Self.c(0.05, 0.05, 0.08), Self.c(0.16, 0.14, 0.22), Self.c(0.02, 0.02, 0.05)]
+        } else {
+            (name, base) = Self.foils[i % Self.foils.count]
         }
     }
 }
@@ -621,6 +652,12 @@ struct MilestoneSpotlight: View {
         return m
     }
     private var locked: Bool { milestone.earned == nil }
+    /// "Gold", or a holo's own foil: "Holo Aurora", "Black Holo".
+    private var tierName: String {
+        guard milestone.tier == .holo else { return milestone.tier.name }
+        let look = HoloLook(milestone)
+        return look.crown ? "Black Holo" : "Holo \(look.name)"
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -663,8 +700,8 @@ struct MilestoneSpotlight: View {
                     #endif
                 VStack(spacing: 6) {
                     Text(milestone.goalText).font(.headline)
-                    Text(milestone.earned.map { "\(milestone.tier.name) · earned \($0.formatted(date: .long, time: .omitted)) · card \(milestone.number) of \(milestones.count)" }
-                         ?? "\(milestone.tier.name) · \(Int((milestone.progress * 100).rounded(.down)))% of the way · card \(milestone.number) of \(milestones.count)")
+                    Text(milestone.earned.map { "\(tierName) · earned \($0.formatted(date: .long, time: .omitted)) · card \(milestone.number) of \(milestones.count)" }
+                         ?? "\(tierName) · \(Int((milestone.progress * 100).rounded(.down)))% of the way · card \(milestone.number) of \(milestones.count)")
                         .font(.subheadline.weight(.medium))
                         .monospacedDigit()
                     Text(milestone.story).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)

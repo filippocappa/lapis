@@ -16,6 +16,15 @@ struct MeetingsTab: View {
     private let meeting = PhoneMeeting.shared
     private let importer = MeetingImport.shared
 
+    private var askOverlay: some View {
+        MeetingAskView(close: { withAnimation(.snappy) { asking = false } }) { m in
+            asking = false
+            search = ""
+            path = [m.url]
+        }
+        .transition(.opacity)
+    }
+
     private var filtered: [MeetingFile] {
         let q = search.trimmingCharacters(in: .whitespaces)
         return q.isEmpty ? meetings : meetings.filter { $0.text.localizedCaseInsensitiveContains(q) }
@@ -77,11 +86,13 @@ struct MeetingsTab: View {
                 }
             }
             .searchable(text: $search, prompt: "Search meetings")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { asking = true } label: { Label("Ask", systemImage: "sparkles") }
-                        .disabled(meetings.isEmpty)
+            .safeAreaInset(edge: .bottom) {
+                if !meetings.isEmpty, !asking {
+                    AskBar(title: "Ask your meetings") { withAnimation(.snappy) { asking = true } }
                 }
+            }
+            .toolbar(asking ? .hidden : .automatic, for: .tabBar)
+            .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if meeting.busy {
                         // Recording, or writing the note: back to it.
@@ -115,7 +126,9 @@ struct MeetingsTab: View {
                     }
                 }
             }
+            .overlay { if asking { askOverlay } }
             .fullScreenCover(isPresented: $showRecorder) { RecordingScreen() }
+            .modifier(CutOffAlert())
             #if DEBUG
             .task {
                 if let what = UserDefaults.standard.string(forKey: "demoRecording") {
@@ -123,6 +136,13 @@ struct MeetingsTab: View {
                     showRecorder = true
                 }
                 if UserDefaults.standard.bool(forKey: "demoAsk") { asking = true }
+                // -recoverCutOff YES: writes the notes of a cut-off recording without asking.
+                if UserDefaults.standard.bool(forKey: "recoverCutOff"), meeting.cutOff != nil { meeting.recoverCutOff(true) }
+                // -autoRecord YES: starts recording in the room straight away, for testing with real sound.
+                if UserDefaults.standard.bool(forKey: "autoRecord") {
+                    await meeting.start()
+                    showRecorder = true
+                }
             }
             #endif
             .fileImporter(isPresented: $importing, allowedContentTypes: MeetingImport.types, allowsMultipleSelection: true) { result in
@@ -152,13 +172,6 @@ struct MeetingsTab: View {
                 Button("OK") {}
             } message: {
                 Text(importer.lastError ?? "")
-            }
-            .sheet(isPresented: $asking) {
-                MeetingAskView { m in
-                    asking = false
-                    search = ""
-                    path = [m.url]
-                }
             }
             .confirmationDialog("Delete “\(confirmDelete?.title ?? "")”?", isPresented: Binding(
                 get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
@@ -214,14 +227,18 @@ private struct MeetingScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { asking = true } label: { Label("Ask", systemImage: "sparkles") }
+                    Button { withAnimation(.snappy) { asking = true } } label: { Label("Ask", systemImage: "sparkles") }
                 }
             }
-            .sheet(isPresented: $asking) {
-                MeetingAskView(meeting: meeting, seek: { time in
-                    asking = false
-                    seek = time
-                }) { _ in asking = false }
+            .toolbar(asking ? .hidden : .automatic, for: .tabBar, .navigationBar)
+            .overlay {
+                if asking {
+                    MeetingAskView(meeting: meeting, seek: { time in
+                        asking = false
+                        seek = time
+                    }, close: { withAnimation(.snappy) { asking = false } }) { _ in asking = false }
+                    .transition(.opacity)
+                }
             }
             .onDisappear { NotePlayer.shared.stop() }
     }
@@ -245,5 +262,47 @@ private struct ImportRow: View {
         }
         .padding(16)
         .boxed()
+    }
+}
+
+/// The way into Ask from a list: a bar at the bottom lit in Siri's colours, saying what it does.
+struct AskBar: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(MeetingAskView.sparkle)
+                Text(title).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 48)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .overlay { Capsule().strokeBorder(MeetingAskView.siri, lineWidth: 1.2).opacity(0.8) }
+            .background { Capsule().fill(MeetingAskView.siri).blur(radius: 12).opacity(0.3) }
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+    }
+}
+
+/// A recording cut off when Verbatim was closed: write its notes, or throw it away.
+private struct CutOffAlert: ViewModifier {
+    private let meeting = PhoneMeeting.shared
+
+    func body(content: Content) -> some View {
+        content.alert("A recording was cut off", isPresented: Binding(get: { meeting.cutOff != nil },
+                                                                     set: { if !$0, meeting.cutOff != nil { meeting.recoverCutOff(false) } })) {
+            Button("Write the Notes") { meeting.recoverCutOff(true) }
+            Button("Throw It Away", role: .destructive) { meeting.recoverCutOff(false) }
+        } message: {
+            Text("Verbatim was closed while it was recording, \(meeting.cutOff?.minutes ?? 0) min in. Make the notes from what it heard?")
+        }
     }
 }

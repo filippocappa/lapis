@@ -6,6 +6,7 @@ import SwiftUI
 struct RecordingScreen: View {
     @Environment(\.dismiss) private var dismiss
     private var meeting = PhoneMeeting.shared
+    @State private var confirmCancel = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -13,16 +14,34 @@ struct RecordingScreen: View {
                 if meeting.isRecording { status }
                 HStack {
                     if meeting.busy {
-                        Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)) }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.circle)
-                            .accessibilityLabel("Hide")
+                        Button { dismiss() } label: {
+                            Label("Hide", systemImage: "chevron.down")
+                                .font(.body.weight(.semibold))
+                                .padding(.horizontal, 4)
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.large)
                     }
                     Spacer()
+                    if meeting.isRecording {
+                        Button("Cancel") { confirmCancel = true }
+                            .font(.body.weight(.semibold))
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
+                    }
                 }
             }
-            .frame(height: 44)
-            .padding(.horizontal, 20)
+            .frame(height: 52)
+            .padding(.horizontal, 16)
+            .confirmationDialog("Throw this recording away?", isPresented: $confirmCancel, titleVisibility: .visible) {
+                Button("Throw It Away", role: .destructive) {
+                    meeting.cancel()
+                    dismiss()
+                }
+                Button("Keep Recording", role: .cancel) {}
+            } message: {
+                Text("No notes are written and nothing is kept.")
+            }
 
             switch meeting.phase {
             case .recording: recording
@@ -30,9 +49,6 @@ struct RecordingScreen: View {
             case .failed(let message): failed(message)
             case .saved, .idle: Spacer()
             }
-        }
-        .background {
-            if meeting.isRecording { RoomGlow(meeting: meeting).ignoresSafeArea() }
         }
     }
 
@@ -52,87 +68,51 @@ struct RecordingScreen: View {
 
     private var recording: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 Text(meeting.title)
-                    .font(.heroTitle)
+                    .font(.title2.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                 if let place = meeting.place {
-                    Label(place, systemImage: "mappin.and.ellipse").font(.subheadline).foregroundStyle(.secondary)
+                    Label(place, systemImage: "mappin.and.ellipse").font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 18)
+            .padding(.top, 14)
 
             if let started = meeting.started {
                 TimelineView(.periodic(from: .now, by: 1)) { t in
                     Text(clock(t.date.timeIntervalSince(started)))
-                        .font(.system(size: 64, weight: .thin, design: .rounded))
+                        .font(.system(size: 54, weight: .thin, design: .rounded))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
                 }
-                .padding(.top, 22)
+                .padding(.top, 10)
             }
             Waveform(meeting: meeting)
-                .frame(height: 76)
-                .padding(.top, 14)
-            Text(meeting.paused ? "Paused while the phone call is on" : "Listening to the room")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(meeting.paused ? .orange : .secondary)
-                .padding(.top, 12)
+                .frame(height: 44)
+                .padding(.top, 6)
 
-            Spacer(minLength: 16)
-            captions
-                .padding(.horizontal, 24)
-            Spacer(minLength: 16)
+            Captions(meeting: meeting)
+                .padding(.top, 20)
 
-            Button { meeting.stop() } label: {
-                Label("Stop and write the notes", systemImage: "stop.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(.red)
-            .controlSize(.large)
-            .padding(.horizontal, 24)
-            Text("You can lock the phone: it keeps listening.")
-                .font(.footnote).foregroundStyle(.secondary)
-                .padding(.top, 10)
-                .padding(.bottom, 16)
-        }
-    }
-
-    /// The newest lines as captions, the newest biggest, older ones fading away above it.
-    private var captions: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Live transcript", systemImage: "text.quote")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 10) {
-                Spacer(minLength: 0)
-                if meeting.recent.isEmpty {
-                    Text("What's said shows up here every half minute or so.")
-                        .font(.title3)
-                        .foregroundStyle(.tertiary)
-                } else {
-                    ForEach(Array(meeting.recent.enumerated()), id: \.element) { i, line in
-                        let newest = i == meeting.recent.count - 1
-                        Text(line)
-                            .font(newest ? .title3.weight(.medium) : .body)
-                            .foregroundStyle(newest ? .primary : .secondary)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
+            VStack(spacing: 8) {
+                Button { meeting.stop() } label: {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(.white)
+                        .frame(width: 22, height: 22)
+                        .frame(width: 64, height: 64)
+                        .background(.red, in: .circle)
+                        .padding(4)
+                        .overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 2))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop and write the notes")
+                Text("Stop and write the notes")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
             }
-            .lineSpacing(3)
-            .frame(maxWidth: .infinity, maxHeight: 200, alignment: .bottomLeading)
-            .clipped()
-            .mask {
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.35)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .animation(.easeOut(duration: 0.35), value: meeting.recent)
+            .padding(.top, 12)
+            .padding(.bottom, 12)
         }
     }
 
@@ -219,45 +199,76 @@ struct RecordingScreen: View {
     }
 }
 
-/// The room's loudness over the last few seconds, mirrored around the middle, fading in from the left.
+/// The room's loudness over the last few seconds, fading in from the left. Drawn straight, ten times a
+/// second, with nothing animating in between.
 private struct Waveform: View {
     let meeting: PhoneMeeting
 
     var body: some View {
         let levels = meeting.levels
+        let quiet = meeting.paused
         Canvas { ctx, size in
             let n = levels.count
             guard n > 0 else { return }
             let step = size.width / CGFloat(n)
             let bar = max(2, step * 0.5)
-            let quiet = meeting.paused
             for (i, l) in levels.enumerated() {
                 let h = max(bar, size.height * CGFloat(min(1, l * 1.1)))
                 let rect = CGRect(x: CGFloat(i) * step + (step - bar) / 2, y: (size.height - h) / 2, width: bar, height: h)
                 ctx.fill(Path(roundedRect: rect, cornerRadius: bar / 2),
-                         with: .color(quiet ? .orange.opacity(0.5) : .red))
+                         with: .color(quiet ? .orange.opacity(0.5) : .red.opacity(0.25 + 0.75 * Double(i) / Double(n))))
             }
         }
-        .mask {
-            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.5), location: 0.35),
-                                   .init(color: .black, location: 0.85)],
-                           startPoint: .leading, endPoint: .trailing)
-        }
-        .padding(.horizontal, 24)
-        .animation(.linear(duration: 0.1), value: levels)
+        .padding(.horizontal, 32)
         .accessibilityHidden(true)
     }
 }
 
-/// A red light behind the screen that swells with the room's sound.
-private struct RoomGlow: View {
+/// What's been said, as captions: the newest at the bottom, the ones before it scrolling up and fading. Lines
+/// come from the transcriber in bunches every ten seconds or so; they're shown one at a time, so it reads
+/// like someone typing rather than a block dropping in.
+private struct Captions: View {
     let meeting: PhoneMeeting
+    @State private var shown = 0
 
     var body: some View {
-        let level = Double(meeting.paused ? 0 : meeting.levels.suffix(4).max() ?? 0)
-        RadialGradient(colors: [.red.opacity(0.10 + 0.22 * level), .clear],
-                       center: UnitPoint(x: 0.5, y: 0.3), startRadius: 0, endRadius: 360 + 80 * level)
-            .animation(.easeOut(duration: 0.2), value: level)
+        let lines = meeting.recent
+        let hidden = max(0, min(lines.count, meeting.heard - shown))
+        let visible = Array(lines.dropLast(hidden))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if visible.isEmpty {
+                    Text(meeting.heard == 0 ? "What's said shows up here in a few seconds. You can lock the phone: it keeps listening." : "")
+                        .font(.title3)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    ForEach(Array(visible.enumerated()), id: \.offset) { i, line in
+                        let newest = i == visible.count - 1
+                        Text(line)
+                            .font(.title3.weight(newest ? .medium : .regular))
+                            .foregroundStyle(newest ? .primary : .secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .transition(.opacity)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 60)
+            .padding(.bottom, 8)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollIndicators(.hidden)
+        .mask {
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .onAppear { shown = meeting.heard }
+        .task(id: meeting.heard) {
+            while shown < meeting.heard, !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.5)) { shown += 1 }
+                try? await Task.sleep(for: .milliseconds(900))
+            }
+        }
     }
 }
 

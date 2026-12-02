@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import Observation
 import UIKit
@@ -27,6 +28,8 @@ final class PhoneMeeting {
     private(set) var levels: [Float] = Array(repeating: 0, count: 48)
     /// The newest lines of the transcript, as they come in.
     private(set) var recent: [String] = []
+    /// How many lines have come in so far, to show the new ones one at a time.
+    private(set) var heard = 0
     /// A phone call has the mic.
     private(set) var paused = false
     var isRecording: Bool { phase == .recording }
@@ -39,6 +42,7 @@ final class PhoneMeeting {
     @ObservationIgnored private var pending: [Task<Void, Never>] = []
     @ObservationIgnored private var chunker: Task<Void, Never>?
     @ObservationIgnored private var meter: Task<Void, Never>?
+    @ObservationIgnored private var activity: Activity<RecordingAttributes>?
     @ObservationIgnored private let log = Logger(subsystem: AppInfo.bundleID, category: "meetings")
 
     private init() {}
@@ -87,10 +91,13 @@ final class PhoneMeeting {
         recent = []
         levels = Array(repeating: 0, count: levels.count)
         phase = .recording
+        showActivity(title: title, started: now)
+        // Where this recording and its note are, in case the app is closed before it stops.
+        if let audio { UserDefaults.standard.set([audio.url.path, notes.file.path, title], forKey: Self.inProgressKey) }
         log.notice("taking notes in person on iPhone")
         chunker = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(3))
                 guard let self, self.isRecording else { return }
                 self.cut(final: false)
             }
@@ -101,7 +108,10 @@ final class PhoneMeeting {
                 guard let self, self.isRecording, let r = self.recorder else { return }
                 self.levels.removeFirst()
                 self.levels.append(r.listening ? r.currentLevel : 0)
-                if self.paused == r.listening { self.paused = !r.listening }
+                if self.paused == r.listening {
+                    self.paused = !r.listening
+                    self.updateActivity(.init(paused: self.paused))
+                }
             }
         }
     }
@@ -122,6 +132,7 @@ final class PhoneMeeting {
         self.audio = nil
         let started = notes.startedAt
         phase = .writing("Finishing the transcript")
+        updateActivity(.init(writing: "Finishing the transcript"))
         log.notice("stopped taking notes on iPhone")
         UIApplication.shared.isIdleTimerDisabled = true
         // If the phone is locked now, iOS gives a little time to finish; the rest waits until it's opened again.
@@ -131,6 +142,7 @@ final class PhoneMeeting {
             let all = audio?.close()
             if let all {
                 phase = .writing("Telling the voices apart")
+                updateActivity(.init(writing: "Telling the voices apart"))
                 await notes.tellVoicesApart(all)
                 if Prefs.keepRecording { await MeetingRecording.save([all], started: started) }
             }
@@ -139,12 +151,15 @@ final class PhoneMeeting {
             notes.nameUnlabelled("Person 1")
             audio?.delete()
             phase = .writing("Writing the recap")
+            updateActivity(.init(writing: "Writing the recap"))
             let ok = await notes.finish()
             await LocalSpeech.shared.listen(for: [])
             log.notice("notes written on iPhone: \(ok)")
             UIApplication.shared.isIdleTimerDisabled = false
             UIApplication.shared.endBackgroundTask(background)
             CloudFiles.shared.refresh()
+            endActivity()
+            UserDefaults.standard.removeObject(forKey: Self.inProgressKey)
             phase = .saved(notes.file)
         }
     }
@@ -160,6 +175,7 @@ final class PhoneMeeting {
                   "Luca, can you check the new Groq limits by Thursday?",
                   "Yes, I'll run the import on a two-hour file and see where it stops.",
                   "And the ads budget: three hundred euros, all of it on Instagram."]
+        heard = recent.count
         levels = (0..<48).map { (i: Int) -> Float in
             let x = Double(i)
             let wave: Double = abs(sin(x * 0.55)) * x / 48
@@ -172,6 +188,108 @@ final class PhoneMeeting {
         }
     }
     #endif
+
+    /// Stops listening and throws it all away: no note, no recording.
+    func cancel() {
+        guard isRecording else { return }
+        chunker?.cancel()
+        meter?.cancel()
+        for t in pending { t.cancel() }
+        pending = []
+        recorder?.stop()
+        recorder = nil
+        notes = nil
+        audio?.delete()
+        audio = nil
+        paused = false
+        recent = []
+        endActivity()
+        UserDefaults.standard.removeObject(forKey: Self.inProgressKey)
+        phase = .idle
+        log.notice("recording in person cancelled on iPhone")
+    }
+
+    // MARK: Live Activity
+
+    private func showActivity(title: String, started: Date) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        activity = try? Activity.request(attributes: RecordingAttributes(title: title, started: started),
+                                         content: .init(state: .init(), staleDate: nil))
+    }
+
+    private func updateActivity(_ state: RecordingAttributes.ContentState) {
+        // Activity isn't Sendable, but its methods are safe from any thread.
+        guard let activity else { return }
+        nonisolated(unsafe) let a = activity
+        Task { await a.update(.init(state: state, staleDate: nil)) }
+    }
+
+    private func endActivity() {
+        guard let activity else { return }
+        self.activity = nil
+        nonisolated(unsafe) let a = activity
+        Task { await a.end(nil, dismissalPolicy: .immediate) }
+    }
+
+    /// Any left on screen from a run that was closed while recording.
+    static func endStaleActivities() {
+        for activity in Activity<RecordingAttributes>.activities {
+            nonisolated(unsafe) let a = activity
+            Task { await a.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
+    // MARK: Cut off
+
+    private static let inProgressKey = "recordingInProgress"
+
+    /// A meeting whose recording stopped because Verbatim was closed (swiped away, or iOS ended it): what was
+    /// heard is still on disk, next to a note that was never finished. Found at launch; Meetings offers to
+    /// make the notes again from the audio.
+    private(set) var cutOff: (url: URL, minutes: Int, note: URL?)?
+
+    /// Keeps the recording that was cut off, if it's over half a minute, and deletes any other leftovers.
+    func findCutOff() {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        let recovered = tmp.appendingPathComponent("Cut off", isDirectory: true)
+        try? fm.removeItem(at: recovered)
+        let saved = UserDefaults.standard.stringArray(forKey: Self.inProgressKey) ?? []
+        UserDefaults.standard.removeObject(forKey: Self.inProgressKey)
+        let audio = saved.first.map { URL(fileURLWithPath: $0) }
+        for f in (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
+        where f.lastPathComponent.hasPrefix(CallAudio.prefix) && f.lastPathComponent != audio?.lastPathComponent {
+            try? fm.removeItem(at: f)
+        }
+        guard let audio, saved.count == 3, fm.fileExists(atPath: audio.path) else { return }
+        let note = URL(fileURLWithPath: saved[1])
+        let bytes = (try? audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let seconds = Double(bytes) / (Clip.sampleRate * 4)
+        guard seconds >= 30 else {
+            try? fm.removeItem(at: audio)
+            try? fm.removeItem(at: note)
+            return
+        }
+        // Named like the note it was going to be; the import dates it from the file.
+        let name = saved[2].replacingOccurrences(of: "/", with: "-")
+        try? fm.createDirectory(at: recovered, withIntermediateDirectories: true)
+        let url = recovered.appendingPathComponent(name + ".caf")
+        do {
+            try fm.moveItem(at: audio, to: url)
+            cutOff = (url, max(1, Int(seconds / 60)), fm.fileExists(atPath: note.path) ? note : nil)
+        } catch {
+            try? fm.removeItem(at: audio)
+        }
+    }
+
+    /// Makes the notes from the cut-off recording, or throws it away. Either way the half-written note goes.
+    func recoverCutOff(_ keep: Bool) {
+        guard let cutOff else { return }
+        self.cutOff = nil
+        if let note = cutOff.note { try? FileManager.default.removeItem(at: note) }
+        CloudFiles.shared.refresh()
+        if keep { MeetingImport.shared.add([cutOff.url]) } else { try? FileManager.default.removeItem(at: cutOff.url) }
+    }
 
     /// Back to idle once the saved note or the error has been seen.
     func reset() {
@@ -187,12 +305,13 @@ final class PhoneMeeting {
         var piece: (samples: [Float], end: Int)?
         if final {
             if available > rate / 2 { piece = (recorder.samples(from: cutAt, to: count), count) }
-        } else if available >= 25 * rate {
+        } else if available >= 12 * rate {
             let all = recorder.samples(from: cutAt, to: count)
-            // Cut at a pause in the last 10 s; past 40 s, cut anyway.
-            if let p = Clip.pause(in: all, lookback: 10 * rate), p > 15 * rate {
+            // Shorter than on the Mac, so the words show up on screen every ten seconds or so: cut at a pause
+            // in the last 5 s; past 20 s, cut anyway.
+            if let p = Clip.pause(in: all, lookback: 5 * rate), p > 7 * rate {
                 piece = (Array(all[..<p]), cutAt + p)
-            } else if available >= 40 * rate {
+            } else if available >= 20 * rate {
                 piece = (all, count)
             }
         }
@@ -206,7 +325,10 @@ final class PhoneMeeting {
             let before = notes.lines.count
             await notes.transcribe(piece.samples, at: at, them: true)
             let new = notes.lines.dropFirst(before).map(\.text)
-            if !new.isEmpty { recent = Array((recent + new).suffix(4)) }
+            if !new.isEmpty {
+                recent = Array((recent + new).suffix(30))
+                heard += new.count
+            }
         })
     }
 }

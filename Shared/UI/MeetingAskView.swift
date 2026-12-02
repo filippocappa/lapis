@@ -6,6 +6,8 @@ struct MeetingAskView: View {
     var meeting: MeetingFile? = nil
     /// A time in the answer was clicked: show that moment of the meeting.
     var seek: (String) -> Void = { _ in }
+    /// Closes it when it's shown over the page rather than as a sheet.
+    var close: (() -> Void)? = nil
     let open: (MeetingFile) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
@@ -135,177 +137,150 @@ struct MeetingAskView: View {
         }
     }
     #else
-    /// The iPhone: a page of its own, the question typed at the bottom like a message, the answer and where it
-    /// came from as cards. The keyboard waits for a tap, so the page slides up without a stutter.
+    /// The iPhone: like Siri, a glowing bar at the bottom over the page, the answer in a card just above it.
+    /// No sheet to slide up, so the keyboard comes up at once without a stutter. Tap outside to close.
     private var phoneBody: some View {
-        NavigationStack {
-            ScrollViewReader { scroller in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if asked.isEmpty {
-                            welcome
-                        } else {
-                            Text(asked)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 14).padding(.vertical, 10)
-                                .background(Self.sparkle, in: .rect(cornerRadius: 18))
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                                .padding(.leading, 48)
-                            reply
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8).padding(.bottom, 24)
-                    .id("top")
+        ZStack(alignment: .bottom) {
+            Rectangle()
+                .fill(.black.opacity(0.35))
+                .ignoresSafeArea()
+                .onTapGesture { finish() }
+            AskGlow(thinking: busy)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            VStack(spacing: 10) {
+                if asked.isEmpty {
+                    suggestions
+                } else {
+                    card
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .environment(\.openURL, links)
-                .onChange(of: asked) { withAnimation { scroller.scrollTo("top", anchor: .top) } }
+                inputBar
             }
-            .safeAreaInset(edge: .bottom) { inputBar }
-            .navigationTitle(meeting == nil ? "Ask" : "Ask this meeting")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { job?.cancel(); dismiss() }
-                }
-                if !asked.isEmpty, !busy {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("New question", systemImage: "square.and.pencil") {
-                            withAnimation(.snappy) { asked = ""; question = ""; answer = nil; error = nil }
-                            Self.last[key] = nil
-                            focused = true
-                        }
-                    }
-                }
-            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .onAppear(perform: restore)
-    }
-
-    /// Nothing asked yet: what this is, and questions to start from.
-    private var welcome: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
-                    .background(Self.sparkle, in: .rect(cornerRadius: 16))
-                    .padding(.bottom, 4)
-                Text(meeting == nil ? "Ask your meetings" : "Ask about \(meeting!.title)")
-                    .font(.title.bold())
-                Text(meeting == nil
-                     ? "Anything that was said, decided or promised, in any of them. The answer says which meeting it came from."
-                     : "Anything that was said, decided or promised. The answer gives the minute: tap it to hear that moment.")
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.top, 12)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Try").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
-                ForEach(examples, id: \.self) { q in
-                    Button { question = q; ask() } label: {
-                        HStack(spacing: 12) {
-                            Text(q).foregroundStyle(.primary).multilineTextAlignment(.leading)
-                            Spacer(minLength: 8)
-                            Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 13)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    if q != examples.last { Divider().padding(.leading, 16) }
-                }
-            }
-            .background(.fill.quinary, in: .rect(cornerRadius: 18))
-            Label(privacy, systemImage: "lock")
-                .font(.footnote).foregroundStyle(.tertiary)
+        .environment(\.openURL, links)
+        .onAppear {
+            restore()
+            if asked.isEmpty { focused = true }
         }
     }
 
-    /// The answer, or what's happening while it's written.
-    @ViewBuilder private var reply: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Answer", systemImage: "sparkles")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Self.sparkle)
-            if busy {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(reading).foregroundStyle(.secondary)
+    private func finish() {
+        job?.cancel()
+        focused = false
+        if let close { close() } else { dismiss() }
+    }
+
+    /// Nothing asked yet: a few questions to start from, as chips over the page.
+    private var suggestions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(examples, id: \.self) { q in
+                Button { question = q; ask() } label: {
+                    Text(q)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .glassEffect(.regular.interactive(), in: .capsule)
                 }
-                .padding(.vertical, 6)
-            } else if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-            } else if let answer {
-                answerText(answer)
+                .buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(.fill.quinary, in: .rect(cornerRadius: 20))
-        .padding(.trailing, 24)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
 
-        if let answer, !busy, !answer.cited.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(answer.cited.count == 1 ? "Source" : "Sources")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.leading, 4)
-                ForEach(answer.cited) { m in
-                    Button { open(m) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "doc.text")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 34, height: 34)
-                                .background(.fill.tertiary, in: .rect(cornerRadius: 9))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.title).font(.callout.weight(.medium)).lineLimit(1)
-                                Text(m.started.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                        .padding(10)
-                        .background(.fill.quinary, in: .rect(cornerRadius: 14))
-                        .contentShape(.rect)
+    /// The question, the answer, and where it came from.
+    private var card: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(asked)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 8)
+                    Button { finish() } label: {
+                        Image(systemName: "xmark")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 30, height: 30)
+                            .background(.fill.tertiary, in: .circle)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
+                }
+                if busy {
+                    Text(reading).foregroundStyle(.secondary)
+                } else if let error {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                } else if let answer {
+                    answerText(answer)
+                    if !answer.cited.isEmpty { sources(answer.cited) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answerHeight = $0 }
+        }
+        .frame(height: min(max(answerHeight, 60), 440))
+        .scrollBounceBehavior(.basedOnSize)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// The meetings the answer came from, as chips that open them.
+    private func sources(_ cited: [MeetingFile]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(cited) { m in
+                    Button { open(m) } label: { SourceChip(meeting: m) }
+                        .buttonStyle(.plain)
                 }
             }
         }
+        .scrollIndicators(.hidden)
+        .padding(.top, 2)
     }
 
-    /// Typed at the bottom, like a message.
+    /// Typed at the bottom, like Siri: the edge lit in its colours.
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(meeting == nil ? "Ask about your meetings" : "Ask about this meeting", text: $question, axis: .vertical)
+        HStack(alignment: .bottom, spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Self.sparkle)
+                .padding(.bottom, 12)
+            TextField(meeting == nil ? "Ask your meetings" : "Ask about this meeting", text: $question, axis: .vertical)
                 .lineLimit(1...4)
                 .focused($focused)
                 .submitLabel(.send)
                 .onSubmit(ask)
-                .padding(.leading, 16).padding(.vertical, 11)
-            Button(action: ask) {
-                Image(systemName: busy ? "ellipsis" : "arrow.up")
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(question.trimmingCharacters(in: .whitespaces).isEmpty || busy
-                                ? AnyShapeStyle(Color.secondary.opacity(0.4)) : AnyShapeStyle(Self.sparkle), in: .circle)
+                .padding(.vertical, 12)
+            if !question.trimmingCharacters(in: .whitespaces).isEmpty, !busy {
+                Button(action: ask) {
+                    Image(systemName: "arrow.up")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(Self.sparkle, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 6)
+                .accessibilityLabel("Ask")
             }
-            .buttonStyle(.plain)
-            .disabled(question.trimmingCharacters(in: .whitespaces).isEmpty || busy)
-            .padding(5)
-            .accessibilityLabel("Ask")
         }
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
-        .padding(.horizontal, 16).padding(.bottom, 8)
+        .padding(.leading, 16).padding(.trailing, 6)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24).strokeBorder(Self.siri, lineWidth: 1.5).opacity(0.9)
+        }
+        .background {
+            RoundedRectangle(cornerRadius: 24).fill(Self.siri).blur(radius: 14).opacity(0.45)
+        }
     }
+
+    /// Siri's colours, round the edge.
+    static let siri = AngularGradient(colors: [.orange, .pink, .purple, .blue, .cyan, .orange], center: .center)
     #endif
 
     private var reading: String { meeting == nil ? "Reading your meetings…" : "Reading this meeting…" }
@@ -403,3 +378,51 @@ struct MeetingAskView: View {
         return out + ns.substring(from: at)
     }
 }
+
+#if os(iOS)
+private struct SourceChip: View {
+    let meeting: MeetingFile
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc.text")
+            Text(meeting.title).lineLimit(1)
+            Text(meeting.started.formatted(.dateTime.day().month(.abbreviated))).foregroundStyle(.secondary)
+        }
+        .font(.footnote.weight(.medium))
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.fill.tertiary, in: .capsule)
+    }
+}
+
+/// The glow round the screen's edge while Ask is open, as Siri does. Still while you type; it turns slowly
+/// only while the answer is being written, and stops with it.
+struct AskGlow: View {
+    let thinking: Bool
+    @State private var turn = 0.0
+    @State private var shown = false
+
+    var body: some View {
+        let colors: [Color] = [.orange, .pink, .purple, .blue, .cyan, .orange]
+        ZStack {
+            ContainerRelativeShape()
+                .strokeBorder(AngularGradient(colors: colors, center: .center, angle: .degrees(turn)), lineWidth: 14)
+                .blur(radius: 18)
+            ContainerRelativeShape()
+                .strokeBorder(AngularGradient(colors: colors, center: .center, angle: .degrees(turn)), lineWidth: 2.5)
+                .blur(radius: 1.5)
+        }
+        .opacity(shown ? (thinking ? 1 : 0.7) : 0)
+        .drawingGroup()
+        .onAppear { withAnimation(.easeOut(duration: 0.5)) { shown = true } }
+        .task(id: thinking) {
+            guard thinking else { return }
+            // A turn every two seconds, for as long as it's thinking.
+            while !Task.isCancelled {
+                withAnimation(.linear(duration: 2)) { turn += 360 }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+#endif

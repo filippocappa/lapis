@@ -9,7 +9,9 @@ struct VerbatimPhoneApp: App {
         Prefs.registerDefaults()
         // On the iPhone a meeting is in a room: the Calendar event and where you are name it.
         UserDefaults.standard.register(defaults: [Prefs.Key.meetingCalendar: true, Prefs.Key.meetingLocation: true])
-        CallAudio.deleteLeftovers()
+        // A recording cut off when the app was closed is kept, for Meetings to offer its notes.
+        PhoneMeeting.shared.findCutOff()
+        PhoneMeeting.endStaleActivities()
         MeetingNotes.connectCloud()
         CloudFiles.shared.start()
         SyncedStyle.start()
