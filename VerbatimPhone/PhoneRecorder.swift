@@ -11,6 +11,15 @@ nonisolated final class PhoneRecorder: @unchecked Sendable {
     /// Samples dropped from the front with `discard(upTo:)`. Positions keep counting from the start.
     private var base = 0
     private var level: Float = 0
+    /// Loudness every 50 ms, newest last, for the waveform; `meterCount` counts every slice since the start.
+    private var meterLevels: [Float] = []
+    private var meterCount = 0
+    private var meterSum: Float = 0
+    private var meterFill = 0
+    /// When the newest audio came in (reference-date seconds), so the waveform can glide between deliveries.
+    private var meterWall: Double = 0
+    /// Also gets every bit heard, at 16 kHz mono, on the audio thread: the live captions.
+    private var listener: (@Sendable (AVAudioPCMBuffer) -> Void)?
     private var converter: AVAudioConverter?
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Clip.sampleRate, channels: 1, interleaved: false)!
     /// When the mic went quiet because something else took it, to fill the gap once it's back.
@@ -94,6 +103,20 @@ nonisolated final class PhoneRecorder: @unchecked Sendable {
     /// Loudness of the last bit heard, 0 to 1.
     var currentLevel: Float { lock.lock(); defer { lock.unlock() }; return level }
 
+    /// How many 50 ms slices one second has, for the waveform.
+    static let meterRate = 20.0
+
+    /// The newest `count` loudness slices (oldest first), how many there have been, and when the last came in.
+    func meter(last count: Int) -> (levels: [Float], total: Int, wall: Double) {
+        lock.lock(); defer { lock.unlock() }
+        return (Array(meterLevels.suffix(count)), meterCount, meterWall)
+    }
+
+    /// Hands every bit heard from now on to `listener` too (nil stops it).
+    func listen(_ listener: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+        lock.lock(); self.listener = listener; lock.unlock()
+    }
+
     /// A copy of part of the recording. Positions count from the start; anything discarded is skipped.
     func samples(from start: Int, to end: Int) -> [Float] {
         lock.lock(); defer { lock.unlock() }
@@ -140,12 +163,31 @@ nonisolated final class PhoneRecorder: @unchecked Sendable {
         let chunk = UnsafeBufferPointer(start: ch, count: n)
         var sum: Float = 0
         for s in chunk { sum += s * s }
-        let rms = sqrt(sum / Float(n))
-        // Speech loudness (about 0.005 to 0.2 RMS) onto 0...1, on a log scale.
-        let db = 20 * log10(max(rms, 1e-6))
+        let slice = Int(Clip.sampleRate / Self.meterRate)
         lock.lock()
         samples.append(contentsOf: chunk)
-        level = Float(min(1, max(0, (db + 50) / 40)))
+        level = Self.loudness(sum / Float(n))
+        // The waveform's slices: the mic delivers about a tenth of a second at a time, cut finer here.
+        for s in chunk {
+            meterSum += s * s
+            meterFill += 1
+            if meterFill == slice {
+                meterLevels.append(Self.loudness(meterSum / Float(slice)))
+                meterCount += 1
+                meterSum = 0
+                meterFill = 0
+            }
+        }
+        if meterLevels.count > 400 { meterLevels.removeFirst(meterLevels.count - 200) }
+        meterWall = Date.timeIntervalSinceReferenceDate
+        let listener = self.listener
         lock.unlock()
+        listener?(out)
+    }
+
+    /// Speech loudness (about 0.005 to 0.2 RMS) onto 0...1, on a log scale.
+    private static func loudness(_ meanSquare: Float) -> Float {
+        let db = 10 * log10(max(meanSquare, 1e-12))
+        return min(1, max(0, (db + 50) / 40))
     }
 }

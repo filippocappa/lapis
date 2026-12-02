@@ -18,6 +18,8 @@ struct MeetingAskView: View {
     @FocusState private var focused: Bool
     /// How tall the answer is, so the window grows with it up to a point and then scrolls.
     @State private var answerHeight: CGFloat = 0
+    /// The iPhone's bar has grown out of the round button it opened from.
+    @State private var grown = false
 
     private var busy: Bool { job != nil }
 
@@ -163,6 +165,7 @@ struct MeetingAskView: View {
         .onAppear {
             restore()
             if asked.isEmpty { focused = true }
+            withAnimation(.spring(duration: 0.45, bounce: 0.2)) { grown = true }
         }
     }
 
@@ -243,40 +246,46 @@ struct MeetingAskView: View {
         .padding(.top, 2)
     }
 
-    /// Typed at the bottom, like Siri: the edge lit in its colours.
+    /// Typed at the bottom, like Siri: the edge lit in its colours. Opens out of the round button: it starts that
+    /// size in the corner and grows to the width of the screen.
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 10) {
             Image(systemName: "sparkles")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Self.sparkle)
-                .padding(.bottom, 12)
-            TextField(meeting == nil ? "Ask your meetings" : "Ask about this meeting", text: $question, axis: .vertical)
-                .lineLimit(1...4)
-                .focused($focused)
-                .submitLabel(.send)
-                .onSubmit(ask)
-                .padding(.vertical, 12)
-            if !question.trimmingCharacters(in: .whitespaces).isEmpty, !busy {
-                Button(action: ask) {
-                    Image(systemName: "arrow.up")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(Self.sparkle, in: .circle)
+                .padding(.bottom, 15)
+            if grown {
+                TextField(meeting == nil ? "Ask your meetings" : "Ask about this meeting", text: $question, axis: .vertical)
+                    .lineLimit(1...4)
+                    .focused($focused)
+                    .submitLabel(.send)
+                    .onSubmit(ask)
+                    .padding(.vertical, 14)
+                    .transition(.opacity)
+                if !question.trimmingCharacters(in: .whitespaces).isEmpty, !busy {
+                    Button(action: ask) {
+                        Image(systemName: "arrow.up")
+                            .font(.body.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Self.sparkle, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 9)
+                    .accessibilityLabel("Ask")
                 }
-                .buttonStyle(.plain)
-                .padding(.bottom, 6)
-                .accessibilityLabel("Ask")
             }
         }
-        .padding(.leading, 16).padding(.trailing, 6)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .padding(.leading, grown ? 17 : 0).padding(.trailing, grown ? 9 : 0)
+        .frame(minWidth: 54, maxWidth: grown ? .infinity : 54, minHeight: 54)
+        .glassEffect(.regular, in: .rect(cornerRadius: 27))
         .overlay {
-            RoundedRectangle(cornerRadius: 24).strokeBorder(Self.siri, lineWidth: 1.5).opacity(0.9)
+            RoundedRectangle(cornerRadius: 27).strokeBorder(Self.siri, lineWidth: 1.5).opacity(0.85)
         }
         .background {
-            RoundedRectangle(cornerRadius: 24).fill(Self.siri).blur(radius: 14).opacity(0.45)
+            RoundedRectangle(cornerRadius: 27).fill(Self.siri).blur(radius: 12).opacity(0.3)
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     /// Siri's colours, round the edge.
@@ -406,13 +415,14 @@ struct AskGlow: View {
         let colors: [Color] = [.orange, .pink, .purple, .blue, .cyan, .orange]
         ZStack {
             ContainerRelativeShape()
-                .strokeBorder(AngularGradient(colors: colors, center: .center, angle: .degrees(turn)), lineWidth: 14)
-                .blur(radius: 18)
+                .strokeBorder(AngularGradient(colors: colors, center: .center, angle: .degrees(turn)), lineWidth: 12)
+                .blur(radius: 22)
             ContainerRelativeShape()
-                .strokeBorder(AngularGradient(colors: colors, center: .center, angle: .degrees(turn)), lineWidth: 2.5)
+                .strokeBorder(AngularGradient(colors: colors, center: .center, angle: .degrees(turn)), lineWidth: 2)
                 .blur(radius: 1.5)
+                .opacity(0.6)
         }
-        .opacity(shown ? (thinking ? 1 : 0.7) : 0)
+        .opacity(shown ? (thinking ? 0.75 : 0.45) : 0)
         .drawingGroup()
         .onAppear { withAnimation(.easeOut(duration: 0.5)) { shown = true } }
         .task(id: thinking) {

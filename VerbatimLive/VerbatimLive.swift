@@ -15,7 +15,7 @@ struct RecordingLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RecordingAttributes.self) { context in
             LockScreen(context: context)
-                .activityBackgroundTint(.black.opacity(0.55))
+                .activityBackgroundTint(Color(red: 0.16, green: 0.02, blue: 0.04).opacity(0.82))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
@@ -34,8 +34,11 @@ struct RecordingLiveActivity: Widget {
                         .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Bottom(context: context)
-                        .padding(.top, 6)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Said(context: context)
+                        Bottom(context: context)
+                    }
+                    .padding(.top, 6)
                 }
             } compactLeading: {
                 Image(systemName: context.state.writing == nil ? "waveform" : "doc.text")
@@ -67,6 +70,22 @@ private struct Clock: View {
     }
 }
 
+/// The newest thing said, while recording, when the phone follows the words live.
+private struct Said: View {
+    let context: ActivityViewContext<RecordingAttributes>
+
+    var body: some View {
+        if context.state.writing == nil, let line = context.state.line {
+            Text("“\(line)”")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentTransition(.opacity)
+        }
+    }
+}
+
 /// Stop, or what's being done once it's stopped.
 private struct Bottom: View {
     let context: ActivityViewContext<RecordingAttributes>
@@ -79,9 +98,12 @@ private struct Bottom: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack {
-                Text(context.state.paused ? "Paused for the call" : "Listening to the room")
-                    .font(.subheadline)
-                    .foregroundStyle(context.state.paused ? .orange : .secondary)
+                HStack(spacing: 6) {
+                    Circle().fill(context.state.paused ? .orange : .red).frame(width: 7, height: 7)
+                    Text(context.state.paused ? "Paused for the call" : "Listening to the room")
+                }
+                .font(.subheadline)
+                .foregroundStyle(context.state.paused ? .orange : .secondary)
                 Spacer()
                 Button(intent: StopRecordingIntent()) {
                     Label("Stop", systemImage: "stop.fill")
@@ -112,6 +134,7 @@ private struct LockScreen: View {
                     .font(.title2.weight(.semibold))
                     .frame(maxWidth: 90, alignment: .trailing)
             }
+            Said(context: context)
             Bottom(context: context)
         }
         .foregroundStyle(.white)

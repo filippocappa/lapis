@@ -24,8 +24,10 @@ final class PhoneMeeting {
     private(set) var title = "In person"
     private(set) var place: String?
     private(set) var started: Date?
-    /// The last few seconds of loudness, newest last, for the waveform.
-    private(set) var levels: [Float] = Array(repeating: 0, count: 48)
+    /// Made-up loudness for the demo screen; a real recording's comes from `recorder`, read as it's drawn.
+    private(set) var levels: [Float] = []
+    /// What's being said, word by word, when the phone has the speech model for the language.
+    let captions = LiveCaptions()
     /// The newest lines of the transcript, as they come in.
     private(set) var recent: [String] = []
     /// How many lines have come in so far, to show the new ones one at a time.
@@ -35,7 +37,9 @@ final class PhoneMeeting {
     var isRecording: Bool { phase == .recording }
     var busy: Bool { if case .writing = phase { true } else { isRecording } }
 
-    @ObservationIgnored private var recorder: PhoneRecorder?
+    /// The mic while recording; the waveform reads its loudness straight, without going through here.
+    @ObservationIgnored private(set) var recorder: PhoneRecorder?
+    @ObservationIgnored private var lastLine = Date.distantPast
     @ObservationIgnored private var notes: MeetingNotes?
     @ObservationIgnored private var audio: CallAudio?
     @ObservationIgnored private var cutAt = 0
@@ -82,14 +86,19 @@ final class PhoneMeeting {
             }
         }
         // No Parakeet and no Groq: Apple's offline speech, whose model may need fetching first.
+        let language = Prefs.language == "auto" ? Prefs.offlineLanguage : Prefs.language
         if LocalModels.shared.state(.parakeet) != .ready, Keychain.groqKey == nil {
-            AppleTranscriber.prepare(Prefs.language == "auto" ? Prefs.offlineLanguage : Prefs.language)
+            AppleTranscriber.prepare(language)
         }
+        captions.reset()
+        captions.onDone = { [weak self] line in self?.showLine(line) }
+        Task { await captions.start(recorder, language: Prefs.language == "auto" ? LiveCaptions.guess(language) : language) }
         audio = CallAudio()
         cutAt = 0
         pending = []
         recent = []
-        levels = Array(repeating: 0, count: levels.count)
+        levels = []
+        lastLine = .distantPast
         phase = .recording
         showActivity(title: title, started: now)
         // Where this recording and its note are, in case the app is closed before it stops.
@@ -104,10 +113,8 @@ final class PhoneMeeting {
         }
         meter = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await Task.sleep(for: .milliseconds(250))
                 guard let self, self.isRecording, let r = self.recorder else { return }
-                self.levels.removeFirst()
-                self.levels.append(r.listening ? r.currentLevel : 0)
                 if self.paused == r.listening {
                     self.paused = !r.listening
                     self.updateActivity(.init(paused: self.paused))
@@ -121,6 +128,8 @@ final class PhoneMeeting {
         guard isRecording, let recorder, let notes else { return }
         chunker?.cancel()
         meter?.cancel()
+        captions.stop()
+        recorder.listen(nil)
         cut(final: true)
         recorder.stop()
         self.recorder = nil
@@ -176,6 +185,7 @@ final class PhoneMeeting {
                   "Yes, I'll run the import on a two-hour file and see where it stops.",
                   "And the ads budget: three hundred euros, all of it on Instagram."]
         heard = recent.count
+        captions.demo(done: Array(recent.dropLast()), current: "And the ads budget: three hundred euros, all of it on")
         levels = (0..<48).map { (i: Int) -> Float in
             let x = Double(i)
             let wave: Double = abs(sin(x * 0.55)) * x / 48
@@ -196,6 +206,8 @@ final class PhoneMeeting {
         meter?.cancel()
         for t in pending { t.cancel() }
         pending = []
+        captions.stop()
+        recorder?.listen(nil)
         recorder?.stop()
         recorder = nil
         notes = nil
@@ -215,6 +227,13 @@ final class PhoneMeeting {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         activity = try? Activity.request(attributes: RecordingAttributes(title: title, started: started),
                                          content: .init(state: .init(), staleDate: nil))
+    }
+
+    /// The newest thing said, on the Lock Screen and in the Dynamic Island, at most every few seconds.
+    private func showLine(_ line: String) {
+        guard isRecording, Date().timeIntervalSince(lastLine) > 4 else { return }
+        lastLine = Date()
+        updateActivity(.init(paused: paused, line: line))
     }
 
     private func updateActivity(_ state: RecordingAttributes.ContentState) {
@@ -328,6 +347,7 @@ final class PhoneMeeting {
             if !new.isEmpty {
                 recent = Array((recent + new).suffix(30))
                 heard += new.count
+                captions.check(new.joined(separator: " "))
             }
         })
     }

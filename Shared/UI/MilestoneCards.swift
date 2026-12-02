@@ -95,7 +95,7 @@ struct MilestonesView: View {
             let d = UserDefaults.standard
             try? await Task.sleep(for: .seconds(0.5))
             if let k = d.string(forKey: "milestonesAt").flatMap(Milestone.Kind.init(rawValue:)) { proxy.scrollTo(k, anchor: .top) }
-            if let id = d.string(forKey: "spotlight") { spotlight = milestones.first { $0.id == id } }
+            if let id = d.string(forKey: "spotlight"), let m = milestones.first(where: { $0.id == id }) { hold(m) }
         }
         #endif
         }
@@ -103,17 +103,33 @@ struct MilestonesView: View {
         #if os(iOS)
         .navigationTitle("Milestones")
         .toolbarTitleDisplayMode(.inline)
-        .toolbar(spotlight == nil ? .visible : .hidden, for: .tabBar, .navigationBar)
+        // Over everything, tab bar included, without hiding the bars: hiding them made the whole set of
+        // cards underneath move and redraw just as the card came up.
+        .fullScreenCover(item: $spotlight) { m in
+            MilestoneSpotlight(milestones: milestones, start: m) { hold(nil) }
+                .presentationBackground(.clear)
+        }
         #else
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
-        #endif
         .overlay {
             if let m = spotlight {
                 MilestoneSpotlight(milestones: milestones, start: m) { spotlight = nil }
             }
         }
+        #endif
+    }
+
+    /// Holds a card up, or puts it back. The card comes up on its own: no sheet sliding in under it.
+    private func hold(_ m: Milestone?) {
+        #if os(iOS)
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { spotlight = m }
+        #else
+        withAnimation(.spring(duration: 0.45, bounce: 0.25)) { spotlight = m }
+        #endif
     }
 
     /// How many of the set, and how many of each tier: the rare ones are what you're after.
@@ -201,7 +217,7 @@ struct MilestonesView: View {
                 let hidden = cards.count - shown.count
                 ForEach(shown) { m in
                     MilestoneCard(milestone: m, width: card)
-                        .onTapGesture { withAnimation(.spring(duration: 0.45, bounce: 0.25)) { spotlight = m } }
+                        .onTapGesture { hold(m) }
                 }
                 if hidden > 0 || (open && cards.count - earned > 1) {
                     MoreCards(count: hidden, open: open, color: kind.color, width: card)
@@ -297,6 +313,7 @@ struct MilestoneCard: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let look = milestone.tier == .holo ? HoloLook(milestone) : nil
         ZStack {
             if !earned {
                 shape.fill(.fill.quaternary)
@@ -317,14 +334,21 @@ struct MilestoneCard: View {
                     gold.clipShape(shape)
                     shape.strokeBorder(rim, lineWidth: 1.5 * s)
                 case .holo:
-                    holo.clipShape(shape)
+                    if let look { holo(look).clipShape(shape) }
                     shape.strokeBorder(prism, lineWidth: 2 * s)
                 }
             }
-            face
+            face(crown: look?.crown == true)
         }
         .frame(width: width, height: height)
-        .shadow(color: fancy ? glow.opacity(0.45) : .clear, radius: fancy ? 8 * s : 0, y: fancy ? 4 * s : 0)
+        // The glow under a gold or holo card: cast by a plain shape, so it isn't worked out again from
+        // everything on the card each time the light moves.
+        .background {
+            if fancy {
+                shape.fill(.black).shadow(color: (look?.base[1] ?? Color(red: 0.93, green: 0.70, blue: 0.20)).opacity(0.45),
+                                          radius: 8 * s, y: 4 * s)
+            }
+        }
         .contentShape(shape)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(milestone.value) \(milestone.caption), \(milestone.tier.name), \(earned ? "earned" : "\(Int(milestone.progress * 100)) percent")")
@@ -334,13 +358,13 @@ struct MilestoneCard: View {
 
     private var ink: Color { earned ? .white : .secondary }
 
-    private var face: some View {
+    private func face(crown: Bool) -> some View {
         VStack(spacing: 0) {
             if !compact {
                 HStack {
                     Text(milestone.kind.label.uppercased())
                     Spacer()
-                    Text(milestone.tier == .holo && look.crown ? "BLACK HOLO" : milestone.tier.name.uppercased())
+                    Text(crown ? "BLACK HOLO" : milestone.tier.name.uppercased())
                 }
                 .font(.system(size: 8.5 * s, weight: .bold, design: .rounded))
                 .tracking(0.8 * s)
@@ -410,10 +434,6 @@ struct MilestoneCard: View {
         milestone.tier == .bronze ? Color(red: 0.58, green: 0.40, blue: 0.28) : Color(red: 0.52, green: 0.55, blue: 0.60)
     }
 
-    private var glow: Color {
-        milestone.tier == .holo ? look.base[1] : Color(red: 0.93, green: 0.70, blue: 0.20)
-    }
-
     /// A holo card's edge: the whole rainbow, turning with the light.
     private var prism: some ShapeStyle {
         AngularGradient(colors: ([.pink, .orange, .yellow, .green, .cyan, .blue, .purple, .pink] as [Color]).map { $0.opacity(0.95) },
@@ -443,14 +463,10 @@ struct MilestoneCard: View {
 
     // MARK: Holo
 
-    /// What makes this holo card its own: each kind has its colours, each card in it a different print, and
-    /// the last of each kind is the black holo.
-    private var look: HoloLook { HoloLook(milestone) }
-
-    /// Rainbow foil over the kind's colours, the card's own print, and stars that light up as the light
-    /// passes. Drawn as one layer on the GPU.
-    private var holo: some View {
-        let look = look
+    /// Rainbow foil over the kind's colours (each kind its own, the last card black), the card's own print, and
+    /// stars that light up as the light passes. The print never changes, so it's drawn once and kept; only the
+    /// foil, the stars and the glare follow the light.
+    private func holo(_ look: HoloLook) -> some View {
         let rainbow: [Color] = [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .red, .orange, .yellow, .green, .cyan]
         let turn = look.angle
         return ZStack {
@@ -460,68 +476,8 @@ struct MilestoneCard: View {
                            endPoint: UnitPoint(x: 1 + 0.6 * turn.x + shine.x * 0.6, y: 1 + 0.6 * turn.y + shine.y * 0.4))
                 .blendMode(.overlay)
                 .opacity(look.crown ? 0.95 : 0.8)
+            HoloPrint(print: look.print, crown: look.crown, s: s)
             Canvas { ctx, size in
-                let ink = GraphicsContext.Shading.color(.white.opacity(look.crown ? 0.14 : 0.17))
-                let line = 0.8 * s
-                switch look.print {
-                case .lines, .crosshatch:
-                    let step: CGFloat = 3.5 * s
-                    var p = Path()
-                    var x: CGFloat = -size.height
-                    while x < size.width {
-                        p.move(to: CGPoint(x: x, y: size.height)); p.addLine(to: CGPoint(x: x + size.height, y: 0))
-                        if look.print == .crosshatch {
-                            p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x + size.height, y: size.height))
-                        }
-                        x += look.print == .crosshatch ? step * 1.6 : step
-                    }
-                    ctx.stroke(p, with: ink, lineWidth: line)
-                case .dots:
-                    let step: CGFloat = 7 * s
-                    var p = Path()
-                    var y: CGFloat = step / 2, row = 0
-                    while y < size.height {
-                        var x: CGFloat = row % 2 == 0 ? step / 2 : step
-                        while x < size.width {
-                            p.addEllipse(in: CGRect(x: x - 1.3 * s, y: y - 1.3 * s, width: 2.6 * s, height: 2.6 * s))
-                            x += step
-                        }
-                        y += step * 0.87; row += 1
-                    }
-                    ctx.fill(p, with: ink)
-                case .waves:
-                    let step: CGFloat = 5 * s
-                    var p = Path()
-                    var y: CGFloat = 0
-                    while y < size.height + step {
-                        p.move(to: CGPoint(x: 0, y: y))
-                        var x: CGFloat = 0
-                        while x <= size.width {
-                            p.addLine(to: CGPoint(x: x, y: y + sin(x / (9 * s)) * 2.5 * s))
-                            x += 3 * s
-                        }
-                        y += step
-                    }
-                    ctx.stroke(p, with: ink, lineWidth: line)
-                case .rays:
-                    let c = CGPoint(x: size.width * 0.5, y: size.height * 0.36)
-                    var p = Path()
-                    for k in 0..<36 {
-                        let a = Double(k) / 36 * 2 * .pi
-                        p.move(to: c)
-                        p.addLine(to: CGPoint(x: c.x + cos(a) * size.height, y: c.y + sin(a) * size.height))
-                    }
-                    ctx.stroke(p, with: ink, lineWidth: line * 1.6)
-                case .rings:
-                    let c = CGPoint(x: size.width * 0.5, y: size.height * 0.36)
-                    var p = Path()
-                    var r: CGFloat = 4 * s
-                    while r < size.height {
-                        p.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-                        r += 4.5 * s
-                    }
-                    ctx.stroke(p, with: ink, lineWidth: line)
-                }
                 // Stars, always in the same places on the same card.
                 var rng = SeededRandom(seed: milestone.id.unicodeScalars.reduce(UInt64(5381)) { $0 &* 33 &+ UInt64($1.value) })
                 for _ in 0..<(look.crown ? 34 : 22) {
@@ -542,7 +498,7 @@ struct MilestoneCard: View {
             }
             glare
         }
-        .drawingGroup()
+        .compositingGroup()
     }
 
     /// The light itself: a soft bright spot where it hits.
@@ -551,6 +507,81 @@ struct MilestoneCard: View {
                        center: UnitPoint(x: 0.5 + shine.x * 0.6, y: 0.5 + shine.y * 0.6),
                        startRadius: 0, endRadius: width * 0.9)
             .blendMode(.softLight)
+    }
+}
+
+/// A holo card's print: fine lines, dots, waves… in white over the foil. Depends only on the card, so
+/// SwiftUI leaves it alone as the light moves.
+private struct HoloPrint: View {
+    let print: HoloLook.Print
+    let crown: Bool
+    let s: CGFloat
+
+    var body: some View {
+        Canvas { ctx, size in
+            let ink = GraphicsContext.Shading.color(.white.opacity(crown ? 0.14 : 0.17))
+            let line = 0.8 * s
+            switch print {
+            case .lines, .crosshatch:
+                let step: CGFloat = 3.5 * s
+                var p = Path()
+                var x: CGFloat = -size.height
+                while x < size.width {
+                    p.move(to: CGPoint(x: x, y: size.height)); p.addLine(to: CGPoint(x: x + size.height, y: 0))
+                    if print == .crosshatch {
+                        p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x + size.height, y: size.height))
+                    }
+                    x += print == .crosshatch ? step * 1.6 : step
+                }
+                ctx.stroke(p, with: ink, lineWidth: line)
+            case .dots:
+                let step: CGFloat = 7 * s
+                var p = Path()
+                var y: CGFloat = step / 2, row = 0
+                while y < size.height {
+                    var x: CGFloat = row % 2 == 0 ? step / 2 : step
+                    while x < size.width {
+                        p.addEllipse(in: CGRect(x: x - 1.3 * s, y: y - 1.3 * s, width: 2.6 * s, height: 2.6 * s))
+                        x += step
+                    }
+                    y += step * 0.87; row += 1
+                }
+                ctx.fill(p, with: ink)
+            case .waves:
+                let step: CGFloat = 5 * s
+                var p = Path()
+                var y: CGFloat = 0
+                while y < size.height + step {
+                    p.move(to: CGPoint(x: 0, y: y))
+                    var x: CGFloat = 0
+                    while x <= size.width {
+                        p.addLine(to: CGPoint(x: x, y: y + sin(x / (9 * s)) * 2.5 * s))
+                        x += 3 * s
+                    }
+                    y += step
+                }
+                ctx.stroke(p, with: ink, lineWidth: line)
+            case .rays:
+                let c = CGPoint(x: size.width * 0.5, y: size.height * 0.36)
+                var p = Path()
+                for k in 0..<36 {
+                    let a = Double(k) / 36 * 2 * .pi
+                    p.move(to: c)
+                    p.addLine(to: CGPoint(x: c.x + cos(a) * size.height, y: c.y + sin(a) * size.height))
+                }
+                ctx.stroke(p, with: ink, lineWidth: line * 1.6)
+            case .rings:
+                let c = CGPoint(x: size.width * 0.5, y: size.height * 0.36)
+                var p = Path()
+                var r: CGFloat = 4 * s
+                while r < size.height {
+                    p.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+                    r += 4.5 * s
+                }
+                ctx.stroke(p, with: ink, lineWidth: line)
+            }
+        }
+        .drawingGroup()
     }
 }
 
@@ -626,8 +657,6 @@ struct MilestoneSpotlight: View {
     let milestones: [Milestone]
     let close: () -> Void
     @State private var index: Int
-    @State private var tilt: CGPoint = .zero
-    @State private var dragging = false
     @State private var appeared = false
     @State private var preview = false
     @State private var forward = true
@@ -662,42 +691,12 @@ struct MilestoneSpotlight: View {
     var body: some View {
         GeometryReader { geo in
             let width = min(geo.size.width * 0.72, 300)
-            let light = lightNow
             VStack(spacing: 22) {
-                MilestoneCard(milestone: shown, shine: CGPoint(x: light.x, y: light.y - 0.2), width: width,
-                              held: true, preview: preview && locked)
-                    .rotation3DEffect(.degrees(Double(light.x) * 16), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-                    .rotation3DEffect(.degrees(Double(-light.y) * 12), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
+                held(width: width)
                     .id(milestone.id)
                     .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
                                             removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
                     .scaleEffect(appeared ? 1 : 0.6)
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { v in
-                            dragging = true
-                            tilt = CGPoint(x: max(-1, min(1, v.translation.width / (width * 0.6))),
-                                           y: max(-1, min(1, v.translation.height / (width * 0.8))))
-                        }
-                        .onEnded { v in
-                            dragging = false
-                            withAnimation(.spring(duration: 0.6, bounce: 0.4)) { tilt = .zero }
-                            // A quick flick sideways goes to the next card.
-                            if abs(v.predictedEndTranslation.width) > width * 1.2, abs(v.translation.height) < width * 0.5 {
-                                step(v.predictedEndTranslation.width < 0 ? 1 : -1)
-                            }
-                        })
-                    #if os(macOS)
-                    .onContinuousHover { phase in
-                        guard !dragging else { return }
-                        switch phase {
-                        case .active(let p):
-                            tilt = CGPoint(x: max(-1, min(1, p.x / width * 2 - 1)) * 0.8,
-                                           y: max(-1, min(1, p.y / (width * 1.4) * 2 - 1)) * 0.8)
-                        case .ended:
-                            withAnimation(.spring(duration: 0.6, bounce: 0.3)) { tilt = .zero }
-                        }
-                    }
-                    #endif
                 VStack(spacing: 6) {
                     Text(milestone.goalText).font(.headline)
                     Text(milestone.earned.map { "\(tierName) · earned \($0.formatted(date: .long, time: .omitted)) · card \(milestone.number) of \(milestones.count)" }
@@ -725,10 +724,14 @@ struct MilestoneSpotlight: View {
         .onKeyPress(.space) { if locked { preview.toggle() }; return .handled }
         .onAppear {
             withAnimation(.spring(duration: 0.5, bounce: 0.3)) { appeared = true }
-            #if os(iOS)
-            motion.start()
-            #endif
         }
+        #if os(iOS)
+        .task {
+            // Once it's up: the tilt coming in while it grows only got in the way.
+            try? await Task.sleep(for: .milliseconds(500))
+            motion.start()
+        }
+        #endif
         .onDisappear {
             #if os(iOS)
             motion.stop()
@@ -762,15 +765,19 @@ struct MilestoneSpotlight: View {
         let to = index + by
         guard milestones.indices.contains(to) else { return }
         forward = by > 0
-        withAnimation(.snappy(duration: 0.3)) { index = to }
+        withAnimation(.snappy(duration: 0.3)) {
+            index = to
+            // Each card shows as it is; a preview is for the one it was asked on.
+            preview = false
+        }
     }
 
-    /// Where the light is: the finger or pointer, otherwise the phone's tilt.
-    private var lightNow: CGPoint {
+    private func held(width: CGFloat) -> some View {
         #if os(iOS)
-        if !dragging, tilt == .zero, motion.active { return motion.tilt }
+        HeldCard(milestone: shown, width: width, preview: preview && locked, motion: motion, flick: step)
+        #else
+        HeldCard(milestone: shown, width: width, preview: preview && locked, flick: step)
         #endif
-        return tilt
     }
 
     private func dismiss() {
@@ -779,6 +786,62 @@ struct MilestoneSpotlight: View {
             try? await Task.sleep(for: .milliseconds(200))
             close()
         }
+    }
+}
+
+/// The card in the spotlight, following the light. On its own so that only it is drawn again as the phone
+/// tilts, not the page around it.
+private struct HeldCard: View {
+    let milestone: Milestone
+    let width: CGFloat
+    let preview: Bool
+    #if os(iOS)
+    let motion: Motion
+    #endif
+    let flick: (Int) -> Void
+    @State private var tilt: CGPoint = .zero
+    @State private var dragging = false
+
+    var body: some View {
+        let light = lightNow
+        MilestoneCard(milestone: milestone, shine: CGPoint(x: light.x, y: light.y - 0.2), width: width,
+                      held: true, preview: preview)
+            .rotation3DEffect(.degrees(Double(light.x) * 16), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+            .rotation3DEffect(.degrees(Double(-light.y) * 12), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    dragging = true
+                    tilt = CGPoint(x: max(-1, min(1, v.translation.width / (width * 0.6))),
+                                   y: max(-1, min(1, v.translation.height / (width * 0.8))))
+                }
+                .onEnded { v in
+                    dragging = false
+                    withAnimation(.spring(duration: 0.6, bounce: 0.4)) { tilt = .zero }
+                    // A quick flick sideways goes to the next card.
+                    if abs(v.predictedEndTranslation.width) > width * 1.2, abs(v.translation.height) < width * 0.5 {
+                        flick(v.predictedEndTranslation.width < 0 ? 1 : -1)
+                    }
+                })
+            #if os(macOS)
+            .onContinuousHover { phase in
+                guard !dragging else { return }
+                switch phase {
+                case .active(let p):
+                    tilt = CGPoint(x: max(-1, min(1, p.x / width * 2 - 1)) * 0.8,
+                                   y: max(-1, min(1, p.y / (width * 1.4) * 2 - 1)) * 0.8)
+                case .ended:
+                    withAnimation(.spring(duration: 0.6, bounce: 0.3)) { tilt = .zero }
+                }
+            }
+            #endif
+    }
+
+    /// Where the light is: the finger or pointer, otherwise the phone's tilt.
+    private var lightNow: CGPoint {
+        #if os(iOS)
+        if !dragging, tilt == .zero, motion.active { return motion.tilt }
+        #endif
+        return tilt
     }
 }
 
@@ -793,7 +856,7 @@ private final class Motion {
 
     func start() {
         guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
-        manager.deviceMotionUpdateInterval = 1 / 30
+        manager.deviceMotionUpdateInterval = 1 / 60
         manager.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let a = data?.attitude else { return }
             let roll = a.roll, pitch = a.pitch

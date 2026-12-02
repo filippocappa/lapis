@@ -86,9 +86,12 @@ struct MeetingsTab: View {
                 }
             }
             .searchable(text: $search, prompt: "Search meetings")
-            .safeAreaInset(edge: .bottom) {
+            .overlay(alignment: .bottomTrailing) {
                 if !meetings.isEmpty, !asking {
-                    AskBar(title: "Ask your meetings") { withAnimation(.snappy) { asking = true } }
+                    AskOrb { withAnimation(.snappy) { asking = true } }
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 10)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             .toolbar(asking ? .hidden : .automatic, for: .tabBar)
@@ -142,6 +145,12 @@ struct MeetingsTab: View {
                 if UserDefaults.standard.bool(forKey: "autoRecord") {
                     await meeting.start()
                     showRecorder = true
+                    // -cancelAfter 50: and throws it away after that many seconds, so a test leaves nothing behind.
+                    let after = UserDefaults.standard.integer(forKey: "cancelAfter")
+                    if after > 0 {
+                        try? await Task.sleep(for: .seconds(after))
+                        meeting.cancel()
+                    }
                 }
             }
             #endif
@@ -266,29 +275,33 @@ private struct ImportRow: View {
 }
 
 /// The way into Ask from a list: a bar at the bottom lit in Siri's colours, saying what it does.
-struct AskBar: View {
-    let title: String
+/// Ask, closed: a small round button in the corner in Siri's colours. Opens into the bar at the bottom.
+/// Not the system's stretchy glass: under a finger it stretched on its own and left the coloured ring behind,
+/// so the whole thing shrinks a little together instead.
+struct AskOrb: View {
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "sparkles")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(MeetingAskView.sparkle)
-                Text(title).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 48)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .overlay { Capsule().strokeBorder(MeetingAskView.siri, lineWidth: 1.2).opacity(0.8) }
-            .background { Capsule().fill(MeetingAskView.siri).blur(radius: 12).opacity(0.3) }
-            .contentShape(.capsule)
+            Image(systemName: "sparkles")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(MeetingAskView.sparkle)
+                .frame(width: 54, height: 54)
+                .glassEffect(.regular, in: .circle)
+                .overlay { Circle().strokeBorder(MeetingAskView.siri, lineWidth: 1.5).opacity(0.85) }
+                .background { Circle().fill(MeetingAskView.siri).blur(radius: 10).opacity(0.35) }
+                .contentShape(.circle)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 8)
+        .buttonStyle(Squeeze())
+        .accessibilityLabel("Ask your meetings")
+    }
+
+    private struct Squeeze: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? 0.9 : 1)
+                .animation(.spring(duration: 0.25), value: configuration.isPressed)
+        }
     }
 }
 

@@ -15,19 +15,19 @@ struct RecordingScreen: View {
                 HStack {
                     if meeting.busy {
                         Button { dismiss() } label: {
-                            Label("Hide", systemImage: "chevron.down")
+                            Image(systemName: "chevron.down")
                                 .font(.body.weight(.semibold))
-                                .padding(.horizontal, 4)
+                                .frame(width: 22, height: 22)
                         }
                         .buttonStyle(.glass)
-                        .controlSize(.large)
+                        .buttonBorderShape(.circle)
+                        .accessibilityLabel("Hide")
                     }
                     Spacer()
                     if meeting.isRecording {
                         Button("Cancel") { confirmCancel = true }
-                            .font(.body.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                             .buttonStyle(.glass)
-                            .controlSize(.large)
                     }
                 }
             }
@@ -50,6 +50,7 @@ struct RecordingScreen: View {
             case .saved, .idle: Spacer()
             }
         }
+        .background { Backdrop(paused: meeting.paused, recording: meeting.isRecording) }
     }
 
     // MARK: Recording
@@ -89,7 +90,7 @@ struct RecordingScreen: View {
                 .padding(.top, 10)
             }
             Waveform(meeting: meeting)
-                .frame(height: 44)
+                .frame(height: 56)
                 .padding(.top, 6)
 
             Captions(meeting: meeting)
@@ -199,56 +200,111 @@ struct RecordingScreen: View {
     }
 }
 
-/// The room's loudness over the last few seconds, fading in from the left. Drawn straight, ten times a
-/// second, with nothing animating in between.
-private struct Waveform: View {
-    let meeting: PhoneMeeting
+/// A soft red light from the top while it records (orange while paused), so the screen isn't a black page.
+/// Still: nothing moves.
+private struct Backdrop: View {
+    let paused: Bool
+    let recording: Bool
 
     var body: some View {
-        let levels = meeting.levels
-        let quiet = meeting.paused
-        Canvas { ctx, size in
-            let n = levels.count
-            guard n > 0 else { return }
-            let step = size.width / CGFloat(n)
-            let bar = max(2, step * 0.5)
-            for (i, l) in levels.enumerated() {
-                let h = max(bar, size.height * CGFloat(min(1, l * 1.1)))
-                let rect = CGRect(x: CGFloat(i) * step + (step - bar) / 2, y: (size.height - h) / 2, width: bar, height: h)
-                ctx.fill(Path(roundedRect: rect, cornerRadius: bar / 2),
-                         with: .color(quiet ? .orange.opacity(0.5) : .red.opacity(0.25 + 0.75 * Double(i) / Double(n))))
+        let tint: Color = paused ? .orange : .red
+        ZStack {
+            Color(.systemBackground)
+            if recording {
+                RadialGradient(colors: [tint.opacity(0.32), tint.opacity(0.08), .clear],
+                               center: .init(x: 0.5, y: -0.05), startRadius: 0, endRadius: 520)
+                LinearGradient(colors: [.clear, tint.opacity(0.10)], startPoint: .center, endPoint: .bottom)
             }
         }
-        .padding(.horizontal, 32)
-        .accessibilityHidden(true)
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.6), value: paused)
     }
 }
 
-/// What's been said, as captions: the newest at the bottom, the ones before it scrolling up and fading. Lines
-/// come from the transcriber in bunches every ten seconds or so; they're shown one at a time, so it reads
-/// like someone typing rather than a block dropping in.
+/// The room's loudness over the last few seconds, a bar every 50 ms, sliding left as it's heard, like
+/// Voice Memos. The mic hands over sound about ten times a second; drawn a fifth of a second behind, the bars
+/// can glide in between instead of jumping. Reads the mic straight on each frame, and only while recording.
+private struct Waveform: View {
+    let meeting: PhoneMeeting
+    private static let bars = 80
+    private static let delay = 4.0  // in bars
+
+    var body: some View {
+        Group {
+            if let recorder = meeting.recorder {
+                TimelineView(.animation(paused: meeting.paused)) { t in
+                    let now = t.date.timeIntervalSinceReferenceDate
+                    let m = recorder.meter(last: Self.bars + 8)
+                    let head = min(Double(m.total), Double(m.total) + (now - m.wall) * PhoneRecorder.meterRate - Self.delay)
+                    canvas(m.levels, total: m.total, head: head, quiet: meeting.paused)
+                }
+            } else {
+                canvas(meeting.levels, total: meeting.levels.count, head: Double(meeting.levels.count), quiet: false)
+            }
+        }
+        .padding(.horizontal, 24)
+        .accessibilityHidden(true)
+    }
+
+    /// `levels` are the newest slices, the last of them slice number `total - 1`; `head` is the one at the right edge.
+    private func canvas(_ levels: [Float], total: Int, head: Double, quiet: Bool) -> some View {
+        Canvas { ctx, size in
+            let step = size.width / CGFloat(Self.bars)
+            let bar = max(2, step * 0.55)
+            let first = total - levels.count
+            for (i, l) in levels.enumerated() {
+                let back = head - Double(first + i)  // how many bars from the right edge
+                guard back >= 0, back <= Double(Self.bars) else { continue }
+                let x = size.width - CGFloat(back) * step - bar
+                let h = max(bar, size.height * CGFloat(min(1, l * 1.1)))
+                let rect = CGRect(x: x, y: (size.height - h) / 2, width: bar, height: h)
+                let fade = 1 - back / Double(Self.bars)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: bar / 2),
+                         with: .color((quiet ? Color.orange : .red).opacity(quiet ? 0.5 : 0.15 + 0.85 * fade)))
+            }
+        }
+    }
+}
+
+/// What's been said, as captions: the newest at the bottom, the ones before it scrolling up and fading.
+/// Word by word when the phone has Apple's speech model for the language; otherwise the lines the pieces
+/// bring every ten seconds or so, shown one at a time.
 private struct Captions: View {
     let meeting: PhoneMeeting
     @State private var shown = 0
 
     var body: some View {
-        let lines = meeting.recent
-        let hidden = max(0, min(lines.count, meeting.heard - shown))
-        let visible = Array(lines.dropLast(hidden))
-        ScrollView {
+        let captions = meeting.captions
+        let lines: [String]
+        let live: String
+        // The live words once they come; until then (or without the speech model) the pieces' lines.
+        if captions.on, !(captions.done.isEmpty && captions.current.isEmpty) {
+            lines = captions.done
+            live = captions.current
+        } else {
+            let hidden = max(0, min(meeting.recent.count, meeting.heard - shown))
+            lines = Array(meeting.recent.dropLast(hidden))
+            live = ""
+        }
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if visible.isEmpty {
-                    Text(meeting.heard == 0 ? "What's said shows up here in a few seconds. You can lock the phone: it keeps listening." : "")
+                if lines.isEmpty, live.isEmpty {
+                    Text(meeting.heard == 0 ? "What's said shows up here as it's said. You can lock the phone: it keeps listening." : "")
                         .font(.title3)
                         .foregroundStyle(.tertiary)
                 } else {
-                    ForEach(Array(visible.enumerated()), id: \.offset) { i, line in
-                        let newest = i == visible.count - 1
+                    ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                        let newest = live.isEmpty && i == lines.count - 1
                         Text(line)
                             .font(.title3.weight(newest ? .medium : .regular))
                             .foregroundStyle(newest ? .primary : .secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .transition(.opacity)
+                    }
+                    if !live.isEmpty {
+                        Text(live)
+                            .font(.title3.weight(.medium))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -257,6 +313,7 @@ private struct Captions: View {
             .padding(.bottom, 8)
         }
         .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollIndicators(.hidden)
         .mask {
             LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)],

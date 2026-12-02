@@ -10,6 +10,8 @@ nonisolated struct RecordingAttributes: ActivityAttributes {
         var paused = false
         /// Stopped, and writing the notes: the step it's on.
         var writing: String?
+        /// The newest thing said, when the phone can follow the words live.
+        var line: String?
     }
 
     var title: String
