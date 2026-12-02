@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 
 /// Command mode (⌥⌥): rewrite the selected text, or with nothing selected, open an app or a site, or search.
 enum Commands {
@@ -65,7 +66,7 @@ enum Commands {
     """
 
     /// Dictation said in one language, pasted in the other (right ⇧⇧).
-    static func translate(_ text: String, to language: String, key: String) async throws -> String {
+    static func translate(_ text: String, to language: String) async throws -> String {
         let system = """
         Translate the user's text into \(language). Reply with the translation only: no quotes, no notes.
         - Keep the meaning, the tone and how formal it is. Write it the way a native speaker would, not word for word.
@@ -73,11 +74,11 @@ enum Commands {
         - Words already in \(language) stay as they are.
         """
         let messages = [["role": "system", "content": system], ["role": "user", "content": text]]
-        let out = try await Groq.chat(messages, key: key, model: Prefs.cleanupModel, maxTokens: text.count * 2 + 800, timeout: 15)
+        let out = try await ask(messages, maxTokens: text.count * 2 + 800, timeout: 15, what: "translate")
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func rewrite(_ text: String, instruction: String, key: String) async throws -> String {
+    static func rewrite(_ text: String, instruction: String) async throws -> String {
         let saved = UserCommands.promptLines()
         let system = saved.isEmpty ? rewritePrompt : rewritePrompt + """
 
@@ -88,8 +89,7 @@ enum Commands {
             ["role": "system", "content": system],
             ["role": "user", "content": "<text>\n\(text)\n</text>\n<instruction>\n\(instruction)\n</instruction>"],
         ]
-        var out = try await Groq.chat(messages, key: key, model: Prefs.cleanupModel,
-                                      maxTokens: text.count + 1200, timeout: 20)
+        var out = try await ask(messages, maxTokens: text.count + 1200, timeout: 20, what: "rewrite")
         out = out.replacingOccurrences(of: "<text>", with: "").replacingOccurrences(of: "</text>", with: "")
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -116,7 +116,16 @@ enum Commands {
     - Anything else: {"action": "none"}. That's writing something ("reply saying I'll be there", "write an email to Marco"), any other question ("what does this error mean", "summarise this"), and everything about what's on screen. An assistant that sees the screen handles those.
     """
 
-    static func parse(_ command: String, key: String) async throws -> Action {
+    /// Claude's answer has to fit this. Every field is always there, "" when it doesn't apply: with optional
+    /// fields Haiku's JSON came out broken ({"action": "open", "target": "YouTube', "}).
+    private static let actionSchema: [String: Any] = {
+        let fields = ["target", "kind", "site", "query", "domain", "name", "extra"]
+        var properties: [String: Any] = ["action": ["type": "string", "enum": ["open", "search", "custom", "none"]]]
+        for f in fields { properties[f] = ["type": "string"] }
+        return ["type": "object", "properties": properties, "required": ["action"] + fields, "additionalProperties": false]
+    }()
+
+    static func parse(_ command: String) async throws -> Action {
         let messages = [
             ["role": "system", "content": actionPrompt + UserSites.promptLine() + customLine()],
             ["role": "user", "content": "open you tube"],
@@ -125,20 +134,22 @@ enum Commands {
             ["role": "assistant", "content": #"{"action": "search", "site": "youtube", "query": "ricetta carbonara", "domain": "youtube.com"}"#],
             ["role": "user", "content": command],
         ]
-        let json = try await Groq.chat(messages, key: key, model: Prefs.cleanupModel, maxTokens: 400, timeout: 8, json: true)
+        let json = try await ask(messages, maxTokens: 400, timeout: 8, schema: actionSchema, what: "command")
         struct R: Decodable { let action: String; let name: String?; let extra: String?; let target: String?; let kind: String?; let site: String?; let query: String?; let domain: String? }
         guard let data = json.data(using: .utf8), let r = try? JSONDecoder().decode(R.self, from: data) else { return .none }
-        let domain = r.domain.flatMap { cleanDomain($0) }
+        // Missing and "" mean the same: Groq leaves fields out, Claude sends every one.
+        let given = { (s: String?) in s.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 } }
+        let domain = given(r.domain).flatMap { cleanDomain($0) }
         switch r.action {
         case "custom":
-            guard let n = r.name, UserCommands.find(n) != nil else { return .none }
-            return .custom(name: n, extra: r.extra ?? "")
+            guard let n = given(r.name), UserCommands.find(n) != nil else { return .none }
+            return .custom(name: n, extra: given(r.extra) ?? "")
         case "open":
-            guard let t = r.target?.trimmingCharacters(in: .whitespaces), !t.isEmpty else { return .none }
-            return .open(target: t, kind: r.kind ?? "app", domain: domain)
+            guard let t = given(r.target) else { return .none }
+            return .open(target: t, kind: given(r.kind) ?? "app", domain: domain)
         case "search":
-            guard let q = r.query?.trimmingCharacters(in: .whitespaces), !q.isEmpty else { return .none }
-            return .search(site: (r.site ?? "google").lowercased(), query: q, domain: domain)
+            guard let q = given(r.query) else { return .none }
+            return .search(site: (given(r.site) ?? "google").lowercased(), query: q, domain: domain)
         default:
             return .none
         }
@@ -413,12 +424,66 @@ extension Commands {
     - Use only what they said. Don't invent facts, names or numbers.
     """
 
-    static func write(instruction: String, said: String, key: String) async throws -> String {
+    static func write(instruction: String, said: String) async throws -> String {
         let messages = [
             ["role": "system", "content": writePrompt],
             ["role": "user", "content": "<instruction>\n\(instruction)\n</instruction>\n<said>\n\(said.isEmpty ? "(nothing more)" : said)\n</said>"],
         ]
-        let out = try await Groq.chat(messages, key: key, model: Prefs.cleanupModel, maxTokens: 2000, timeout: 20)
+        let out = try await ask(messages, maxTokens: 2000, timeout: 20, what: "write")
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// MARK: Which model answers
+
+extension Commands {
+    private static let log = Logger(subsystem: AppInfo.bundleID, category: "commands")
+
+    /// Groq, when there's a key and its free limit isn't used up.
+    private static var groqKey: String? {
+        guard let key = Keychain.groqKey, GroqLimits.restingUntil(Prefs.cleanupModel) == nil else { return nil }
+        return key
+    }
+    /// Claude, unless only this Mac may be used. It costs a little per request, so it's the second choice.
+    private static var claudeKey: String? { Prefs.localOnly ? nil : Keychain.claudeKey }
+
+    /// Why commands and translating can't run right now ("needs a Groq or Claude key"), or nil when they can.
+    /// Nothing on this Mac does them, so this is said before the talking rather than after.
+    static var unavailable: String? {
+        if groqKey != nil || claudeKey != nil { return nil }
+        if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) {
+            return GroqError.resting(until: until).message + (Keychain.claudeKey == nil ? ". A Claude key in Settings would take over." : "")
+        }
+        return "needs a Groq or Claude key"
+    }
+
+    /// Groq first, being free and quick; Claude when there's no Groq key, its limit is used up, or it fails.
+    /// `schema` asks for JSON: Groq's JSON mode, Claude's structured output.
+    static func ask(_ messages: [[String: String]], maxTokens: Int, timeout: TimeInterval,
+                    schema: [String: Any]? = nil, what: String) async throws -> String {
+        let claude = claudeKey
+        if let key = groqKey {
+            do {
+                return try await Groq.chat(messages, key: key, model: Prefs.cleanupModel, maxTokens: maxTokens,
+                                           timeout: timeout, json: schema != nil)
+            } catch {
+                if Task.isCancelled || claude == nil { throw error }
+                log.error("groq \(what, privacy: .public) failed, asking Claude: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        guard let key = claude else {
+            if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) { throw GroqError.resting(until: until) }
+            throw Claude.Failure(message: "This needs a Groq or Claude key")
+        }
+        // Claude takes one message here: the system prompt, with any example turns added to it, and the last turn.
+        var system = messages.first { $0["role"] == "system" }?["content"] ?? ""
+        let turns = messages.filter { $0["role"] != "system" }
+        let examples = stride(from: 0, to: turns.count - 2, by: 2).map {
+            "<example>\n<said>\(turns[$0]["content"] ?? "")</said>\n<reply>\(turns[$0 + 1]["content"] ?? "")</reply>\n</example>"
+        }
+        if !examples.isEmpty { system += "\n\nExamples:\n" + examples.joined(separator: "\n") }
+        return try await Claude.send(turns.last?["content"] ?? "", system: system, key: key, model: Claude.fastModel,
+                                     effort: "low", thinking: false, schema: schema, maxTokens: maxTokens,
+                                     timeout: max(timeout, 20), what: what)
     }
 }

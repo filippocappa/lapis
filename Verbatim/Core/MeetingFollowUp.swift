@@ -51,7 +51,7 @@ enum MeetingFollowUp {
             text = try await Claude.send(prompt, system: system, key: key, effort: "low", maxTokens: 2000, what: "follow-up")
         } else if let key = Keychain.groqKey, !Prefs.localOnly {
             text = try await Groq.chat([["role": "system", "content": system], ["role": "user", "content": prompt]],
-                                       key: key, model: Prefs.cleanupModel, maxTokens: 2000, timeout: 60)
+                                       key: key, model: Prefs.recapModel, maxTokens: 2000, timeout: 60)
         } else {
             throw Failure(errorDescription: "Writing the email needs a Claude or Groq key, and “Only this Mac” off.")
         }

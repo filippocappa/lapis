@@ -12,6 +12,7 @@ enum Prefs {
     enum Key {
         static let cleanupStyle = "cleanupStyle"        // CleanupStyle raw value
         static let cleanupModel = "cleanupModel"
+        static let recapModel = "recapModel"            // the Groq model for recaps, follow-ups, tone examples
         static let language = "language"                // "auto", "en", "it"
         static let offlineLanguage = "offlineLanguage"  // "en", "it"
         static let learnFromCorrections = "learnFromCorrections"
@@ -40,6 +41,9 @@ enum Prefs {
     }
 
     static let defaultCleanupModel = "qwen/qwen3.8-27b"
+    /// A different model from cleanup on purpose: Groq's free plan counts requests per model (100 a day from
+    /// 14 Dec 2026), so recaps don't eat into dictation's allowance. Bigger, and recaps aren't in a hurry.
+    static let defaultRecapModel = "openai/gpt-oss-120b"
 
     static var keepOnClipboard: Bool { UserDefaults.standard.bool(forKey: Key.keepOnClipboard) }
 
@@ -48,6 +52,7 @@ enum Prefs {
         UserDefaults.standard.register(defaults: [
             Key.cleanupStyle: CleanupStyle.clean.rawValue,
             Key.cleanupModel: defaultCleanupModel,
+            Key.recapModel: defaultRecapModel,
             Key.language: "auto",
             Key.offlineLanguage: preferredItalian ? "it" : "en",
             Key.learnFromCorrections: true,
@@ -79,6 +84,11 @@ enum Prefs {
     static var cleanupModel: String {
         let m = d.string(forKey: Key.cleanupModel)?.trimmingCharacters(in: .whitespaces) ?? ""
         return m.isEmpty ? defaultCleanupModel : m
+    }
+    /// The Groq model for the slow, longer work: meeting recaps, follow-up emails, tone examples.
+    static var recapModel: String {
+        let m = d.string(forKey: Key.recapModel)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return m.isEmpty ? defaultRecapModel : m
     }
     static var language: String { d.string(forKey: Key.language) ?? "auto" }
     static var offlineLanguage: String { d.string(forKey: Key.offlineLanguage) ?? "en" }

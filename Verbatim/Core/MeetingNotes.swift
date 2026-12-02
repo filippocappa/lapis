@@ -122,6 +122,8 @@ final class MeetingNotes {
         write(recap: nil)
         if LocalModels.shared.state(.parakeet) == .ready {
             Task { [names] in await LocalSpeech.shared.listen(for: names) }
+        } else {
+            MeetingBrief.suggestParakeet()
         }
     }
 
@@ -168,7 +170,7 @@ final class MeetingNotes {
                 log.error("meeting piece failed on Parakeet: \(error.localizedDescription, privacy: .public)")
             }
         }
-        if text == nil, let key = Keychain.groqKey, !(Prefs.localOnly && local != nil) {
+        if text == nil, let key = Keychain.groqKey, !(Prefs.localOnly && local != nil), !GroqLimits.speechResting {
             let up = Groq.upload(audio)
             // On a piece that's nearly silent, Whisper reads the prompt back, so only send it when there's real talk.
             var words: [String] = []
@@ -396,9 +398,11 @@ final class MeetingNotes {
         let named = plainTranscript()
         let key = Keychain.groqKey
         var failure: Error?
+        // What the fallbacks start from: the transcript, or less of it when Groq got part of the way.
+        var source = named
         if let key, !(Prefs.localOnly && LocalText.isAvailable) {
             do {
-                write(recap: try await chatRecap(named, key: key, model: Prefs.cleanupModel))
+                write(recap: try await chatRecap(named, key: key, model: Prefs.recapModel, salvage: { source = $0 }))
                 return true
             } catch {
                 log.error("recap failed on Groq: \(error.localizedDescription, privacy: .public)")
@@ -408,7 +412,7 @@ final class MeetingNotes {
         if LocalText.usesServer, let url = LocalServer.url {
             do {
                 let started = Date()
-                write(recap: try await chatRecap(named, key: LocalServer.key, model: LocalServer.model, server: url))
+                write(recap: try await chatRecap(source, key: LocalServer.key, model: LocalServer.model, server: url))
                 log.notice("recap on your own model in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
                 return true
             } catch {
@@ -420,7 +424,7 @@ final class MeetingNotes {
             do {
                 let started = Date()
                 let people = paragraphs.reduce(into: [String]()) { if !$0.contains($1.label) { $0.append($1.label) } }
-                write(recap: try await MacModel.recap(named, people: people))
+                write(recap: try await MacModel.recap(source, people: people))
                 log.notice("recap on this Mac in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
                 return true
             } catch {
@@ -468,7 +472,10 @@ final class MeetingNotes {
     /// The recap from Groq, or from your own model when `server` is set. Long calls are summarised in parts
     /// first. On Groq the parts are big and a minute apart, for its per-minute token cap; your own model has no
     /// cap but often a small window (a few thousand tokens in Ollama unless told otherwise), so its parts are small.
-    private func chatRecap(_ transcript: String, key: String, model: String, server: URL? = nil) async throws -> String {
+    /// `salvage` gets what's done so far after each part (notes on the parts done, then the rest of the transcript
+    /// as it is), so when Groq stops halfway (its free limit, from 14 Dec 2026) the fallback doesn't start over.
+    private func chatRecap(_ transcript: String, key: String, model: String, server: URL? = nil,
+                           salvage: (String) -> Void = { _ in }) async throws -> String {
         let size = server == nil ? 14_000 : 6_000
         let pause: Duration = server == nil ? .seconds(62) : .zero
         let timeout: TimeInterval = server == nil ? 60 : 180
@@ -489,6 +496,9 @@ final class MeetingNotes {
                     ["role": "system", "content": "You take notes on part of a meeting transcript. Write dense bullet points of everything discussed, decided and assigned, with who said it. Start each bullet with the time of the line it comes from, as written in the transcript, like [12:34]. Same language as the transcript. No preamble."],
                     ["role": "user", "content": p],
                 ], key: key, model: model, maxTokens: 1500, timeout: timeout, server: server))
+                let rest = parts.dropFirst(i + 1).joined()
+                salvage(notes.enumerated().map { "Notes on part \($0.offset + 1):\n\($0.element)" }.joined(separator: "\n\n")
+                        + (rest.isEmpty ? "" : "\n\nThe rest of the transcript:\n" + rest))
             }
             source = notes.enumerated().map { "Part \($0.offset + 1):\n\($0.element)" }.joined(separator: "\n\n")
             try await Task.sleep(for: pause)

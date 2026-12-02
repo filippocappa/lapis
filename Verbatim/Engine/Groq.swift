@@ -7,6 +7,13 @@ nonisolated struct GroqError: LocalizedError {
     let status: Int
     var errorDescription: String? { message }
     var isAuth: Bool { status == 401 || status == 403 }
+    /// Turned away for going over a free-plan limit, now or earlier and still waiting it out.
+    var isLimit: Bool { status == 429 }
+
+    /// Not sent: Groq turned this model away a moment ago and the wait isn't over.
+    static func resting(until: Date) -> GroqError {
+        GroqError(message: "Groq's free limit is used up until \(until.formatted(date: .omitted, time: .shortened))", status: 429)
+    }
 }
 
 /// A dictionary word as the speech and cleanup models see it.
@@ -24,6 +31,8 @@ nonisolated enum CleanupStyle: String, CaseIterable, Identifiable, Sendable {
 nonisolated enum Groq {
     static let base = URL(string: "https://api.groq.com/openai/v1")!
     static let speechModel = "whisper-large-v3-turbo"
+    /// The Whisper model asked for: a hidden `speechModel` default can swap it.
+    static var speechModelInUse: String { UserDefaults.standard.string(forKey: "speechModel") ?? speechModel }
 
     /// One shared session so the TLS connection stays warm between dictations.
     static var session: URLSession { current.withLock { $0 } }
@@ -117,7 +126,10 @@ nonisolated enum Groq {
         func field(_ name: String, _ value: String) {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
-        field("model", UserDefaults.standard.string(forKey: "speechModel") ?? speechModel)
+        let model = speechModelInUse
+        // Turned away a moment ago: asking again only adds a refusal (and on the free plan the wait can be minutes).
+        if let until = GroqLimits.restingUntil(model) { throw GroqError.resting(until: until) }
+        field("model", model)
         field("response_format", "verbose_json")
         field("temperature", "0")
         if let language, language != "auto" { field("language", language) }
@@ -135,6 +147,7 @@ nonisolated enum Groq {
         let (data, resp) = try await send(timeout) { [req, body] s in try await s.upload(for: req, from: body) }
         GroqLimits.record(.speech, resp, data: data)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 429 { GroqLimits.rest(model, seconds: retryAfter(data, resp)) }
         guard code == 200 else {
             throw GroqError(message: errorMessage(data) ?? "Transcription failed (\(code))", status: code)
         }
@@ -160,6 +173,14 @@ nonisolated enum Groq {
             do { return .success(try await transcribe(wav: wav, key: key, prompt: whisperPrompt(words: words, language: primer),
                                                       language: "auto", filename: filename, timeout: timeout)) }
             catch { return .failure(error) }
+        }
+        // Two requests a clip halves what's left of the free plan (100 a day from 14 Dec 2026). With little left,
+        // only the plain run: it's the one picked nearly every time, and its worst case (a mixed sentence comes
+        // back all English) is milder than the primer's (plain English comes back Italian). The demo (no grace)
+        // always compares both.
+        if grace != nil, !GroqLimits.roomForTwo(.speech) {
+            let plain = try await run("plain").get()
+            return (plain, nil, plain)
         }
         var primedResult: Result<Transcript, Error>?, plainResult: Result<Transcript, Error>?
         await withTaskGroup(of: (primed: Bool, result: Result<Transcript, Error>)?.self) { group in
@@ -271,6 +292,7 @@ nonisolated enum Groq {
         payload[server == nil ? "max_completion_tokens" : "max_tokens"] = maxTokens
         if json { payload["response_format"] = ["type": "json_object"] }
         if let server { return try await localChat(payload, key: key, server: server, timeout: timeout) }
+        if let until = GroqLimits.restingUntil(model) { throw GroqError.resting(until: until) }
         if model.hasPrefix("openai/gpt-oss") {
             payload["reasoning_effort"] = "low"
             payload["include_reasoning"] = false
@@ -294,6 +316,7 @@ nonisolated enum Groq {
             code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         }
         GroqLimits.record(.cleanup, resp, data: data)
+        if code == 429 { GroqLimits.rest(model, seconds: retryAfter(data, resp)) }
         guard code == 200 else {
             throw GroqError(message: errorMessage(data) ?? "Groq said \(code)", status: code)
         }
@@ -327,12 +350,11 @@ nonisolated enum Groq {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Seconds Groq asks us to wait, from the Retry-After header or "try again in 1.02s" / "in 874ms".
-    private static func retryAfter(_ data: Data, _ resp: URLResponse) -> Double? {
+    /// Seconds Groq asks us to wait, from the Retry-After header or "try again in 1.02s" / "in 874ms" / "in 7m12.5s".
+    static func retryAfter(_ data: Data, _ resp: URLResponse) -> Double? {
         if let h = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "retry-after"), let s = Double(h) { return s }
-        guard let msg = errorMessage(data),
-              let m = msg.firstMatch(of: /try again in ([0-9.]+)(ms|s)/), let n = Double(m.1) else { return nil }
-        return m.2 == "ms" ? n / 1000 : n
+        guard let msg = errorMessage(data), let m = msg.firstMatch(of: /try again in ([0-9.hms]+)/) else { return nil }
+        return GroqLimits.seconds(String(m.1))
     }
 
     private static func errorMessage(_ data: Data) -> String? {
@@ -442,7 +464,7 @@ nonisolated enum GroqLimits {
         var fullAt: Date
         var checked: Date
 
-        /// Groq's daily allowance refills steadily: one request every 24 h ÷ limit (86 s for 1,000).
+        /// Groq's daily allowance refills steadily: one request every 24 h ÷ limit (about 14 min for 100).
         var refillSeconds: Double { 86_400 / Double(max(limit, 1)) }
 
         /// The count now, assuming nothing was used since it was checked.
@@ -461,6 +483,37 @@ nonisolated enum GroqLimits {
         let d = UserDefaults.standard
         guard let date = d.object(forKey: "groqRefusedAt") as? Date, let msg = d.string(forKey: "groqRefusedWhy") else { return nil }
         return (date, msg)
+    }
+
+    // MARK: Resting
+
+    /// After a 429, nothing more goes to that model until Groq's wait is over: every caller falls back to this Mac
+    /// straight away instead of sending a request that's sure to be refused (and waiting for the refusal).
+    /// Per model, since the free plan's limits are per model.
+    static func rest(_ model: String, seconds: Double?) {
+        // No wait given: a minute, then try again. Never more than six hours, in case the number is odd.
+        let wait = min(max(seconds ?? 60, 5), 6 * 3600)
+        UserDefaults.standard.set(Date().addingTimeInterval(wait), forKey: "groqRest." + model)
+    }
+
+    /// When the model may be asked again, while it's resting.
+    static func restingUntil(_ model: String) -> Date? {
+        #if DEBUG
+        // `-fakeGroq429 YES`: every model rests for the next ten minutes, to try the fallbacks.
+        if UserDefaults.standard.bool(forKey: "fakeGroq429") { return Date().addingTimeInterval(600) }
+        #endif
+        guard let until = UserDefaults.standard.object(forKey: "groqRest." + model) as? Date, until > Date() else { return nil }
+        return until
+    }
+
+    /// Whisper is resting: dictation goes straight to this Mac.
+    static var speechResting: Bool { restingUntil(Groq.speechModelInUse) != nil }
+
+    /// Enough of the daily allowance left to send a clip twice (English and Italian mode). Unknown counts as yes:
+    /// the first answer brings the numbers.
+    static func roomForTwo(_ kind: Kind) -> Bool {
+        guard let u = load(kind) else { return true }
+        return u.limit > 100 && u.left >= 40
     }
 
     static func record(_ kind: Kind, _ resp: URLResponse?, data: Data? = nil) {

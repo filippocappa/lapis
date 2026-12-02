@@ -94,8 +94,7 @@ enum MeetingBrief {
     }
 
     private static func post(_ u: MeetingCalendar.Upcoming, last: MeetingFile, text: String) {
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
             guard ok else { return }
             let content = UNMutableNotificationContent()
             let minutes = max(1, Int((u.start.timeIntervalSinceNow / 60).rounded()))
@@ -103,17 +102,42 @@ enum MeetingBrief {
             content.subtitle = "Last time: \(last.title), \(last.started.formatted(.dateTime.day().month(.abbreviated)))"
             content.body = text
             content.userInfo = ["note": last.url.path]
-            center.add(UNNotificationRequest(identifier: "brief " + u.id, content: content, trigger: nil))
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "brief " + u.id, content: content, trigger: nil))
         }
         log.notice("brief before a meeting: from a note of \(last.started.formatted(date: .numeric, time: .omitted), privacy: .public)")
     }
 
-    /// Clicking the notification opens the notes it's about.
+    /// Once ever: notes started without Parakeet send every piece of the meeting to Groq, and from 14 Dec 2026 the
+    /// free plan allows 2 hours of audio a day and 30 minutes an hour, so one long call uses up the day's dictation
+    /// too. Clicking the notification downloads Parakeet.
+    static func suggestParakeet() {
+        let key = "suggestedParakeet"
+        guard LocalModels.shared.state(.parakeet) == .none, Keychain.groqKey != nil,
+              !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        let size = LocalModel.parakeet.size, model = LocalModel.parakeet.rawValue
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
+            guard ok else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Keep meetings on this Mac"
+            content.body = "These notes go to Groq, whose free plan allows 2 hours of audio a day. Click to download Parakeet (\(size)): it transcribes meetings here, better and for free."
+            content.userInfo = ["download": model]
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "suggest parakeet", content: content, trigger: nil))
+        }
+        log.notice("suggested downloading Parakeet")
+    }
+
+    /// Clicking the notification opens the notes it's about (or downloads the model it suggests).
     private final class Opener: NSObject, UNUserNotificationCenterDelegate {
         static let shared = Opener()
 
         func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-            guard let path = response.notification.request.content.userInfo["note"] as? String else { return }
+            let info = response.notification.request.content.userInfo
+            if let raw = info["download"] as? String {
+                await MainActor.run { if let m = LocalModel(rawValue: raw) { LocalModels.shared.download(m) } }
+                return
+            }
+            guard let path = info["note"] as? String else { return }
             await MainActor.run { MeetingLink.open(URL(fileURLWithPath: path)) }
         }
 

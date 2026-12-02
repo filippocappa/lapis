@@ -6,6 +6,8 @@ import os
 /// "Person 2"… are. It only returns those, so an hour costs about $0.10.
 enum Claude {
     static let model = "claude-opus-5-5"
+    /// For quick jobs when Groq can't: commands, translating. About $0.0002 each.
+    static let fastModel = "claude-haiku-5-5"
     private static let url = URL(string: "https://api.anthropic.com/v1/messages")!
     private static let log = Logger(subsystem: AppInfo.bundleID, category: "meetings")
 
@@ -104,8 +106,10 @@ enum Claude {
     }
 
     /// One request; returns the text of the answer (JSON when there's a `schema`).
-    static func send(_ prompt: String, system: String? = nil, images: [Data] = [], key: String, effort: String,
-                     schema: [String: Any]? = nil, maxTokens: Int, timeout: TimeInterval = 180, what: String) async throws -> String {
+    /// `thinking: false` answers straight away; Haiku accepts it at effort high or below, Opus 5.5 doesn't.
+    static func send(_ prompt: String, system: String? = nil, images: [Data] = [], key: String, model: String = model,
+                     effort: String, thinking: Bool = true, schema: [String: Any]? = nil, maxTokens: Int,
+                     timeout: TimeInterval = 180, what: String) async throws -> String {
         var output: [String: Any] = ["effort": effort]
         if let schema { output["format"] = ["type": "json_schema", "schema": schema] }
         var body: [String: Any] = [
@@ -117,6 +121,7 @@ enum Claude {
             } + [["type": "text", "text": prompt]]]],
         ]
         if let system { body["system"] = system }
+        if !thinking { body["thinking"] = ["type": "disabled"] }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

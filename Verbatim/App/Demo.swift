@@ -418,7 +418,7 @@ enum Demo {
             Task {
                 for t in text.components(separatedBy: "|") {
                     let target = Groq.italianShare(t) >= 0.5 ? "English" : "Italian"
-                    let out = (try? await Commands.translate(t, to: target, key: Keychain.groqKey ?? "")) ?? "(failed)"
+                    let out = (try? await Commands.translate(t, to: target)) ?? "(failed)"
                     print("IN ", t)
                     print("OUT", target, "·", out.replacingOccurrences(of: "\n", with: "⏎"))
                 }
@@ -528,7 +528,8 @@ enum Demo {
                                "delete all my files", "play Bohemian Rhapsody on Spotify", "vai su reddit", "open Linear"]
                 for p in phrases where !d.bool(forKey: "onlyRewrite") {
                     let start = Date()
-                    let a = (try? await Commands.parse(p, key: key)) ?? .none
+                    var a = Commands.Action.none
+                    do { a = try await Commands.parse(p) } catch { print("ERROR", p, error) }
                     var what = "\(a)"
                     switch a {
                     case let .open(target, kind, domain):
@@ -566,18 +567,18 @@ enum Demo {
                     let text = "We moved the launch to Thursday because the payment flow still has a bug. Marco is fixing it today. Design is done and copy is final. We still need the App Store screenshots."
                     for name in ["bullets", "tldr"] {
                         let c = mine.first { $0.name == name }!
-                        let r = (try? await Commands.rewrite(text, instruction: c.instruction, key: key)) ?? "ERROR"
+                        let r = (try? await Commands.rewrite(text, instruction: c.instruction)) ?? "ERROR"
                         print("rewrite [\(name)]:", r.replacingOccurrences(of: "\n", with: " ⏎ "))
                     }
                     let su = mine.first { $0.name == "standup" }!
-                    let w = (try? await Commands.write(instruction: su.instruction, said: "finished the login page, working on stats, nothing blocked", key: key)) ?? "ERROR"
+                    let w = (try? await Commands.write(instruction: su.instruction, said: "finished the login page, working on stats, nothing blocked")) ?? "ERROR"
                     print("write [standup]:", w.replacingOccurrences(of: "\n", with: " ⏎ "))
                     exit(0)
                 }
                 let sample = "hey so i was thinking we could maybe move the meeting to thursday if that works for everyone, let me know"
                 for i in ["make it shorter", "more formal", "translate to Italian", "make it a list", "fix the grammar"] {
                     let r: String
-                    do { r = try await Commands.rewrite(sample, instruction: i, key: key) } catch { r = "ERROR \(error)" }
+                    do { r = try await Commands.rewrite(sample, instruction: i) } catch { r = "ERROR \(error)" }
                     print("rewrite [\(i)]:", r.replacingOccurrences(of: "\n", with: " ⏎ "))
                 }
                 exit(0)

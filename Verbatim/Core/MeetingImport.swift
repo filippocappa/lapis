@@ -47,6 +47,14 @@ final class MeetingImport {
         }
     }
 
+    /// Without Parakeet the pieces go to Groq, which takes 10 requests a minute on the free plan from 14 Dec 2026
+    /// (20 before). A call sends one every 25 s; a recording would send them back to back, so they're spaced:
+    /// 7 s a piece keeps under 9 a minute, with room for the odd piece Whisper is asked twice.
+    private static var groqPaced: Bool {
+        LocalModels.shared.state(.parakeet) != .ready && Keychain.groqKey != nil && !Prefs.localOnly
+    }
+    private static let groqPace: Duration = .seconds(7)
+
     func cancel() {
         queue = []
         job?.cancel()
@@ -72,8 +80,7 @@ final class MeetingImport {
         file = notes.file
         log.notice("transcribing a recording: \(Int(seconds)) s")
 
-        // Groq takes 20 requests a minute; a call sends one every 25 s, this would send them back to back.
-        let paced = LocalModels.shared.state(.parakeet) != .ready && Keychain.groqKey != nil && !Prefs.localOnly
+        let paced = Self.groqPaced
         let audio = CallAudio()
         let piece = 25 * Int(rate)
         for start in stride(from: 0, to: samples.count, by: piece) {
@@ -83,7 +90,7 @@ final class MeetingImport {
             let p = Array(samples[start..<min(start + piece, samples.count)])
             audio.append(p)
             await notes.transcribe(p, at: Double(start) / rate, them: true)
-            if paced { try? await Task.sleep(until: began + .seconds(3.2)) }
+            if paced, !GroqLimits.speechResting { try? await Task.sleep(until: began + Self.groqPace) }
         }
         status = "Telling voices apart"
         if let f = audio.close() { await notes.tellVoicesApart(f) }
@@ -154,7 +161,7 @@ final class MeetingImport {
             notes.load(old)
         } else {
             log.notice("improving a meeting from a recording: \(samples.count / Int(rate)) s, \(names.count) names kept")
-            let paced = LocalModels.shared.state(.parakeet) != .ready && Keychain.groqKey != nil && !Prefs.localOnly
+            let paced = Self.groqPaced
             let audio = CallAudio()
             let piece = 25 * Int(rate)
             for start in stride(from: 0, to: samples.count, by: piece) {
@@ -164,7 +171,7 @@ final class MeetingImport {
                 let p = Array(samples[start..<min(start + piece, samples.count)])
                 audio.append(p)
                 await notes.transcribe(p, at: Double(start) / rate, them: true)
-                if paced { try? await Task.sleep(until: began + .seconds(3.2)) }
+                if paced, !GroqLimits.speechResting { try? await Task.sleep(until: began + Self.groqPace) }
             }
             status = "Telling voices apart"
             if let f = audio.close() { await notes.tellVoicesApart(f) }

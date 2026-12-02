@@ -242,7 +242,7 @@ enum ToneExamples {
         """
         let list = apps.map { "- id: \($0.id), name: \($0.name)" }.joined(separator: "\n")
         let json = try await Groq.chat([["role": "system", "content": system], ["role": "user", "content": "Apps:\n" + list]],
-                                       key: key, model: Prefs.cleanupModel, maxTokens: 400 * apps.count + 400,
+                                       key: key, model: Prefs.recapModel, maxTokens: 400 * apps.count + 400,
                                        timeout: 30, json: true)
         struct R: Decodable { let apps: [[String: String]] }
         guard let data = json.data(using: .utf8) else { return [:] }

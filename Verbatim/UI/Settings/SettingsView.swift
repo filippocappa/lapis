@@ -264,6 +264,7 @@ private struct SpeechSettings: View {
     @AppStorage(Prefs.Key.offlineLanguage) private var offlineLanguage = "en"
     @AppStorage(Prefs.Key.microphone) private var microphone = Microphone.automatic
     @AppStorage(Prefs.Key.cleanupModel) private var model = Prefs.defaultCleanupModel
+    @AppStorage(Prefs.Key.recapModel) private var recapModel = Prefs.defaultRecapModel
     @AppStorage(Prefs.Key.speechEngine) private var engine = "groq"
     @AppStorage(Prefs.Key.liveWords) private var liveWords = false
     @AppStorage(Prefs.Key.localText) private var localText = LocalText.Kind.apple.rawValue
@@ -375,6 +376,12 @@ private struct SpeechSettings: View {
             SettingsGroup(title: "Advanced") {
                 SettingsRow(symbol: "cpu", title: "Cleanup model", detail: "The Groq model that tidies up and rewrites.") {
                     TextField("", text: $model, prompt: Text(Prefs.defaultCleanupModel))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                }
+                SettingsRow(symbol: "doc.text", title: "Recap model",
+                            detail: "Meeting recaps and follow-up emails. A different model from cleanup gets its own free allowance.") {
+                    TextField("", text: $recapModel, prompt: Text(Prefs.defaultRecapModel))
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 200)
                 }
@@ -523,9 +530,13 @@ private struct GroqUsageGroup: View {
     var body: some View {
         SettingsGroup(title: "Today on Groq's free plan", footer: footer) {
             UsageRow(symbol: "waveform", title: "Transcriptions",
-                     detail: "Two per dictation in English and Italian mode, plus one per early part.", usage: speech)
+                     detail: "One per dictation (two in English and Italian mode while plenty are left), plus one per early part.", usage: speech)
             UsageRow(symbol: "sparkles", title: "Cleanups and commands",
                      detail: "One per dictation over three words, one or two per command.", usage: cleanup)
+            ForEach(resting, id: \.model) { r in
+                SettingsRow(symbol: "pause.circle", title: "\(r.model) is resting until \(r.until.formatted(date: .omitted, time: .shortened))",
+                            detail: "Groq turned it away for going over a limit. Until then this Mac does its work.") { EmptyView() }
+            }
             if let refusal = GroqLimits.lastRefusal, refusal.date.timeIntervalSinceNow > -86_400 {
                 SettingsRow(symbol: "exclamationmark.triangle", title: "Last turned away \(refusal.date.formatted(.relative(presentation: .named)))",
                             detail: refusal.message.components(separatedBy: ". Need more").first) { EmptyView() }
@@ -543,8 +554,15 @@ private struct GroqUsageGroup: View {
         }
     }
 
+    /// Models Groq turned away that are still waiting it out.
+    private var resting: [(model: String, until: Date)] {
+        [Groq.speechModelInUse, Prefs.cleanupModel, Prefs.recapModel].reduce(into: []) { out, m in
+            if !out.contains(where: { $0.model == m }), let until = GroqLimits.restingUntil(m) { out.append((m, until)) }
+        }
+    }
+
     private var footer: String {
-        "It isn't a reset at midnight: each one you use comes back on its own, spread over 24 hours. There's also a limit per minute (about 8 dictations in the same minute) and on audio per hour, which Groq doesn't report. When a limit is hit, speech and cleanup move to this Mac."
+        "Counted per model, and it isn't a reset at midnight: each one you use comes back on its own, spread over 24 hours. There are also limits per minute (10 requests) and on audio (30 minutes an hour, 2 hours a day), which Groq doesn't report. When a limit is hit, that model rests until Groq says, and this Mac does its work."
     }
 
     private func check() async {

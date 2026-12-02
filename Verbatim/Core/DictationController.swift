@@ -239,9 +239,10 @@ final class DictationController {
 
     func begin(command isCommand: Bool = false, translate: Bool = false) {
         guard !isPaused, !phase.isBusy else { return }
-        if isCommand || translate, Keychain.groqKey == nil || !connectivity.isOnline {
+        // Nothing on this Mac does these (Groq, else Claude), so say so now rather than after the talking.
+        if isCommand || translate, let why = connectivity.isOnline ? Commands.unavailable : "needs the internet" {
             let what = isCommand ? "Commands" : "Translating"
-            show(.notice(.failed(Keychain.groqKey == nil ? "\(what) needs a Groq key" : "\(what) needs the internet")))
+            show(.notice(.failed(why.hasPrefix("needs") ? "\(what) \(why)" : why)))
             return
         }
         guard AXIsProcessTrusted() else { show(.notice(.needsAccessibility)); return }
@@ -303,7 +304,7 @@ final class DictationController {
             // Unloaded after 10 minutes without dictating.
             Task { try? await LocalSpeech.shared.warm(local) }
         }
-        if let key = Keychain.groqKey, connectivity.isOnline, !(Prefs.localOnly && local != nil) {
+        if let key = Keychain.groqKey, connectivity.isOnline, !(Prefs.localOnly && local != nil), !GroqLimits.speechResting {
             Groq.prewarm(key: key)
             if !isCommand {
                 partWatcher = Task { [weak self] in
@@ -497,10 +498,10 @@ final class DictationController {
             }
             // "new line", "bullet", "comma"…: Groq already did them, so only a safety net after it.
             text = formatted ? SpokenFormat.safetyNet(text) : SpokenFormat.apply(text)
-            if translating, let key {
+            if translating {
                 let target = Groq.italianShare(text) >= 0.5 ? "English" : "Italian"
                 do {
-                    let translated = try await Commands.translate(text, to: target, key: key)
+                    let translated = try await Commands.translate(text, to: target)
                     guard !translated.isEmpty else { show(.notice(.failed("Got nothing back, try again"))); return }
                     text = translated
                     translatedTo = target
@@ -558,6 +559,7 @@ final class DictationController {
     private func clean(_ raw: String, speech engine: String, key: String?, style: CleanupStyle, tone: Tone,
                        entries: [VocabEntry], app: NSRunningApplication?) async -> (text: String, formatted: Bool)? {
         let groqAllowed = connectivity.isOnline && !(Prefs.localOnly && LocalModels.shared.active != nil)
+            && GroqLimits.restingUntil(Prefs.cleanupModel) == nil
         if groqAllowed, let key {
             let model = Prefs.cleanupModel, hints = entries.map(\.hint), appName = app?.localizedName
             let groq: @Sendable () async throws -> (text: String, formatted: Bool)? = {
@@ -591,7 +593,8 @@ final class DictationController {
                             sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = []) async -> (Groq.Transcript, String)? {
         let key = Keychain.groqKey
         let local = LocalModels.shared.active
-        let useCloud = key != nil && connectivity.isOnline && !(Prefs.localOnly && local != nil)
+        // Resting: Groq turned Whisper away a moment ago (the free plan's limits), so the Mac does it, no race.
+        let useCloud = key != nil && connectivity.isOnline && !(Prefs.localOnly && local != nil) && !GroqLimits.speechResting
 
         #if DEBUG
         DebugAudio.save(samples)
@@ -709,7 +712,6 @@ final class DictationController {
 
     private func runCommand(samples: [Float], selection: String?, field: FocusedField?, app: NSRunningApplication?) async {
         defer { if !phase.isBusy { command = nil } }
-        guard let key = Keychain.groqKey else { return }
         // With nothing selected it may be for the assistant, so read the screen while the speech is transcribed.
         let screen = selection == nil ? Task { await ScreenContext.capture(app: app, field: field) } : nil
         let entries = Vocabulary.all()
@@ -723,7 +725,7 @@ final class DictationController {
             if let selection {
                 command = .rewrite
                 let instruction = mine.map { $0.extra.isEmpty ? $0.command.instruction : "\($0.command.instruction)\nAlso: \($0.extra)" } ?? said
-                let result = try await Commands.rewrite(selection, instruction: instruction, key: key)
+                let result = try await Commands.rewrite(selection, instruction: instruction)
                 guard !Task.isCancelled else { return }
                 guard !result.isEmpty else { show(.notice(.failed("Got nothing back, try again"))); return }
                 if let field, !field.isSecure, Commands.isEditable(field) {
@@ -736,10 +738,10 @@ final class DictationController {
             } else {
                 var action: Commands.Action
                 if let mine { action = .custom(name: mine.command.name, extra: mine.extra) }
-                else { action = try await Commands.parse(said, key: key) }
+                else { action = try await Commands.parse(said) }
                 guard !Task.isCancelled else { return }
                 if case let .custom(name, extra) = action, let cmd = UserCommands.find(name) {
-                    await write(cmd, extra: extra, key: key, field: field)
+                    await write(cmd, extra: extra, field: field)
                 } else if let done = Commands.perform(action) {
                     show(.done(symbol: "arrow.up.right", title: done.title, detail: done.detail), for: 2.4)
                 } else if case .none = action, let screen {
@@ -777,10 +779,10 @@ final class DictationController {
     }
 
     /// A saved command with nothing selected writes new text at the cursor.
-    private func write(_ cmd: UserCommand, extra: String, key: String, field: FocusedField?) async {
+    private func write(_ cmd: UserCommand, extra: String, field: FocusedField?) async {
         command = .rewrite
         do {
-            let text = try await Commands.write(instruction: cmd.instruction, said: extra, key: key)
+            let text = try await Commands.write(instruction: cmd.instruction, said: extra)
             guard !Task.isCancelled else { return }
             guard !text.isEmpty else { show(.notice(.failed("Got nothing back, try again"))); return }
             if let field, !field.isSecure, Commands.isEditable(field) {
