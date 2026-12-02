@@ -509,6 +509,25 @@ struct MeetingDetail: View {
                     detail: "Same transcript: who said what, and a new recap.") {
                 MeetingImport.shared.improve(meeting, with: nil)
             }
+            if let r = recording {
+                // Two voices alike can come out as one person: told how many there were, it finds them.
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text("People who talked").font(.system(size: 12))
+                        Spacer(minLength: 4)
+                        ForEach(2...6, id: \.self) { n in
+                            SaveChip(title: "\(n)") {
+                                improving = false
+                                MeetingImport.shared.improve(meeting, with: r, people: n)
+                            }
+                        }
+                    }
+                    Text("Two people came out as one? Say how many talked, you included, and the voices are told apart again from the recording.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 4)
+            }
             DropDivider()
             DropNote(text: "The note as it is now goes to the Trash first, in case you liked it better.")
         }
@@ -573,6 +592,17 @@ struct MeetingDetail: View {
                 Label("Names and Recap Again", systemImage: "wand.and.stars")
             }
             .disabled(live)
+            if let r = recording {
+                // Two voices alike can come out as one person: told how many there were, it finds them.
+                Menu {
+                    ForEach(2...6, id: \.self) { n in
+                        Button("\(n) people") { MeetingImport.shared.improve(meeting, with: r, people: n) }
+                    }
+                } label: {
+                    Label("How Many People Talked?", systemImage: "person.2.badge.plus")
+                }
+                .disabled(live)
+            }
             Divider()
             Button(role: .destructive, action: trash) { Label("Delete", systemImage: "trash") }
         } label: {

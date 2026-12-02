@@ -169,16 +169,17 @@ final class MeetingImport {
     /// Makes a meeting's notes again. With a recording: transcribed from scratch, voices told apart, the old
     /// note's names offered to Claude, and the times lined up with the old note's. Without one: the names and
     /// the recap done again on the transcript as it is. The note as it was goes to the Trash first.
-    func improve(_ meeting: MeetingFile, with recording: URL?) {
+    /// `people`: how many talked, you included, when you said so: the voices are told apart into that many.
+    func improve(_ meeting: MeetingFile, with recording: URL?, people: Int? = nil) {
         guard !running else { lastError = "Wait for the recording being transcribed now to finish."; return }
         running = true
         job = Task {
-            await redo(meeting, from: recording)
+            await redo(meeting, from: recording, people: people)
             running = false
         }
     }
 
-    private func redo(_ m: MeetingFile, from recording: URL?) async {
+    private func redo(_ m: MeetingFile, from recording: URL?, people: Int? = nil) async {
         let old = Self.transcript(of: m.text)
         guard recording != nil || !old.isEmpty else { fail("This meeting has no transcript to work from."); return }
         guard keepCopy(of: m) else { fail("Couldn't put a copy of the note in the Trash, so it was left as it was."); return }
@@ -198,11 +199,12 @@ final class MeetingImport {
         }
         let rate = Clip.sampleRate
         let names = old.map(\.speaker).reduce(into: [String]()) { out, s in
-            if s != "You", s != "Them", !s.hasPrefix("Person "), !s.hasSuffix("?"), !out.contains(s) { out.append(s) }
+            if s != "You", s != "Them", !SpeakerColors.unnamed(s), !s.hasSuffix("?"), !out.contains(s) { out.append(s) }
         }
         let length = max(m.seconds ?? 0, Double(samples.count) / rate)
         let notes = MeetingNotes(title: m.title, bundleID: m.bundleID ?? "", service: m.service, started: m.started,
                                  people: names, length: length > 0 ? length : nil, location: m.location)
+        notes.speakers = people
         if samples.isEmpty {
             notes.load(old)
         } else {

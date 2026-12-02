@@ -304,6 +304,18 @@ enum Demo {
             }
             return
         }
+        // -testPeople <note.md> -people N: Improve with "N people talked", as the Improve panel does; prints the new note.
+        if let path = d.string(forKey: "testPeople") {
+            Task {
+                guard let m = MeetingFile(url: URL(fileURLWithPath: path)) else { print("can't read the note"); exit(1) }
+                guard let r = MeetingRecording.existing(for: m.started) else { print("no recording at", MeetingRecording.url(for: m.started).path); exit(1) }
+                MeetingImport.shared.improve(m, with: r, people: d.integer(forKey: "people"))
+                while MeetingImport.shared.running { try? await Task.sleep(for: .milliseconds(300)) }
+                if let f = MeetingImport.shared.lastFile { print((try? String(contentsOf: f, encoding: .utf8)) ?? "") }
+                exit(0)
+            }
+            return
+        }
         // -testRecording "them.caf|you.caf" -recordingStarted <epoch>: mixes them into that meeting's recording.
         if let spec = d.string(forKey: "testRecording") {
             Task {

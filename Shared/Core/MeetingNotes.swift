@@ -380,11 +380,26 @@ final class MeetingNotes {
     /// While the notes are being taken: the live voice of a stretch of the recording, numbered as in the Live
     /// panel, so the transcript shows who's talking before the voices are told apart at the end.
     var liveVoice: ((Double, Double) -> Int?)?
+    /// How many people talked, when you said so (Improve): the voices are told apart into that many.
+    var speakers: Int?
+
+    /// Recorded in a room: everyone, you included, is one of the voices.
+    private var inRoom: Bool { service == Self.inPersonService || service == Self.recordingService }
+
+    /// How many voices to find at least. The models put two voices alike (two Italian men, Dec 2026) together,
+    /// live and at the end, unless told there are more. Calendar's people say how many there might be, but not
+    /// everyone invited comes: at most one more than the live voices heard.
+    private var leastVoices: Int? {
+        guard let live = liveTalkers else { return nil }
+        guard !invited.isEmpty else { return live }
+        let calendar = invited.count + (inRoom ? 1 : 0)
+        return max(live, min(calendar, live + 1))
+    }
 
     func tellVoicesApart(_ file: URL) async {
         guard lines.contains(where: \.them) else { return }
         let turns: [Voices.Turn]
-        do { (turns, prints) = try await Voices.shared.turns(in: file, atLeast: liveTalkers) } catch {
+        do { (turns, prints) = try await Voices.shared.turns(in: file, atLeast: speakers == nil ? leastVoices : nil, exactly: speakers) } catch {
             log.error("couldn't tell the voices apart: \(error.localizedDescription, privacy: .public)")
             return
         }
@@ -648,7 +663,6 @@ final class MeetingNotes {
         }
         let people = seen + invited.filter { !seen.contains($0) }
         // In a room you're one of the voices: someone calling you by name names you.
-        let inRoom = service == Self.inPersonService || service == Self.recordingService
         let recorder = inRoom ? Self.myName : nil
         let transcript = plainTranscript()
         do {
