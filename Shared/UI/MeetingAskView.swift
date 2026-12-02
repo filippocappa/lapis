@@ -35,6 +35,16 @@ struct MeetingAskView: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        macBody
+        #else
+        phoneBody
+        #endif
+    }
+
+    #if os(macOS)
+    /// The Mac: a Spotlight-like bar, the answer growing under it.
+    private var macBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "sparkles").font(.title2).foregroundStyle(Self.sparkle)
@@ -69,17 +79,13 @@ struct MeetingAskView: View {
                         if busy {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
-                                Text(meeting == nil ? "Reading your meetings…" : "Reading this meeting…")
+                                Text(reading)
                             }
                             .foregroundStyle(.secondary)
                         } else if let error {
                             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                         } else if let answer {
-                            Text(styled(answer))
-                                .tint(.blue)
-                                .textSelection(.enabled)
-                                .lineSpacing(4)
-                                .fixedSize(horizontal: false, vertical: true)
+                            answerText(answer)
                             if !answer.cited.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("From").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -90,9 +96,7 @@ struct MeetingAskView: View {
                                                 Text(m.started.formatted(date: .abbreviated, time: .omitted)).foregroundStyle(.secondary)
                                             }
                                         }
-                                        #if os(macOS)
                                         .buttonStyle(.link)
-                                        #endif
                                     }
                                 }
                                 .padding(.top, 6)
@@ -105,16 +109,7 @@ struct MeetingAskView: View {
                 }
                 .frame(height: min(max(answerHeight, 56), 460))
                 .scrollBounceBehavior(.basedOnSize)
-                .environment(\.openURL, OpenURLAction { url in
-                    if url.scheme == "seek" {
-                        seek(String(url.absoluteString.dropFirst("seek:".count)))
-                        return .handled
-                    }
-                    guard url.scheme == "meeting", let answer, let i = Int(url.absoluteString.dropFirst("meeting:".count)),
-                          answer.meetings.indices.contains(i) else { return .systemAction }
-                    open(answer.meetings[i])
-                    return .handled
-                })
+                .environment(\.openURL, links)
             } else {
                 // Nothing asked yet: a few questions to start from.
                 VStack(alignment: .leading, spacing: 10) {
@@ -128,34 +123,243 @@ struct MeetingAskView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    Text(meeting == nil
-                         ? "Claude reads your notes and transcripts to answer, and links to where it found it. They're sent to Anthropic for this."
-                         : "Claude reads this meeting to answer, and gives the minute each thing was said: tap one to see it. It's sent to Anthropic for this.")
-                        .font(.caption).foregroundStyle(.tertiary)
+                    Text(privacy).font(.caption).foregroundStyle(.tertiary)
                 }
                 .padding(.horizontal, 18).padding(.bottom, 16)
             }
         }
-        #if os(macOS)
         .frame(width: 640)
-        #else
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        #endif
         .onAppear {
             focused = true
-            if let l = Self.last[key] { asked = l.question; question = l.question; answer = l.answer }
-            #if DEBUG
-            // -demoAskQuestion "…": asks it as soon as the window opens, for checking the answer's look.
-            if let q = UserDefaults.standard.string(forKey: "demoAskQuestion") { question = q; ask() }
+            restore()
+        }
+    }
+    #else
+    /// The iPhone: a page of its own, the question typed at the bottom like a message, the answer and where it
+    /// came from as cards. The keyboard waits for a tap, so the page slides up without a stutter.
+    private var phoneBody: some View {
+        NavigationStack {
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if asked.isEmpty {
+                            welcome
+                        } else {
+                            Text(asked)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14).padding(.vertical, 10)
+                                .background(Self.sparkle, in: .rect(cornerRadius: 18))
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .padding(.leading, 48)
+                            reply
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8).padding(.bottom, 24)
+                    .id("top")
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .environment(\.openURL, links)
+                .onChange(of: asked) { withAnimation { scroller.scrollTo("top", anchor: .top) } }
+            }
+            .safeAreaInset(edge: .bottom) { inputBar }
+            .navigationTitle(meeting == nil ? "Ask" : "Ask this meeting")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { job?.cancel(); dismiss() }
+                }
+                if !asked.isEmpty, !busy {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("New question", systemImage: "square.and.pencil") {
+                            withAnimation(.snappy) { asked = ""; question = ""; answer = nil; error = nil }
+                            Self.last[key] = nil
+                            focused = true
+                        }
+                    }
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .onAppear(perform: restore)
+    }
+
+    /// Nothing asked yet: what this is, and questions to start from.
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 56, height: 56)
+                    .background(Self.sparkle, in: .rect(cornerRadius: 16))
+                    .padding(.bottom, 4)
+                Text(meeting == nil ? "Ask your meetings" : "Ask about \(meeting!.title)")
+                    .font(.title.bold())
+                Text(meeting == nil
+                     ? "Anything that was said, decided or promised, in any of them. The answer says which meeting it came from."
+                     : "Anything that was said, decided or promised. The answer gives the minute: tap it to hear that moment.")
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 12)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Try").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
+                ForEach(examples, id: \.self) { q in
+                    Button { question = q; ask() } label: {
+                        HStack(spacing: 12) {
+                            Text(q).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                            Spacer(minLength: 8)
+                            Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 13)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    if q != examples.last { Divider().padding(.leading, 16) }
+                }
+            }
+            .background(.fill.quinary, in: .rect(cornerRadius: 18))
+            Label(privacy, systemImage: "lock")
+                .font(.footnote).foregroundStyle(.tertiary)
+        }
+    }
+
+    /// The answer, or what's happening while it's written.
+    @ViewBuilder private var reply: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Answer", systemImage: "sparkles")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Self.sparkle)
+            if busy {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(reading).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            } else if let error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+            } else if let answer {
+                answerText(answer)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(.fill.quinary, in: .rect(cornerRadius: 20))
+        .padding(.trailing, 24)
+
+        if let answer, !busy, !answer.cited.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(answer.cited.count == 1 ? "Source" : "Sources")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+                ForEach(answer.cited) { m in
+                    Button { open(m) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 34, height: 34)
+                                .background(.fill.tertiary, in: .rect(cornerRadius: 9))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.title).font(.callout.weight(.medium)).lineLimit(1)
+                                Text(m.started.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(10)
+                        .background(.fill.quinary, in: .rect(cornerRadius: 14))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    /// Typed at the bottom, like a message.
+    private var inputBar: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(meeting == nil ? "Ask about your meetings" : "Ask about this meeting", text: $question, axis: .vertical)
+                .lineLimit(1...4)
+                .focused($focused)
+                .submitLabel(.send)
+                .onSubmit(ask)
+                .padding(.leading, 16).padding(.vertical, 11)
+            Button(action: ask) {
+                Image(systemName: busy ? "ellipsis" : "arrow.up")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(question.trimmingCharacters(in: .whitespaces).isEmpty || busy
+                                ? AnyShapeStyle(Color.secondary.opacity(0.4)) : AnyShapeStyle(Self.sparkle), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .disabled(question.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+            .padding(5)
+            .accessibilityLabel("Ask")
+        }
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+        .padding(.horizontal, 16).padding(.bottom, 8)
+    }
+    #endif
+
+    private var reading: String { meeting == nil ? "Reading your meetings…" : "Reading this meeting…" }
+
+    private var privacy: String {
+        meeting == nil
+            ? "Claude reads your notes and transcripts to answer, and links to where it found it. They're sent to Anthropic for this."
+            : "Claude reads this meeting to answer, and gives the minute each thing was said: tap one to see it. It's sent to Anthropic for this."
+    }
+
+    private func answerText(_ answer: MeetingAsk.Answer) -> some View {
+        Text(styled(answer))
+            .tint(.blue)
+            .textSelection(.enabled)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A time in the answer shows that moment; a meeting's name opens it.
+    private var links: OpenURLAction {
+        OpenURLAction { url in
+            if url.scheme == "seek" {
+                seek(String(url.absoluteString.dropFirst("seek:".count)))
+                return .handled
+            }
+            guard url.scheme == "meeting", let answer, let i = Int(url.absoluteString.dropFirst("meeting:".count)),
+                  answer.meetings.indices.contains(i) else { return .systemAction }
+            open(answer.meetings[i])
+            return .handled
+        }
+    }
+
+    private func restore() {
+        if let l = Self.last[key] {
+            asked = l.question
+            answer = l.answer
+            #if os(macOS)
+            question = l.question
             #endif
         }
+        #if DEBUG
+        // -demoAskQuestion "…": asks it as soon as the window opens, for checking the answer's look.
+        if let q = UserDefaults.standard.string(forKey: "demoAskQuestion") { question = q; ask() }
+        #endif
     }
 
     private func ask() {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !busy else { return }
-        asked = q
+        withAnimation(.snappy) { asked = q }
+        #if os(iOS)
+        question = ""
+        focused = false
+        #endif
         error = nil
         answer = nil
         job = Task {

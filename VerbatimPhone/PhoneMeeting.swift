@@ -149,6 +149,30 @@ final class PhoneMeeting {
         }
     }
 
+    #if DEBUG
+    /// -demoRecording recording|writing|failed: shows that screen with made-up lines, for checking its look
+    /// without the mic.
+    func demo(_ what: String) {
+        title = "Planning the v2.2 launch"
+        place = "Via Tortona 31, Milano"
+        started = .now.addingTimeInterval(-754)
+        recent = ["So the launch stays on Monday the fifteenth, that's settled.",
+                  "Luca, can you check the new Groq limits by Thursday?",
+                  "Yes, I'll run the import on a two-hour file and see where it stops.",
+                  "And the ads budget: three hundred euros, all of it on Instagram."]
+        levels = (0..<48).map { (i: Int) -> Float in
+            let x = Double(i)
+            let wave: Double = abs(sin(x * 0.55)) * x / 48
+            return Float(0.15 + 0.6 * wave)
+        }
+        switch what {
+        case "writing": phase = .writing("Telling the voices apart")
+        case "failed": phase = .failed("Verbatim can't hear the room. Allow the microphone in Settings → Apps → Verbatim.")
+        default: phase = .recording
+        }
+    }
+    #endif
+
     /// Back to idle once the saved note or the error has been seen.
     func reset() {
         if !busy { phase = .idle }

@@ -116,6 +116,15 @@ struct MeetingsTab: View {
                 }
             }
             .fullScreenCover(isPresented: $showRecorder) { RecordingScreen() }
+            #if DEBUG
+            .task {
+                if let what = UserDefaults.standard.string(forKey: "demoRecording") {
+                    meeting.demo(what)
+                    showRecorder = true
+                }
+                if UserDefaults.standard.bool(forKey: "demoAsk") { asking = true }
+            }
+            #endif
             .fileImporter(isPresented: $importing, allowedContentTypes: MeetingImport.types, allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { importer.add(urls) }
             }
