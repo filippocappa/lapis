@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 2 December 2026 (evening), choose your services
+
+- **Speech goes to** Groq, OpenAI, ElevenLabs, Deepgram or AssemblyAI, or only the Mac. **Text goes to** Groq, Claude, OpenAI, Gemini, OpenRouter or Mistral, or only the Mac: cleanup, commands, recaps, names and follow-ups. Settings → Speech on the Mac, Settings → Services on the iPhone (the old "iCloud and keys" page, now with the keys you can type).
+- **Save and test** next to each key checks it with the service before keeping it in iCloud Keychain, so the other device has it too. A wrong key says so in the field.
+- **Never stuck.** When the chosen service fails or has no key, Groq takes over, then the Mac. Each text service has a quick model and a bigger one, in Advanced.
+- **Ask** works with a text service that reads long texts (OpenAI, Gemini, OpenRouter, Mistral) when there's no Claude key.
+- The choice syncs between the Mac and the iPhone. History says which service wrote each dictation.
+
 ## 2 December 2026, the iPhone app, and who's talking live
 
 - **An iPhone app.** Meetings, History, Stats and Settings, read from the same Verbatim folder in iCloud Drive, with the same meeting page as the Mac. It takes notes too: record a meeting in the room with the phone on the table, or transcribe a recording from Files. While it records, the words show up as they're said, the newest line is on the Lock Screen and in the Dynamic Island with Stop, and a recording cut off by closing the app comes back on the next launch. Face ID lock in Settings, off unless you turn it on.

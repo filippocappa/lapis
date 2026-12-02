@@ -25,7 +25,8 @@ enum Prefs {
         static let paused = "paused"
         static let meetingOffer = "meetingOffer"        // offer to take notes when a call starts
         static let pillPlace = "pillPlace"              // "pill" (bottom, calls at the top) or "notch"
-        static let speechEngine = "speechEngine"        // "groq" (local model as backup) or "local" (never sends audio)
+        static let speechEngine = "speechEngine"        // a SpeechService: "groq", "openai"… (local model as backup) or "local" (never sends audio)
+        static let textService = "textService"          // a TextService: who cleans up text and writes recaps
         static let localModel = "localModel"            // LocalModel raw value
         static let meetingCalendar = "meetingCalendar"
         static let keepRecording = "keepRecording"      // keep the call's audio next to the notes, to play from a line
@@ -49,6 +50,11 @@ enum Prefs {
     static var keepOnClipboard: Bool { UserDefaults.standard.bool(forKey: Key.keepOnClipboard) }
 
     static func registerDefaults() {
+        // Before Dec 2026 "Only this Mac" kept the text here too: keep it that way for whoever chose it then.
+        // Before registering, so an unset choice reads as nil.
+        if d.object(forKey: Key.textService) == nil, d.string(forKey: Key.speechEngine) == "local" {
+            d.set("local", forKey: Key.textService)
+        }
         let preferredItalian = Locale.preferredLanguages.first?.hasPrefix("it") == true
         UserDefaults.standard.register(defaults: [
             Key.cleanupStyle: CleanupStyle.clean.rawValue,
@@ -65,6 +71,7 @@ enum Prefs {
             Key.paused: false,
             Key.meetingOffer: true,
             Key.speechEngine: "groq",
+            Key.textService: "groq",
             Key.localModel: LocalModel.parakeet.rawValue,
             Key.pillPlace: "pill",
             Key.meetingCalendar: false,
@@ -128,6 +135,10 @@ enum Keychain {
         get { read("anthropic-api-key") }
         set { write("anthropic-api-key", newValue) }
     }
+
+    /// Any service's key, by its account ("openai-api-key"…, see SpeechService and TextService).
+    static func key(_ account: String) -> String? { read(account) }
+    static func setKey(_ value: String?, for account: String) { write(account, value) }
 
     /// The keys sync through iCloud Keychain (end-to-end encrypted), so the iPhone has them without typing them again.
     /// A build that can't use iCloud Keychain keeps them in this Mac's login keychain, as before.

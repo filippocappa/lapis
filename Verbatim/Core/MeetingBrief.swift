@@ -112,7 +112,7 @@ enum MeetingBrief {
     /// too. Clicking the notification downloads Parakeet.
     static func suggestParakeet() {
         let key = "suggestedParakeet"
-        guard LocalModels.shared.state(.parakeet) == .none, Keychain.groqKey != nil,
+        guard LocalModels.shared.state(.parakeet) == .none, SpeechService.cloud?.service == .groq,
               !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
         let size = LocalModel.parakeet.size, model = LocalModel.parakeet.rawValue

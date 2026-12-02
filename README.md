@@ -106,28 +106,49 @@ The iPhone app reads the same Verbatim folder in iCloud Drive, so every meeting 
 - **Milestones** as cards that tilt with the phone.
 - **Face ID lock**, off unless you turn it on.
 
-Keys come from iCloud Keychain, set on the Mac. Parakeet is downloaded in Settings to transcribe on the phone.
+**Settings → Services** picks where speech and text go, as on the Mac, and takes the keys: one typed on the phone is on the Mac too, through iCloud Keychain. Parakeet is downloaded in Settings to transcribe on the phone.
 
 ## Speech engines
 
+**Settings → Speech → Speech goes to** (on the iPhone, **Settings → Services**) picks the online service:
+
+| Service | Model | Notes |
+|---|---|---|
+| Groq | Whisper large v3 turbo | Default. Free within Groq's daily limit. |
+| OpenAI | `gpt-transcribe` | Paid. Your Dictionary as keywords. |
+| ElevenLabs | Scribe v2 | Paid. Keeps Italian and English in the same sentence. |
+| Deepgram | Nova-3, multilingual | Paid by the minute. Your Dictionary as key terms. |
+| AssemblyAI | its default | Paid. Slower: best for recordings and meetings. |
+
+Or on the Mac itself:
+
 | Engine | Where it runs | Notes |
 |---|---|---|
-| Groq, Whisper large v3 turbo | Online | Default. Needs a free Groq key. |
 | Parakeet | This Mac | 630 MB download. About 0.1 s per sentence. |
 | Whisper large v3 turbo | This Mac | 630 MB download. 1 to 3 s per sentence, uses your Dictionary as hints. |
 | Apple speech | This Mac | Built in. Last resort when offline. |
 
-Cleanup and meeting recaps use a Groq language model, or the text model on the Mac (**Settings → Speech → Text on this Mac**):
+Cleanup, commands, meeting recaps and follow-ups go to the service in **Settings → Speech → Text goes to**. Each has a quick model (cleanup, commands) and a bigger one (recaps, names, follow-ups), changed in Advanced:
+
+| Service | Quick | Bigger |
+|---|---|---|
+| Groq | `qwen/qwen3.8-27b` | `openai/gpt-oss-120b` |
+| Claude | Haiku 5.5 | Opus 5.5 |
+| OpenAI | `gpt-6-luna` | `gpt-6.2-sol` |
+| Gemini | `gemini-3.5-flash-lite` | `gemini-3.8-flash` |
+| OpenRouter | `google/gemini-3.5-flash-lite` | `google/gemini-3.8-flash` |
+| Mistral | `mistral-small-latest` | `mistral-medium-latest` |
+
+When the chosen one fails or has no key, Groq takes over, then the text model on the Mac (**Settings → Speech → Text on this Mac**):
 
 | Text model | Where it runs | Notes |
 |---|---|---|
-| Groq (`qwen/qwen3.8-27b` by default) | Online | Default. Same key as speech. |
 | Apple Intelligence | This Mac | Built in on Macs that have it. Lighter: punctuation and filler words, your words kept as they are. |
 | Your own model | This Mac, or a machine you choose | Ollama, LM Studio, llama.cpp: any server with OpenAI's chat API. Gets the same cleanup instructions as Groq (tone per app, your Dictionary, "new line"). If it doesn't answer, Apple Intelligence does. |
 
-To use your own model with Ollama: install it, run `ollama pull qwen3:8b` (or any model your Mac can hold), pick **Your own model**, and press **Check**. The address is `http://localhost:11434/v1` unless you change it (LM Studio's is `http://localhost:1234/v1`). Long meetings are summarised in small parts, since a local server often reads only a few thousand tokens at a time. Commands (right ⌥) and translation still need Groq.
+To use your own model with Ollama: install it, run `ollama pull qwen3:8b` (or any model your Mac can hold), pick **Your own model**, and press **Check**. The address is `http://localhost:11434/v1` unless you change it (LM Studio's is `http://localhost:1234/v1`). Long meetings are summarised in small parts, since a local server often reads only a few thousand tokens at a time. Commands (right ⌥) and translation still need an online service.
 
-**Settings → Speech → Speech goes to** picks *Groq first* (the Mac takes over when you're offline, Groq is slow or out of free requests) or *Only this Mac* (speech, cleanup and recaps never leave the Mac). With *Only this Mac*, a speech model downloaded and your own model or Apple Intelligence for the text, nothing goes over the internet; Claude's pass on meeting names and Ask are off.
+With an online service chosen, the Mac takes over when you're offline or the service is slow (or, for Groq, out of free requests). *Only this Mac* (speech, cleanup and recaps never leave the Mac). With *Only this Mac*, a speech model downloaded and your own model or Apple Intelligence for the text, nothing goes over the internet; Claude's pass on meeting names and Ask are off.
 
 ## Install
 
@@ -142,7 +163,7 @@ make install      # Release build into /Applications, then launch
 
 `make run` builds and launches a Debug copy instead. The iPhone app is the `VerbatimPhone` scheme in Xcode.
 
-Add your [Groq](https://console.groq.com/keys) key in **Settings → Speech**. For name fixes in meeting notes, add an [Anthropic](https://console.anthropic.com/settings/keys) key in **Settings → Meetings**. Both are stored in iCloud Keychain, so the iPhone app has them too.
+Add your [Groq](https://console.groq.com/keys) key in **Settings → Speech** (or pick another service there and add its key: **Save and test** checks it). For name fixes in meeting notes, add an [Anthropic](https://console.anthropic.com/settings/keys) key in **Settings → Meetings**. Keys are stored in iCloud Keychain, so the iPhone app has them too.
 
 > [!IMPORTANT]
 > On first launch Verbatim asks for **Microphone** and **Accessibility** (to paste and read the selection). Meeting notes also need **Screen & System Audio Recording**, only to hear the call app.
@@ -154,7 +175,7 @@ Add your [Groq](https://console.groq.com/keys) key in **Settings → Speech**. F
 
 - macOS 26 or later, iOS 26 or later for the iPhone app
 - Xcode 27 / Swift 6
-- A free Groq API key, or a local model downloaded in Settings
+- A free Groq API key (or a key for OpenAI, ElevenLabs, Deepgram, AssemblyAI, Claude, Gemini, OpenRouter or Mistral), or a local model downloaded in Settings
 
 ## How it works
 
@@ -181,7 +202,7 @@ Meetings use a Core Audio process tap to hear only the call app, plus the mic. B
 | Folder | Responsibility |
 |---|---|
 | `Shared/Core/` | Meeting notes, imports, Ask, follow-up, the meeting file format, live words, spoken formatting, settings, stats, styles, History's data |
-| `Shared/Engine/` | Groq, Claude, local speech (Parakeet, Whisper), Apple speech, Apple Intelligence, audio files and 16 kHz clips, Calendar, voices |
+| `Shared/Engine/` | Groq, Claude, the other services (`Providers`, `CloudSpeech`), local speech (Parakeet, Whisper), Apple speech, Apple Intelligence, audio files and 16 kHz clips, Calendar, voices |
 | `Verbatim/App/` | Entry point, menu bar and window setup |
 | `Verbatim/Core/` | Dictation and meeting controllers, backup, permissions, the pre-meeting notice |
 | `Verbatim/Engine/` | Hotkeys, the mic, system audio tap, call detection, people on the call, screen reading, pasting, commands |

@@ -2,7 +2,7 @@ import Foundation
 import NaturalLanguage
 import Synchronization
 
-nonisolated struct GroqError: LocalizedError {
+nonisolated struct ServiceError: LocalizedError {
     let message: String
     let status: Int
     var errorDescription: String? { message }
@@ -11,8 +11,8 @@ nonisolated struct GroqError: LocalizedError {
     var isLimit: Bool { status == 429 }
 
     /// Not sent: Groq turned this model away a moment ago and the wait isn't over.
-    static func resting(until: Date) -> GroqError {
-        GroqError(message: "Groq's free limit is used up until \(until.formatted(date: .omitted, time: .shortened))", status: 429)
+    static func resting(until: Date) -> ServiceError {
+        ServiceError(message: "Groq's free limit is used up until \(until.formatted(date: .omitted, time: .shortened))", status: 429)
     }
 }
 
@@ -89,7 +89,7 @@ nonisolated enum Groq {
             let (data, resp) = try await session.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 200 { return .success(()) }
-            return .failure(GroqError(message: errorMessage(data) ?? "Groq said \(code)", status: code))
+            return .failure(ServiceError(message: errorMessage(data) ?? "Groq said \(code)", status: code))
         } catch {
             return .failure(error)
         }
@@ -128,7 +128,7 @@ nonisolated enum Groq {
         }
         let model = speechModelInUse
         // Turned away a moment ago: asking again only adds a refusal (and on the free plan the wait can be minutes).
-        if let until = GroqLimits.restingUntil(model) { throw GroqError.resting(until: until) }
+        if let until = GroqLimits.restingUntil(model) { throw ServiceError.resting(until: until) }
         field("model", model)
         field("response_format", "verbose_json")
         field("temperature", "0")
@@ -149,7 +149,7 @@ nonisolated enum Groq {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 429 { GroqLimits.rest(model, seconds: retryAfter(data, resp)) }
         guard code == 200 else {
-            throw GroqError(message: errorMessage(data) ?? "Transcription failed (\(code))", status: code)
+            throw ServiceError(message: errorMessage(data) ?? "Transcription failed (\(code))", status: code)
         }
         struct R: Decodable {
             struct S: Decodable { let start: Double; let end: Double; let text: String }
@@ -264,6 +264,13 @@ nonisolated enum Groq {
     static func cleanup(_ raw: String, key: String, model: String, style: CleanupStyle, tone: Tone = .normal,
                         vocabulary: [VocabHint], appName: String?,
                         server: URL? = nil, timeout: TimeInterval = 6) async throws -> String {
+        try await chat(cleanupMessages(raw, style: style, tone: tone, vocabulary: vocabulary, appName: appName),
+                       key: key, model: model, maxTokens: raw.count + 600, timeout: timeout, server: server)
+    }
+
+    /// The cleanup prompt, the examples and the transcript, for any service.
+    static func cleanupMessages(_ raw: String, style: CleanupStyle, tone: Tone = .normal, vocabulary: [VocabHint],
+                                appName: String?) -> [[String: String]] {
         var system = Cleanup.systemPrompt
         if style == .polished { system += "\n" + Cleanup.polishedRule }
         if !vocabulary.isEmpty {
@@ -274,8 +281,7 @@ nonisolated enum Groq {
         }
         if let appName { system += "\n\nThe text will be pasted into \(appName)." + (tone.rule == nil ? " Clean it the same way regardless." : "") }
 
-        return try await chat(Cleanup.messages(system: system, raw: raw, note: tone.rule), key: key, model: model,
-                              maxTokens: raw.count + 600, timeout: timeout, server: server)
+        return Cleanup.messages(system: system, raw: raw, note: tone.rule)
     }
 
     /// One chat completion. `json` asks for a JSON object back. `server` is another OpenAI-style address
@@ -292,7 +298,7 @@ nonisolated enum Groq {
         payload[server == nil ? "max_completion_tokens" : "max_tokens"] = maxTokens
         if json { payload["response_format"] = ["type": "json_object"] }
         if let server { return try await localChat(payload, key: key, server: server, timeout: timeout) }
-        if let until = GroqLimits.restingUntil(model) { throw GroqError.resting(until: until) }
+        if let until = GroqLimits.restingUntil(model) { throw ServiceError.resting(until: until) }
         if model.hasPrefix("openai/gpt-oss") {
             payload["reasoning_effort"] = "low"
             payload["include_reasoning"] = false
@@ -318,7 +324,7 @@ nonisolated enum Groq {
         GroqLimits.record(.cleanup, resp, data: data)
         if code == 429 { GroqLimits.rest(model, seconds: retryAfter(data, resp)) }
         guard code == 200 else {
-            throw GroqError(message: errorMessage(data) ?? "Groq said \(code)", status: code)
+            throw ServiceError(message: errorMessage(data) ?? "Groq said \(code)", status: code)
         }
         struct R: Decodable {
             struct Choice: Decodable { struct M: Decodable { let content: String? }; let message: M }
@@ -327,19 +333,22 @@ nonisolated enum Groq {
         return try JSONDecoder().decode(R.self, from: data).choices.first?.message.content ?? ""
     }
 
-    /// The same request to a server you run yourself: its own connection (a slow model shouldn't drop
-    /// Groq's), no Groq limits to record, and any thinking the model writes out taken away.
-    private static func localChat(_ payload: [String: Any], key: String, server: URL, timeout: TimeInterval) async throws -> String {
+    /// The same request to a server you run yourself, or another OpenAI-style service (OpenAI, Gemini, OpenRouter,
+    /// Mistral): its own connection (a slow model shouldn't drop Groq's), no Groq limits to record, and any thinking
+    /// the model writes out taken away. `name` is who says what went wrong.
+    static func localChat(_ payload: [String: Any], key: String, server: URL, headers: [String: String] = [:],
+                          name: String = "The model server", timeout: TimeInterval) async throws -> String {
         var req = URLRequest(url: server.appendingPathComponent("chat/completions"))
         req.httpMethod = "POST"
         if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         req.timeoutInterval = timeout
         let (data, resp) = try await withDeadline(timeout) { [req] in try await URLSession.shared.data(for: req) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
-            throw GroqError(message: errorMessage(data) ?? "The model server said \(code)", status: code)
+            throw ServiceError(message: CloudSpeech.errorMessage(data) ?? "\(name) said \(code)", status: code)
         }
         struct R: Decodable {
             struct Choice: Decodable { struct M: Decodable { let content: String? }; let message: M }
@@ -357,7 +366,7 @@ nonisolated enum Groq {
         return GroqLimits.seconds(String(m.1))
     }
 
-    private static func errorMessage(_ data: Data) -> String? {
+    static func errorMessage(_ data: Data) -> String? {
         struct E: Decodable { struct Inner: Decodable { let message: String }; let error: Inner }
         return (try? JSONDecoder().decode(E.self, from: data))?.error.message
     }

@@ -54,9 +54,10 @@ final class MeetingImport {
 
     /// Without Parakeet the pieces go to Groq, which takes 10 requests a minute on the free plan from 14 Dec 2026
     /// (20 before). A call sends one every 25 s; a recording would send them back to back, so they're spaced:
-    /// 7 s a piece keeps under 9 a minute, with room for the odd piece Whisper is asked twice.
+    /// 7 s a piece keeps under 9 a minute, with room for the odd piece Whisper is asked twice. The paid services
+    /// have no such limit.
     private static var groqPaced: Bool {
-        LocalModels.shared.state(.parakeet) != .ready && Keychain.groqKey != nil && !Prefs.localOnly
+        LocalModels.shared.state(.parakeet) != .ready && SpeechService.cloud?.service == .groq && !Prefs.localOnly
     }
     private static let groqPace: Duration = .seconds(7)
 

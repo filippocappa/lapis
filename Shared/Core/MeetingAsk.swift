@@ -1,7 +1,8 @@
 import Foundation
 import os
 
-/// "What did we decide about pricing?" across every meeting, answered by Claude with links to the meetings.
+/// "What did we decide about pricing?" across every meeting, answered by Claude (or the chosen service, when it
+/// reads long texts: OpenAI, Gemini, OpenRouter, Mistral) with links to the meetings.
 ///
 /// No index or embeddings: when everything fits in one request, Claude reads it all. When it doesn't, Claude
 /// first reads every recap plus the lines a word search found, picks the meetings it needs, and then reads
@@ -44,11 +45,11 @@ enum MeetingAsk {
     private static let readBudget = 240_000
 
     static func answer(_ question: String, in meetings: [MeetingFile] = MeetingFile.all()) async throws -> Answer {
-        guard let key = Keychain.claudeKey else {
-            throw Failure(errorDescription: "Asking needs a Claude key. Add one in Settings → Meetings → Claude.")
+        guard !TextService.staysHere else {
+            throw Failure(errorDescription: "Asking sends your meetings to a service, so it's off while text stays on this device.")
         }
-        guard !Prefs.localOnly else {
-            throw Failure(errorDescription: "Asking sends your meetings to Anthropic, so it's off with “Only this Mac”.")
+        guard let target = Chat.claude ?? Chat.chosen(.main).flatMap({ $0.service.readsLong ? $0 : nil }) else {
+            throw Failure(errorDescription: "Asking needs a Claude key, or a service that reads long texts (OpenAI, Gemini, OpenRouter, Mistral). Add one in Settings.")
         }
         guard !meetings.isEmpty else { throw Failure(errorDescription: "There are no meetings yet.") }
 
@@ -57,7 +58,7 @@ enum MeetingAsk {
         if bodies.reduce(0, { $0 + $1.count }) <= oneGo {
             picked = Array(meetings.indices)
         } else {
-            picked = try await pick(question, meetings: meetings, key: key)
+            picked = try await pick(question, meetings: meetings, target)
         }
         // Newest first within the budget, so a long old meeting can't crowd out the rest.
         var read: [Int] = []
@@ -93,13 +94,13 @@ enum MeetingAsk {
         If the \(one ? "meeting doesn't" : "meetings don't") answer the question, say so in one sentence; never guess. \
         Answer in the language of the question.
         """
-        let text = try await Claude.send(prompt, system: system, key: key, effort: "medium", maxTokens: 8000, what: "ask")
+        let text = try await send(target, prompt, system: system, effort: "medium", maxTokens: 8000, what: "ask")
         return Answer(text: text.trimmingCharacters(in: .whitespacesAndNewlines), meetings: meetings, read: read.map { meetings[$0] })
     }
 
     /// Step one, for when there's too much to read: the recaps and the word-search hits, and Claude says which
     /// meetings to open.
-    private static func pick(_ question: String, meetings: [MeetingFile], key: String) async throws -> [Int] {
+    private static func pick(_ question: String, meetings: [MeetingFile], _ target: Chat.Target) async throws -> [Int] {
         let prompt = """
         Today is \(Date.now.formatted(date: .complete, time: .omitted)). Below are my meetings, newest first: each \
         with its number, title, date, recap, and the lines of its transcript that contain words from my question.
@@ -119,10 +120,23 @@ enum MeetingAsk {
             "additionalProperties": false,
         ]
         struct Pick: Decodable { let meetings: [Int] }
-        let text = try await Claude.send(prompt, key: key, effort: "low", schema: schema, maxTokens: 4000, what: "ask pick")
+        let text = try await send(target, prompt, effort: "low", schema: schema, maxTokens: 4000, what: "ask pick")
         let ids = try JSONDecoder().decode(Pick.self, from: Data(text.utf8)).meetings
         var seen = Set<Int>()
         return ids.filter { meetings.indices.contains($0) && seen.insert($0).inserted }
+    }
+
+    /// Claude as before; the others through their chat, the schema in the prompt.
+    private static func send(_ target: Chat.Target, _ prompt: String, system: String? = nil, effort: String,
+                             schema: [String: Any]? = nil, maxTokens: Int, what: String) async throws -> String {
+        if target.service == .claude {
+            return try await Claude.send(prompt, system: system, key: target.key, model: target.model, effort: effort,
+                                         schema: schema, maxTokens: maxTokens, what: what)
+        }
+        var messages: [[String: String]] = []
+        if let system { messages.append(["role": "system", "content": system]) }
+        messages.append(["role": "user", "content": prompt])
+        return try await target.send(messages, maxTokens: maxTokens, timeout: 180, schema: schema, what: what)
     }
 
     /// Recap and matching lines for each meeting, cut to fit `budget`.

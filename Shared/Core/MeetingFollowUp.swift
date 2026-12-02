@@ -52,13 +52,13 @@ enum MeetingFollowUp {
         """
         let prompt = "Meeting: \(m.title), \(when(m.started)).\n\n\(notes)"
         let text: String
-        if let key = Keychain.claudeKey, !Prefs.localOnly {
+        if let key = Chat.claude?.key {
             text = try await Claude.send(prompt, system: system, key: key, effort: "low", maxTokens: 2000, what: "follow-up")
-        } else if let key = Keychain.groqKey, !Prefs.localOnly {
-            text = try await Groq.chat([["role": "system", "content": system], ["role": "user", "content": prompt]],
-                                       key: key, model: Prefs.recapModel, maxTokens: 2000, timeout: 60)
+        } else if let target = Chat.chain(.main).first(where: { $0.service != .local }) {
+            text = try await target.send([["role": "system", "content": system], ["role": "user", "content": prompt]],
+                                         maxTokens: 2000, timeout: target.service == .groq ? 60 : 120, what: "follow-up")
         } else {
-            throw Failure(errorDescription: "Writing the email needs a Claude or Groq key, and “Only this Mac” off.")
+            throw Failure(errorDescription: "Writing the email needs a key for Claude, Groq or another service, and text not kept on this device.")
         }
         return split(text, fallback: "Follow-up: \(m.title)")
     }

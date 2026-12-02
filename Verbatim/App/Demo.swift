@@ -304,6 +304,59 @@ enum Demo {
             }
             return
         }
+        // -testSpeech <service> -testFile <audio>: that file through a speech service (openai, deepgram…), printing the
+        // text, language and sentences. -testChat <service>: a cleanup on the fast model and a names review in JSON on the
+        // main one. The key comes from VERBATIM_TEST_KEY, so it's never saved; without it, the one in the Keychain.
+        if let name = d.string(forKey: "testSpeech") {
+            Task {
+                guard let service = SpeechService(rawValue: name), service != .local else { print("no such service"); exit(1) }
+                guard let key = ProcessInfo.processInfo.environment["VERBATIM_TEST_KEY"] ?? service.key else { print("no key"); exit(1) }
+                guard let path = d.string(forKey: "testFile"), let samples = try? load(path) else { print("no -testFile"); exit(1) }
+                let up = Groq.upload(samples)
+                let words = (d.string(forKey: "testWords") ?? "").split(separator: "|").map(String.init)
+                let started = Date()
+                do {
+                    let t = try await CloudSpeech.transcribe(service, key: key, audio: up.data, filename: up.filename, words: words,
+                                                             language: d.string(forKey: "testLanguage"), timeout: 180)
+                    print("\(service.name), \(String(format: "%.1f", Date().timeIntervalSince(started))) s, language \(t.language ?? "?")")
+                    print(t.text)
+                    for s in t.segments { print(String(format: "[%6.1f–%6.1f]", s.start, s.end), s.text) }
+                } catch { print("failed:", error.localizedDescription) }
+                exit(0)
+            }
+            return
+        }
+        if let name = d.string(forKey: "testChat") {
+            Task {
+                guard let service = TextService(rawValue: name), service != .local else { print("no such service"); exit(1) }
+                guard let key = ProcessInfo.processInfo.environment["VERBATIM_TEST_KEY"] ?? service.key else { print("no key"); exit(1) }
+                let fast = Chat.Target(service: service, key: key, model: service.model(.fast), size: .fast)
+                let main = Chat.Target(service: service, key: key, model: service.model(.main), size: .main)
+                let raw = "um so i pushed the branch e poi mandami il link della pr su slack no wait su teams"
+                var started = Date()
+                do {
+                    let c = try await fast.send(Groq.cleanupMessages(raw, style: .clean, vocabulary: [], appName: "Slack"),
+                                                maxTokens: raw.count + 600, timeout: 30, what: "test cleanup")
+                    print("cleanup (\(fast.model), \(String(format: "%.1f", Date().timeIntervalSince(started))) s):", c)
+                } catch { print("cleanup failed:", error.localizedDescription) }
+                let transcript = """
+                [0:01] Person 1: Ciao Luca, hai visto i numeri di Acme Corp?
+                [0:04] Person 2: Sì, li ho visti stamattina. Sara mi ha mandato il file di Aikme.
+                [0:09] Person 1: Perfetto, allora grazie Luca, ci sentiamo domani.
+                """
+                let (prompt, schema) = Claude.reviewPrompt(transcript: transcript, title: "Numeri Acme", names: ["Acme Corp"],
+                                                           labels: ["Person 1", "Person 2"], people: ["Luca Rossi"], inRoom: false, recorder: nil)
+                started = Date()
+                do {
+                    let text = try await main.send([["role": "user", "content": prompt]], maxTokens: 4000, timeout: 120, schema: schema, what: "test names")
+                    let r = try Claude.decodeReview(text, labels: ["Person 1", "Person 2"])
+                    print("names (\(main.model), \(String(format: "%.1f", Date().timeIntervalSince(started))) s):",
+                          r.speakers.map { "\($0.label) = \($0.shown)" }, r.fixes.map { "\($0.heard) → \($0.correct)" })
+                } catch { print("names failed:", error.localizedDescription) }
+                exit(0)
+            }
+            return
+        }
         // -testPeople <note.md> -people N: Improve with "N people talked", as the Improve panel does; prints the new note.
         if let path = d.string(forKey: "testPeople") {
             Task {

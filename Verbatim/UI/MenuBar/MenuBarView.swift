@@ -243,7 +243,7 @@ struct EngineStatus: View {
         }
     }
 
-    private var hasKey: Bool { Keychain.groqKey != nil }
+    private var hasKey: Bool { SpeechService.cloud != nil }
 
     private var color: Color {
         if controller.phase == .listening { return .red }
@@ -259,8 +259,8 @@ struct EngineStatus: View {
             return "Ready, \(local == .parakeet ? "Parakeet" : "Whisper") on this Mac"
         }
         if !controller.connectivity.isOnline || !hasKey { return "Ready, on this Mac" }
-        if controller.keyRejected { return "Ready, Groq key rejected" }
-        return "Ready, Groq cloud"
+        if let service = controller.keyRejected { return "Ready, \(service) key rejected" }
+        return "Ready, \(SpeechService.cloud?.service.name ?? "Groq") cloud"
     }
 }
 

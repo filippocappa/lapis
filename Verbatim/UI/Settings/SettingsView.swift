@@ -17,7 +17,12 @@ struct SettingsView: View {
         }
     }
 
-    // `-settingsTab speech` opens on a given page (handy for screenshots).
+    // `-settingsTab speech` opens on a given page, `-settingsHeight 1800` makes the window tall (handy for screenshots).
+    #if DEBUG
+    static let height = max(540, UserDefaults.standard.double(forKey: "settingsHeight"))
+    #else
+    static let height = 540.0
+    #endif
     @State private var section = UserDefaults.standard.string(forKey: "settingsTab").flatMap(Section.init(rawValue:)) ?? .general
 
     var body: some View {
@@ -41,7 +46,7 @@ struct SettingsView: View {
             .navigationTitle(section.title)
         }
         // 16:9, like a small version of the main window. Every page scrolls inside it, so it never resizes.
-        .frame(width: 960, height: 540)
+        .frame(width: 960, height: Self.height)
     }
 }
 
@@ -263,9 +268,8 @@ private struct SpeechSettings: View {
     @AppStorage(Prefs.Key.language) private var language = "auto"
     @AppStorage(Prefs.Key.offlineLanguage) private var offlineLanguage = "en"
     @AppStorage(Prefs.Key.microphone) private var microphone = Microphone.automatic
-    @AppStorage(Prefs.Key.cleanupModel) private var model = Prefs.defaultCleanupModel
-    @AppStorage(Prefs.Key.recapModel) private var recapModel = Prefs.defaultRecapModel
     @AppStorage(Prefs.Key.speechEngine) private var engine = "groq"
+    @AppStorage(Prefs.Key.textService) private var textChoice = "groq"
     @AppStorage(Prefs.Key.liveWords) private var liveWords = false
     @AppStorage(Prefs.Key.localText) private var localText = LocalText.Kind.apple.rawValue
     @State private var models = LocalModels.shared
@@ -329,21 +333,44 @@ private struct SpeechSettings: View {
                 }
             }
 
-            SettingsGroup(title: "Engines", footer: enginesFooter) {
-                SettingsRow(symbol: "arrow.triangle.branch", title: "Speech goes to",
-                            detail: engine == "local" ? "Speech, cleanup and meeting recaps stay on this Mac." : "Groq when you're online, this Mac when you're not or Groq is slow.") {
+            SettingsGroup(title: "Speech", footer: enginesFooter) {
+                SettingsRow(symbol: "arrow.triangle.branch", title: "Speech goes to", detail: speech.blurb) {
                     Picker("", selection: $engine) {
-                        Text("Groq first").tag("groq")
-                        Text("Only this Mac").tag("local")
+                        ForEach(SpeechService.allCases) { s in
+                            if s == .local { Divider() }
+                            Text(s == .local ? "Only this Mac" : s.name).tag(s.rawValue)
+                        }
                     }
-                    .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
+                    .onChange(of: engine) { SyncedStyle.push(Prefs.Key.speechEngine) }
                 }
-                SettingsRow(symbol: "cloud", title: "Groq", detail: "Whisper large v3 turbo in the cloud. The fastest, English and Italian in one go.") {
-                    Text(Keychain.groqKey == nil ? "No key" : engine == "local" ? "Off" : "In use").foregroundStyle(.secondary)
+                if speech != .local {
+                    keyRow(ServiceKeyField(speech).id(speech.rawValue))
                 }
                 ForEach(LocalModel.allCases) { LocalModelRow(model: $0) }
+                SettingsRow(symbol: "apple.logo", title: "Apple speech", detail: "Built into macOS, nothing to download. One language at a time.") {
+                    Text(models.active == nil ? (SpeechService.cloud == nil || engine == "local" ? "In use" : "Backup") : "Last resort")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            SettingsGroup(title: "Cleanup and recaps", footer: textFooter) {
+                SettingsRow(symbol: "sparkles", title: "Text goes to", detail: text.blurb) {
+                    Picker("", selection: $textChoice) {
+                        ForEach(TextService.allCases) { t in
+                            if t == .local { Divider() }
+                            Text(t == .local ? "On this Mac" : t.name).tag(t.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .onChange(of: textChoice) { SyncedStyle.push(Prefs.Key.textService) }
+                }
+                // One key for both when it's the same service (Groq, OpenAI).
+                if text != .local, text.account != speech.account {
+                    keyRow(ServiceKeyField(text).id(text.rawValue))
+                }
                 SettingsRow(symbol: localText == LocalText.Kind.server.rawValue ? "server.rack" : "apple.intelligence",
                             title: "Text on this Mac", detail: localTextDetail) {
                     Picker("", selection: $localText) {
@@ -352,57 +379,70 @@ private struct SpeechSettings: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                SettingsRow(symbol: "apple.logo", title: "Apple speech", detail: "Built into macOS, nothing to download. One language at a time.") {
-                    Text(models.active == nil ? (Keychain.groqKey == nil || engine == "local" ? "In use" : "Backup") : "Last resort")
-                        .foregroundStyle(.secondary)
-                }
             }
 
             if localText == LocalText.Kind.server.rawValue { LocalServerGroup() }
 
-            SettingsGroup(title: "Groq",
-                          footer: "Speech goes to Groq's Whisper and comes back in a fraction of a second. Without a key, or offline, \(AppInfo.name) uses Apple's speech engine on this Mac.") {
-                VStack(alignment: .leading, spacing: 0) {
-                    SettingsRow(symbol: "key", title: "API key") { EmptyView() }
-                    GroqKeyField()
-                        .padding(.leading, 52)
-                        .padding(.trailing, 12)
-                        .padding(.bottom, 12)
+            if speech == .groq || text == .groq { GroqUsageGroup() }
+
+            SettingsGroup(title: "Advanced", footer: "Empty means the service's own default, shown in grey.") {
+                if speech != .local {
+                    SettingsRow(symbol: "waveform", title: "Speech model", detail: "The \(speech.name) model that transcribes.") {
+                        ModelField(key: speech.modelKey, placeholder: speech.defaultModel.isEmpty ? "Default" : speech.defaultModel)
+                            .id(speech.modelKey)
+                    }
+                }
+                if text != .local {
+                    SettingsRow(symbol: "cpu", title: "Cleanup model", detail: "The \(text.name) model that tidies up dictation and runs commands.") {
+                        ModelField(key: text.modelKey(.fast), placeholder: text.defaultModel(.fast)).id(text.modelKey(.fast))
+                    }
+                    SettingsRow(symbol: "doc.text", title: "Recap model",
+                                detail: text == .groq ? "Meeting recaps and follow-up emails. A different model from cleanup gets its own free allowance."
+                                    : "Meeting recaps, names and follow-up emails.") {
+                        ModelField(key: text.modelKey(.main), placeholder: text.defaultModel(.main)).id(text.modelKey(.main))
+                    }
                 }
             }
+        }
+    }
 
-            GroqUsageGroup()
+    private var speech: SpeechService { SpeechService(rawValue: engine) ?? .groq }
+    private var text: TextService { TextService(rawValue: textChoice) ?? .groq }
 
-            SettingsGroup(title: "Advanced") {
-                SettingsRow(symbol: "cpu", title: "Cleanup model", detail: "The Groq model that tidies up and rewrites.") {
-                    TextField("", text: $model, prompt: Text(Prefs.defaultCleanupModel))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 200)
-                }
-                SettingsRow(symbol: "doc.text", title: "Recap model",
-                            detail: "Meeting recaps and follow-up emails. A different model from cleanup gets its own free allowance.") {
-                    TextField("", text: $recapModel, prompt: Text(Prefs.defaultRecapModel))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 200)
-                }
-            }
+    private func keyRow(_ field: some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(symbol: "key", title: "API key") { EmptyView() }
+            field
+                .padding(.leading, 52)
+                .padding(.trailing, 12)
+                .padding(.bottom, 12)
         }
     }
 }
 
 extension SpeechSettings {
     fileprivate var localTextDetail: String {
-        let role = engine == "local" || Keychain.groqKey == nil ? "Cleans up text and writes meeting recaps." : "Cleans up text and writes recaps when Groq is slow or out of reach."
+        let role = text == .local || Chat.chain(.fast).allSatisfy({ $0.service == .local })
+            ? "Cleans up text and writes meeting recaps." : "Cleans up text and writes recaps when \(text.name) is slow or out of reach."
         if localText == LocalText.Kind.server.rawValue {
-            return "\(role) A model you run with Ollama, LM Studio or the like, cleaning up like Groq. Apple Intelligence if it doesn't answer."
+            return "\(role) A model you run with Ollama, LM Studio or the like, cleaning up like the cloud. Apple Intelligence if it doesn't answer."
         }
-        return MacModel.unavailableReason ?? "\(role) Lighter than Groq: punctuation and filler words, your words stay as they are."
+        return MacModel.unavailableReason ?? "\(role) Lighter than the cloud: punctuation and filler words, your words stay as they are."
     }
 
     fileprivate var enginesFooter: String {
-        if engine == "local", models.active == nil { return "Download a model above to keep everything on this Mac. Until then, Groq is used." }
-        if engine == "local" { return "Nothing leaves this Mac. Commands (right ⌥) still use Groq." }
-        return "Models on this Mac work offline and cost nothing. When Groq is down or out of free requests, the text model on this Mac cleans up instead."
+        if engine == "local", models.active == nil { return "Download a model above to keep the audio on this Mac. Until then, Groq is used." }
+        if engine == "local" { return "The audio never leaves this Mac." }
+        let name = speech.name
+        let fallback = speech != .groq && speech.key == nil ? " Until it has a key, Groq is used." : ""
+        return "\(name) when you're online, the model on this Mac when you're not or \(name) is slow. Models on this Mac work offline and cost nothing.\(fallback)"
+    }
+
+    fileprivate var textFooter: String {
+        if text == .local { return "Nothing leaves this Mac: no Claude for names, no Ask. Commands (right ⌥) still use Groq, as nothing here can do them." }
+        let fallback = text != .groq && text.key == nil ? " Until it has a key, Groq is used." : ""
+        let then = text == .groq ? "the text model on this Mac takes over" : "Groq takes over, then the text model on this Mac"
+        return "Cleanup, commands, meeting recaps and follow-ups. When \(text.name) fails, \(then).\(fallback)"
     }
 }
 
@@ -496,7 +536,7 @@ private struct LocalModelRow: View {
         case .ready:
             HStack(spacing: 10) {
                 if models.active == model {
-                    Text(engine == "local" || Keychain.groqKey == nil ? "In use" : "Backup").foregroundStyle(.secondary)
+                    Text(engine == "local" || SpeechService.cloud == nil ? "In use" : "Backup").foregroundStyle(.secondary)
                 } else {
                     Button("Use") { chosen = model.rawValue }
                 }
@@ -671,87 +711,11 @@ struct PermissionRow: View {
 }
 
 struct GroqKeyField: View {
-    var body: some View {
-        KeyField(prompt: "Paste your key, starts with gsk_", saved: Keychain.groqKey,
-                 link: URL(string: "https://console.groq.com/keys")!, linkText: "Get a free key at console.groq.com",
-                 validate: Groq.validate(key:)) { Keychain.groqKey = $0 }
-    }
+    var body: some View { ServiceKeyField(TextService.groq) }
 }
 
 struct ClaudeKeyField: View {
-    var body: some View {
-        KeyField(prompt: "Paste your key, starts with sk-ant-", saved: Keychain.claudeKey,
-                 link: URL(string: "https://console.anthropic.com/settings/keys")!, linkText: "Get a key at console.anthropic.com",
-                 validate: Claude.validate(key:)) { Keychain.claudeKey = $0 }
-    }
-}
-
-/// A secret key: paste, test, save in the keychain.
-private struct KeyField: View {
-    let prompt: String
-    let link: URL
-    let linkText: String
-    let validate: (String) async -> Result<Void, Error>
-    let save: (String) -> Void
-    @State private var key: String
-    @State private var status: Status = .idle
-
-    enum Status: Equatable { case idle, testing, ok, failed(String) }
-
-    init(prompt: String, saved: String?, link: URL, linkText: String,
-         validate: @escaping (String) async -> Result<Void, Error>, save: @escaping (String) -> Void) {
-        self.prompt = prompt
-        self.link = link
-        self.linkText = linkText
-        self.validate = validate
-        self.save = save
-        _key = State(initialValue: saved ?? "")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SecureField("API key", text: $key, prompt: Text(prompt))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: .infinity)
-                    .onSubmit(test)
-                Button(status == .testing ? "Testing…" : "Save and test", action: test)
-                    .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || status == .testing)
-            }
-            HStack(spacing: 6) {
-                switch status {
-                case .idle:
-                    Link(destination: link) { Text(linkText).underline() }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                case .testing:
-                    ProgressView().controlSize(.mini)
-                case .ok:
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text("Works. Saved in your keychain.").font(.caption)
-                case let .failed(message):
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text(message).font(.caption).lineLimit(2)
-                }
-            }
-        }
-    }
-
-    private func test() {
-        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !k.isEmpty else { return }
-        status = .testing
-        Task {
-            switch await validate(k) {
-            case .success:
-                save(k)
-                status = .ok
-            case let .failure(error):
-                status = .failed(error.localizedDescription)
-            }
-        }
-    }
+    var body: some View { ServiceKeyField(TextService.claude) }
 }
 
 // MARK: - Meetings
@@ -807,8 +771,8 @@ private struct MeetingSettings: View {
 
             SettingsGroup(title: "Speech", footer: speechFooter) {
                 SettingsRow(symbol: "waveform", title: "Transcribed with",
-                            detail: "Parakeet on this Mac is more accurate on calls than Groq, and the audio never leaves the Mac.") {
-                    Text(models.state(.parakeet) == .ready ? "Parakeet" : Keychain.groqKey != nil ? "Groq" : "Apple speech")
+                            detail: "Parakeet on this Mac comes first when it's there: on calls it heard better than Groq, and the audio never leaves the Mac.") {
+                    Text(models.state(.parakeet) == .ready ? "Parakeet" : SpeechService.cloud?.service.name ?? "Apple speech")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -865,7 +829,7 @@ private struct MeetingSettings: View {
             }
 
             SettingsGroup(title: "Claude",
-                          footer: "After the call, Claude reads the transcript, fixes misheard names (people, companies, products) and works out who Person 1, Person 2… are. It sends the transcript to Anthropic, so it's off with “Only this Mac”. About $0.10 for an hour of call, paid from your Anthropic credit.") {
+                          footer: "After the call, Claude reads the transcript, fixes misheard names (people, companies, products) and works out who Person 1, Person 2… are. It sends the transcript to Anthropic, so it's off when text stays on this Mac. Without it, the service for recaps does the same, less well. About $0.10 for an hour of call, paid from your Anthropic credit.") {
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsRow(symbol: "key", title: "API key") { EmptyView() }
                     ClaudeKeyField()
@@ -880,8 +844,9 @@ private struct MeetingSettings: View {
     }
 
     private var speechFooter: String {
-        if models.state(.parakeet) == .ready { return "If Parakeet fails on a piece, Groq does it." }
-        return "Download Parakeet in Speech for better meeting notes. Until then, Groq does it."
+        let cloud = SpeechService.cloud?.service.name ?? "Apple's speech"
+        if models.state(.parakeet) == .ready { return "If Parakeet fails on a piece, \(cloud) does it." }
+        return "Download Parakeet in Speech for better meeting notes. Until then, \(cloud) does it."
     }
 }
 

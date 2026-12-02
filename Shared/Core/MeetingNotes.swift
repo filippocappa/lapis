@@ -252,7 +252,8 @@ final class MeetingNotes {
                 log.error("meeting piece failed on Parakeet: \(error.localizedDescription, privacy: .public)")
             }
         }
-        if text == nil, let key = Keychain.groqKey, !(Prefs.localOnly && local != nil), !GroqLimits.speechResting {
+        if text == nil, let cloud = SpeechService.cloud, !(Prefs.localOnly && local != nil) {
+            let key = cloud.key
             let up = Groq.upload(audio)
             // On a piece that's nearly silent, Whisper reads the prompt back, so only send it when there's real talk.
             var words: [String] = []
@@ -265,12 +266,14 @@ final class MeetingNotes {
                 }
             }
             do {
-                var t = try await Groq.transcribe(wav: up.data, key: key, prompt: words.joined(separator: ", "),
-                                                  language: nil, filename: up.filename, timeout: 30)
+                // The paid services are given longer: AssemblyAI uploads the piece, then waits for its turn.
+                let timeout: TimeInterval = cloud.service == .groq ? 30 : cloud.service == .assemblyai ? 120 : 60
+                var t = try await CloudSpeech.transcribe(cloud.service, key: key, audio: up.data, filename: up.filename,
+                                                         words: words, language: nil, timeout: timeout)
                 // Sometimes Whisper answers a whole piece with a few Dictionary words ("SaaS, Pia, Pia") and drops
                 // the speech. Tested on real calls (Nov 2026): about 1 piece in 10. Far too few words for the talking
                 // means that happened, so ask again without the words and keep the fuller answer.
-                if !words.isEmpty, Double(t.text.split(separator: " ").count) < speech * 1.5,
+                if cloud.service == .groq, !words.isEmpty, Double(t.text.split(separator: " ").count) < speech * 1.5,
                    let plain = try? await Groq.transcribe(wav: up.data, key: key, prompt: nil, language: nil,
                                                           filename: up.filename, timeout: 30),
                    plain.text.split(separator: " ").count > t.text.split(separator: " ").count {
@@ -280,7 +283,7 @@ final class MeetingNotes {
                 segments = t.segments
                 if let l = t.language { language = l }
             } catch {
-                log.error("meeting piece failed on Groq: \(error.localizedDescription, privacy: .public)")
+                log.error("meeting piece failed on \(cloud.service.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
         if text == nil, let local, !(parakeet && local == .parakeet) {
@@ -591,8 +594,8 @@ final class MeetingNotes {
 
     // MARK: Recap
 
-    /// Writes the recap on top of the transcript, with Groq or, for "Only this Mac" or when Groq fails,
-    /// with Apple Intelligence on this Mac.
+    /// Writes the recap on top of the transcript, with the chosen service, then Groq, then your own model, then
+    /// Apple Intelligence on this device.
     func finish() async -> Bool {
         let transcript = plainTranscript()
         guard !transcript.isEmpty else { write(recap: "_Nothing was said, or the call couldn't be heard._"); return false }
@@ -605,27 +608,21 @@ final class MeetingNotes {
         rememberVoices()
         // Again, now that Claude has put names on the voices: the recap says "Sarah", not "Person 1".
         let named = plainTranscript()
-        let key = Keychain.groqKey
         var failure: Error?
         // What the fallbacks start from: the transcript, or less of it when Groq got part of the way.
         var source = named
-        if let key, !(Prefs.localOnly && LocalText.isAvailable) {
-            do {
-                write(recap: try await chatRecap(named, key: key, model: Prefs.recapModel, salvage: { source = $0 }))
-                return true
-            } catch {
-                log.error("recap failed on Groq: \(error.localizedDescription, privacy: .public)")
-                failure = error
-            }
-        }
-        if LocalText.usesServer, let url = LocalServer.url {
+        // The chosen service, then Groq, then your own model. "On this device" goes straight to your own model,
+        // and to the cloud only when nothing here can write it.
+        var targets = Chat.chain(.main)
+        if TextService.staysHere, !LocalText.isAvailable, let groq = Chat.target(.groq, .main) { targets = [groq] }
+        for target in targets {
             do {
                 let started = Date()
-                write(recap: try await chatRecap(source, key: LocalServer.key, model: LocalServer.model, server: url))
-                log.notice("recap on your own model in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
+                write(recap: try await chatRecap(source, target, salvage: { source = $0 }))
+                log.notice("recap on \(target.service.rawValue, privacy: .public) in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
                 return true
             } catch {
-                log.error("recap failed on your own model: \(error.localizedDescription, privacy: .public)")
+                log.error("recap failed on \(target.service.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 failure = error
             }
         }
@@ -641,7 +638,7 @@ final class MeetingNotes {
                 failure = error
             }
         }
-        let why = failure?.localizedDescription ?? "add a Groq key, turn on Apple Intelligence or set up your own model"
+        let why = failure?.localizedDescription ?? "add a key in Settings, turn on Apple Intelligence or set up your own model"
         write(recap: "_The recap couldn't be written (\(why)). The transcript is below._")
         return false
     }
@@ -650,11 +647,11 @@ final class MeetingNotes {
 
     /// Claude reads the whole transcript, fixes misheard names and says who "Person 1", "Person 2"… are:
     /// sure when the transcript makes it clear, a guess ("Luca?", to confirm) from a clue like "come ha detto
-    /// Luca". Before the recap is written. Without a Claude key, Groq's model does it the same way.
-    /// With "Only this Mac", or if it fails, the transcript stays as it was.
+    /// Luca". Before the recap is written. Without a Claude key, the chosen service's main model does it the same
+    /// way (or Groq's). With "On this device" for text, or if it fails, the transcript stays as it was.
     @discardableResult
     func review() async -> Claude.Review? {
-        guard !Prefs.localOnly, !lines.isEmpty else { return nil }
+        guard !TextService.staysHere, !lines.isEmpty else { return nil }
         // Voices still without a name: "Person 1"… (captions or a call of two may have named them already),
         // and guesses from last time, "Luca?", to look at again.
         var labels: [String] = []
@@ -667,15 +664,14 @@ final class MeetingNotes {
         let transcript = plainTranscript()
         do {
             let review: Claude.Review
-            if let key = Keychain.claudeKey {
+            if let claude = Chat.claude {
                 review = try await Claude.review(transcript: transcript, title: title, names: knownNames, labels: labels,
-                                                 people: people, inRoom: inRoom, recorder: recorder, key: key)
-            } else if let key = Keychain.groqKey {
+                                                 people: people, inRoom: inRoom, recorder: recorder, key: claude.key)
+            } else if let target = Chat.chain(.main).first(where: { $0.service != .local }) {
                 let (prompt, schema) = Claude.reviewPrompt(transcript: transcript, title: title, names: knownNames,
                                                            labels: labels, people: people, inRoom: inRoom, recorder: recorder)
-                let shape = String(decoding: (try? JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
-                let text = try await Groq.chat([["role": "user", "content": prompt + "\n\nAnswer with JSON only, matching this JSON schema:\n" + shape]],
-                                               key: key, model: Prefs.recapModel, maxTokens: 8000, timeout: 90, json: true)
+                let text = try await target.send([["role": "user", "content": prompt]], maxTokens: 8000,
+                                                 timeout: target.service == .groq ? 90 : 180, schema: schema, what: "names")
                 review = try Claude.decodeReview(text, labels: labels)
             } else {
                 return nil
@@ -694,16 +690,16 @@ final class MeetingNotes {
         }
     }
 
-    /// The recap from Groq, or from your own model when `server` is set. Long calls are summarised in parts
-    /// first. On Groq the parts are big and a minute apart, for its per-minute token cap; your own model has no
-    /// cap but often a small window (a few thousand tokens in Ollama unless told otherwise), so its parts are small.
+    /// The recap from `target`. Long calls are summarised in parts first. On Groq the parts are big and a minute
+    /// apart, for its per-minute token cap; your own model has no cap but often a small window (a few thousand
+    /// tokens in Ollama unless told otherwise), so its parts are small; the paid services read a whole hour at once.
     /// `salvage` gets what's done so far after each part (notes on the parts done, then the rest of the transcript
     /// as it is), so when Groq stops halfway (its free limit, from 14 Dec 2026) the fallback doesn't start over.
-    private func chatRecap(_ transcript: String, key: String, model: String, server: URL? = nil,
+    private func chatRecap(_ transcript: String, _ target: Chat.Target,
                            salvage: (String) -> Void = { _ in }) async throws -> String {
-        let size = server == nil ? 14_000 : 6_000
-        let pause: Duration = server == nil ? .seconds(62) : .zero
-        let timeout: TimeInterval = server == nil ? 60 : 180
+        let size = target.partSize
+        let pause = target.pause
+        let timeout = target.longTimeout
         var parts: [String] = []
         var current = ""
         for line in transcript.split(separator: "\n") {
@@ -717,10 +713,10 @@ final class MeetingNotes {
             var notes: [String] = []
             for (i, p) in parts.enumerated() {
                 if i > 0 { try await Task.sleep(for: pause) }
-                notes.append(try await Groq.chat([
+                notes.append(try await target.send([
                     ["role": "system", "content": "You take notes on part of a meeting transcript. Write dense bullet points of everything discussed, decided and assigned, with who said it. Start each bullet with the time of the line it comes from, as written in the transcript, like [12:34]. Same language as the transcript. No preamble."],
                     ["role": "user", "content": p],
-                ], key: key, model: model, maxTokens: 1500, timeout: timeout, server: server))
+                ], maxTokens: 1500, timeout: timeout, what: "recap part"))
                 let rest = parts.dropFirst(i + 1).joined()
                 salvage(notes.enumerated().map { "Notes on part \($0.offset + 1):\n\($0.element)" }.joined(separator: "\n\n")
                         + (rest.isEmpty ? "" : "\n\nThe rest of the transcript:\n" + rest))
@@ -728,7 +724,7 @@ final class MeetingNotes {
             source = notes.enumerated().map { "Part \($0.offset + 1):\n\($0.element)" }.joined(separator: "\n\n")
             try await Task.sleep(for: pause)
         }
-        let recap = try await Groq.chat([
+        let recap = try await target.send([
             ["role": "system", "content": """
             You write the recap of a meeting from its transcript (or from notes on its parts). "You" is the person who \
             recorded it. Everyone else is "Them", or "Person 1", "Person 2" and so on when their voices were told apart; \
@@ -745,7 +741,7 @@ final class MeetingNotes {
             Be specific and short. Don't invent anything that isn't in the text. No preamble.
             """],
             ["role": "user", "content": source],
-        ], key: key, model: model, maxTokens: 2000, timeout: server == nil ? 90 : 180, server: server)
+        ], maxTokens: 2000, timeout: target.service == .groq ? 90 : 180, what: "recap")
         return Self.dropEmptySections(recap)
     }
 

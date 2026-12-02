@@ -95,15 +95,6 @@ struct HistoryTab: View {
         let words = items.reduce(0) { $0 + $1.words }
         return "\(items.count) · \(Format.number(words)) words"
     }
-
-    static func engineName(_ engine: String) -> String {
-        switch engine {
-        case "groq": "Groq cloud"
-        case "parakeet": "Parakeet, on the Mac"
-        case "whisper": "Whisper, on the Mac"
-        default: "Apple, on the Mac"
-        }
-    }
 }
 
 /// The time, then what was pasted, then the app it went into (its icon from the Mac) and how long it was.
@@ -167,7 +158,7 @@ private struct DictationDetail: View {
                     row("Words", "\(d.words)")
                     row("Speaking", Format.duration(d.audioSeconds))
                     row("Ready in", Format.seconds(d.latencyMs))
-                    row("Engine", HistoryTab.engineName(d.engine))
+                    row("Engine", EngineName.of(d.engine, device: "the Mac"))
                 }
                 .font(.callout)
                 .padding(16)

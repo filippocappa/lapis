@@ -64,14 +64,17 @@ enum LocalServer {
     static var isSet: Bool { url != nil && !model.isEmpty }
 
     /// The models the server has, for the Settings check.
-    static func models(at url: URL) async throws -> [String] {
+    /// Also any OpenAI-style service's, with its `key`.
+    static func models(at url: URL, key: String = "") async throws -> [String] {
         var req = URLRequest(url: url.appendingPathComponent("models"))
-        req.timeoutInterval = 5
+        if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        req.timeoutInterval = key.isEmpty ? 5 : 15
         let (data, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw GroqError(message: "The server said \(code)", status: code) }
+        guard code == 200 else { throw ServiceError(message: "The server said \(code)", status: code) }
         struct R: Decodable { struct M: Decodable { let id: String }; let data: [M] }
-        return try JSONDecoder().decode(R.self, from: data).data.map(\.id).sorted()
+        // Gemini names them "models/gemini-…", but is asked for them without the "models/".
+        return try JSONDecoder().decode(R.self, from: data).data.map { $0.id.replacingOccurrences(of: "models/", with: "") }.sorted()
     }
 
     /// A one-word request, so the model is in memory by the time the dictation ends.

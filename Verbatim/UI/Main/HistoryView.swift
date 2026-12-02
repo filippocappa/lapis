@@ -190,7 +190,7 @@ private struct HistoryInspector: View {
                         row("Words", "\(item.words)")
                         row("Speaking", Format.duration(item.audioSeconds))
                         row("Ready in", Format.seconds(item.latencyMs))
-                        row("Engine", HistoryView.engineName(item.engine))
+                        row("Engine", EngineName.of(item.engine, device: "this Mac"))
                     }
                     .font(.callout)
                     HStack {
@@ -215,13 +215,3 @@ private struct HistoryInspector: View {
     }
 }
 
-extension HistoryView {
-    static func engineName(_ engine: String) -> String {
-        switch engine {
-        case "groq": "Groq cloud"
-        case "parakeet": "Parakeet, on this Mac"
-        case "whisper": "Whisper, on this Mac"
-        default: "Apple, on this Mac"
-        }
-    }
-}

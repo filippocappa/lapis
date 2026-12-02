@@ -437,53 +437,34 @@ extension Commands {
 // MARK: Which model answers
 
 extension Commands {
-    private static let log = Logger(subsystem: AppInfo.bundleID, category: "commands")
-
-    /// Groq, when there's a key and its free limit isn't used up.
-    private static var groqKey: String? {
-        guard let key = Keychain.groqKey, GroqLimits.restingUntil(Prefs.cleanupModel) == nil else { return nil }
-        return key
+    /// Who answers, in order: the chosen service, then Groq, then Claude's Haiku (it costs a little per request).
+    /// With "On this device" for text only Groq, as before: nothing on this Mac does commands.
+    static var targets: [Chat.Target] {
+        if TextService.staysHere { return Chat.target(.groq, .fast).map { [$0] } ?? [] }
+        var out = Chat.chain(.fast).filter { $0.service != .local }
+        if !out.contains(where: { $0.service == .claude }), let claude = Chat.target(.claude, .fast) { out.append(claude) }
+        return out
     }
-    /// Claude, unless only this Mac may be used. It costs a little per request, so it's the second choice.
-    private static var claudeKey: String? { Prefs.localOnly ? nil : Keychain.claudeKey }
 
-    /// Why commands and translating can't run right now ("needs a Groq or Claude key"), or nil when they can.
+    /// Why commands and translating can't run right now ("needs a key…"), or nil when they can.
     /// Nothing on this Mac does them, so this is said before the talking rather than after.
     static var unavailable: String? {
-        if groqKey != nil || claudeKey != nil { return nil }
+        if !targets.isEmpty { return nil }
         if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) {
-            return GroqError.resting(until: until).message + (Keychain.claudeKey == nil ? ". A Claude key in Settings would take over." : "")
+            return ServiceError.resting(until: until).message + (Keychain.claudeKey == nil ? ". A Claude key in Settings would take over." : "")
         }
-        return "needs a Groq or Claude key"
+        return "needs a key for Groq, Claude or another service in Settings"
     }
 
-    /// Groq first, being free and quick; Claude when there's no Groq key, its limit is used up, or it fails.
-    /// `schema` asks for JSON: Groq's JSON mode, Claude's structured output.
+    /// Each of `targets` in turn until one answers. `schema` asks for JSON: Claude's structured output, the
+    /// others' JSON mode with the schema in the prompt.
     static func ask(_ messages: [[String: String]], maxTokens: Int, timeout: TimeInterval,
                     schema: [String: Any]? = nil, what: String) async throws -> String {
-        let claude = claudeKey
-        if let key = groqKey {
-            do {
-                return try await Groq.chat(messages, key: key, model: Prefs.cleanupModel, maxTokens: maxTokens,
-                                           timeout: timeout, json: schema != nil)
-            } catch {
-                if Task.isCancelled || claude == nil { throw error }
-                log.error("groq \(what, privacy: .public) failed, asking Claude: \(error.localizedDescription, privacy: .public)")
-            }
+        let targets = targets
+        if targets.isEmpty {
+            if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) { throw ServiceError.resting(until: until) }
+            throw Claude.Failure(message: "This needs a key for Groq, Claude or another service")
         }
-        guard let key = claude else {
-            if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) { throw GroqError.resting(until: until) }
-            throw Claude.Failure(message: "This needs a Groq or Claude key")
-        }
-        // Claude takes one message here: the system prompt, with any example turns added to it, and the last turn.
-        var system = messages.first { $0["role"] == "system" }?["content"] ?? ""
-        let turns = messages.filter { $0["role"] != "system" }
-        let examples = stride(from: 0, to: turns.count - 2, by: 2).map {
-            "<example>\n<said>\(turns[$0]["content"] ?? "")</said>\n<reply>\(turns[$0 + 1]["content"] ?? "")</reply>\n</example>"
-        }
-        if !examples.isEmpty { system += "\n\nExamples:\n" + examples.joined(separator: "\n") }
-        return try await Claude.send(turns.last?["content"] ?? "", system: system, key: key, model: Claude.fastModel,
-                                     effort: "low", thinking: false, schema: schema, maxTokens: maxTokens,
-                                     timeout: max(timeout, 20), what: what)
+        return try await Chat.ask(targets, messages, maxTokens: maxTokens, timeout: timeout, schema: schema, what: what)
     }
 }

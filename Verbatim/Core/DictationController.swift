@@ -83,7 +83,8 @@ final class DictationController {
         case assistant // nothing selected and not open/search: writes at the cursor or answers, using the screen
     }
     private(set) var accessibilityTrusted = AXIsProcessTrusted()
-    private(set) var keyRejected = false
+    /// The speech service that turned the key away on the last dictation ("Groq"), nil when it was fine.
+    private(set) var keyRejected: String?
     var isPaused = Prefs.paused {
         didSet { Prefs.paused = isPaused; if isPaused { cancel() } }
     }
@@ -298,19 +299,19 @@ final class DictationController {
 
         dropParts()
         let local = LocalModels.shared.active
-        if !isCommand, Prefs.localOnly || Keychain.groqKey == nil || !connectivity.isOnline { LocalText.prewarm() }
+        if !isCommand, !connectivity.isOnline || Chat.chain(.fast).allSatisfy({ $0.service == .local }) { LocalText.prewarm() }
         if let local {
             // Load the model while you talk, so it's ready when you stop: as the engine, or to race a slow Groq.
             // Unloaded after 10 minutes without dictating.
             Task { try? await LocalSpeech.shared.warm(local) }
         }
-        if let key = Keychain.groqKey, connectivity.isOnline, !(Prefs.localOnly && local != nil), !GroqLimits.speechResting {
-            Groq.prewarm(key: key)
+        if let cloud = SpeechService.cloud, connectivity.isOnline, !(Prefs.localOnly && local != nil) {
+            if cloud.service == .groq { Groq.prewarm(key: cloud.key) }
             if !isCommand {
                 partWatcher = Task { [weak self] in
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .seconds(1))
-                        self?.sendPartIfPaused(key: key)
+                        self?.sendPartIfPaused(cloud)
                     }
                 }
             }
@@ -356,7 +357,7 @@ final class DictationController {
 
     /// Every second while recording: once there's 15 s of new audio, cut it at the latest pause
     /// and transcribe that part now, so at the end only the last stretch is left to wait for.
-    private func sendPartIfPaused(key: String) {
+    private func sendPartIfPaused(_ cloud: SpeechCloud) {
         guard phase == .listening else { return }
         let start = parts.last?.end ?? 0
         let count = recorder.sampleCount
@@ -371,7 +372,7 @@ final class DictationController {
         let task = Task<Groq.Transcript?, Never> { [weak self] in
             guard let self else { return nil }
             let t: Groq.Transcript?
-            do { t = try await self.cloudTranscript(Clip.boost(part), key: key, words: words) } catch {
+            do { t = try await self.cloudTranscript(Clip.boost(part), cloud, words: words) } catch {
                 if !Task.isCancelled { self.log.error("early part failed: \(error.localizedDescription, privacy: .public)") }
                 t = nil
             }
@@ -456,7 +457,6 @@ final class DictationController {
                          field: FocusedField?, app: NSRunningApplication?,
                          sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = []) async {
         let entries = Vocabulary.all()
-        let key = Keychain.groqKey
         let translating = command == .translate
         defer { if translating, !phase.isBusy { command = nil } }
         guard let (transcript, engine) = await transcribe(samples, entries, sent: sent) else { return }
@@ -490,7 +490,7 @@ final class DictationController {
             var formatted = false
             if tone != .exact, raw.split(whereSeparator: \.isWhitespace).count > 3 {
                 let cl = signposter.beginInterval("cleanup")
-                if let cleaned = await clean(raw, speech: engine, key: key, style: style, tone: tone, entries: entries, app: app) {
+                if let cleaned = await clean(raw, speech: engine, style: style, tone: tone, entries: entries, app: app) {
                     text = cleaned.text
                     formatted = cleaned.formatted
                 }
@@ -551,20 +551,24 @@ final class DictationController {
         }
     }
 
-    /// Groq whenever it may be used (a key, online, not Only this Mac), even when the speech came from the Mac:
+    /// The chosen text service (or Groq) whenever it may be used (a key, online, text not kept on this Mac), even
+    /// when the speech came from the Mac:
     /// a slow transcription says little about the cleanup model, and Apple's takes about a second a sentence
     /// (11.5 s for a 36 s dictation on 27 Nov). The model on this Mac otherwise, or racing a slow Groq: Apple
     /// Intelligence, or your own (Ollama and the like, see LocalText). nil pastes the text as heard. `formatted`
-    /// is true when Groq or your own model did it, which also handles "new line" and the like; Apple's only punctuates.
-    private func clean(_ raw: String, speech engine: String, key: String?, style: CleanupStyle, tone: Tone,
+    /// is true when a service or your own model did it, which also handles "new line" and the like; Apple's only punctuates.
+    private func clean(_ raw: String, speech engine: String, style: CleanupStyle, tone: Tone,
                        entries: [VocabEntry], app: NSRunningApplication?) async -> (text: String, formatted: Bool)? {
-        let groqAllowed = connectivity.isOnline && !(Prefs.localOnly && LocalModels.shared.active != nil)
-            && GroqLimits.restingUntil(Prefs.cleanupModel) == nil
-        if groqAllowed, let key {
-            let model = Prefs.cleanupModel, hints = entries.map(\.hint), appName = app?.localizedName
+        // The chosen service (Groq, Claude, OpenAI…), or Groq when the chosen one has no key. Your own model is
+        // LocalText's job below.
+        let target = connectivity.isOnline ? Chat.chain(.fast).first { $0.service != .local } : nil
+        if let target {
+            let hints = entries.map(\.hint), appName = app?.localizedName
+            let messages = Groq.cleanupMessages(raw, style: style, tone: tone, vocabulary: hints, appName: appName)
+            let quick = target.service == .groq
             let groq: @Sendable () async throws -> (text: String, formatted: Bool)? = {
-                let cleaned = try await Groq.cleanup(raw, key: key, model: model, style: style, tone: tone,
-                                                     vocabulary: hints, appName: appName)
+                let cleaned = try await target.send(messages, maxTokens: raw.count + 600, timeout: quick ? 6 : 10,
+                                                    what: "cleanup")
                 return Cleanup.accept(cleaned, raw: raw).map { ($0, true) }
             }
             let mac: @Sendable () async throws -> (text: String, formatted: Bool)? = {
@@ -573,9 +577,10 @@ final class DictationController {
             LocalText.prewarm()
             // Groq tidies a sentence in well under a second. If it hasn't after a little more, the Mac starts too,
             // and if neither is done by the deadline the text goes in as Whisper wrote it, already punctuated.
-            let backupAfter = 1.2 + Double(raw.count) / 2000
+            // The paid services take a little longer than Groq (Claude Haiku, GPT-6 Luna: about a second more).
+            let backupAfter = quick ? 1.2 + Double(raw.count) / 2000 : 2 + Double(raw.count) / 1000
             do {
-                return try await withDeadline(2.5 + Double(raw.count) / 500) {
+                return try await withDeadline(quick ? 2.5 + Double(raw.count) / 500 : 4 + Double(raw.count) / 300) {
                     try await hedge(after: .seconds(backupAfter), groq, backup: mac)
                 }
             } catch {
@@ -591,10 +596,10 @@ final class DictationController {
     /// wins. nil means it failed and the pill already says so.
     private func transcribe(_ samples: [Float], _ entries: [VocabEntry],
                             sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = []) async -> (Groq.Transcript, String)? {
-        let key = Keychain.groqKey
         let local = LocalModels.shared.active
-        // Resting: Groq turned Whisper away a moment ago (the free plan's limits), so the Mac does it, no race.
-        let useCloud = key != nil && connectivity.isOnline && !(Prefs.localOnly && local != nil) && !GroqLimits.speechResting
+        // The chosen service, or Groq; none when Groq turned Whisper away a moment ago (the free plan's limits),
+        // so the Mac does it, no race.
+        let cloud = connectivity.isOnline && !(Prefs.localOnly && local != nil) ? SpeechService.cloud : nil
 
         #if DEBUG
         DebugAudio.save(samples)
@@ -603,29 +608,35 @@ final class DictationController {
         let stt = signposter.beginInterval("transcribe")
         defer { signposter.endInterval("transcribe", stt) }
         do {
-            guard useCloud, let key else { return try await transcribeOnDevice(samples, entries) }
+            guard let cloud else { return try await transcribeOnDevice(samples, entries) }
             let words = Vocabulary.promptWords(entries)
-            let cloud: @Sendable () async throws -> (Groq.Transcript, String) = { [weak self] in
+            let ask: @Sendable () async throws -> (Groq.Transcript, String) = { [weak self] in
                 guard let self else { throw CancellationError() }
-                return (try await self.groqTranscript(samples, sent: sent, key: key, words: words), "groq")
+                return (try await self.groqTranscript(samples, sent: sent, cloud, words: words), cloud.service.rawValue)
             }
             guard local != nil else {
-                // Only Apple's engine to fall back on: slower and worse, so give Groq until its timeout.
-                do { return try await cloud() } catch {
+                // Only Apple's engine to fall back on: slower and worse, so give the service until its timeout.
+                do { return try await ask() } catch {
                     if Task.isCancelled { return nil }
-                    writingNote = "Groq is slow, using this Mac"
+                    writingNote = "\(cloud.service.name) is slow, using this Mac"
                     LocalText.prewarm()
                     return try await transcribeOnDevice(samples, entries)
                 }
             }
             // Groq answers in about a second nearly every time (95% of dictations were done, cleanup included,
             // within 2.3 s). Still nothing after 1.5 s means it's probably stuck, so the Mac starts too.
+            // The paid services take a little longer (AssemblyAI much longer: it uploads, then waits for the job).
             let seconds = Double(samples.count) / Clip.sampleRate
-            let result = try await hedge(after: .seconds(1.5 + seconds * 0.01), cloud) { [weak self] in
-                guard let self else { throw CancellationError() }
-                return try await self.onDeviceBackup(samples)
+            let wait = switch cloud.service {
+            case .groq: 1.5 + seconds * 0.01
+            case .assemblyai: 5 + seconds * 0.05
+            default: 2.5 + seconds * 0.02
             }
-            if result.1 != "groq" { Groq.dropConnection() }
+            let result = try await hedge(after: .seconds(wait), ask) { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.onDeviceBackup(samples, cloud.service)
+            }
+            if cloud.service == .groq, result.1 != "groq" { Groq.dropConnection() }
             return result
         } catch {
             if !Task.isCancelled { show(.notice(.failed(error.localizedDescription))) }
@@ -635,36 +646,36 @@ final class DictationController {
 
     /// Groq's transcript: the parts sent while you talked plus the rest, or the whole clip.
     private func groqTranscript(_ samples: [Float], sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)],
-                                key: String, words: [String]) async throws -> Groq.Transcript {
+                                _ cloud: SpeechCloud, words: [String]) async throws -> Groq.Transcript {
         do {
             let transcript: Groq.Transcript
-            if let joined = await joinParts(sent, samples: samples, key: key, words: words) {
+            if let joined = await joinParts(sent, samples: samples, cloud, words: words) {
                 transcript = joined
             } else if sent.isEmpty {
-                transcript = try await cloudTranscript(samples, key: key, words: words)
+                transcript = try await cloudTranscript(samples, cloud, words: words)
             } else {
                 // A part sent while you talked failed. Usually a one-off (the next dictation is fine), so send the
                 // whole clip; the Mac is racing it anyway. Giving up on Groq here sent the cleanup to the Mac too.
                 log.error("an early part didn't come back, sending the whole clip")
-                transcript = try await cloudTranscript(samples, key: key, words: words)
+                transcript = try await cloudTranscript(samples, cloud, words: words)
             }
-            keyRejected = false
+            keyRejected = nil
             return transcript
         } catch {
-            if let g = error as? GroqError, g.isAuth { keyRejected = true }
-            if !Task.isCancelled { log.error("Groq failed: \(error.localizedDescription, privacy: .public)") }
+            if let g = error as? ServiceError, g.isAuth { keyRejected = cloud.service.name }
+            if !Task.isCancelled { log.error("\(cloud.service.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)") }
             throw error
         }
     }
 
     /// The Mac's side of the race with Groq.
-    private func onDeviceBackup(_ samples: [Float]) async throws -> (Groq.Transcript, String) {
-        writingNote = "Groq is slow, trying this Mac too"
+    private func onDeviceBackup(_ samples: [Float], _ service: SpeechService) async throws -> (Groq.Transcript, String) {
+        writingNote = "\(service.name) is slow, trying this Mac too"
         LocalText.prewarm()   // if the Mac wins, the cleanup is done here as well
         return try await transcribeOnDevice(samples, Vocabulary.all())
     }
 
-    private func cloudTranscript(_ samples: [Float], key: String, words: [String]) async throws -> Groq.Transcript {
+    private func cloudTranscript(_ samples: [Float], _ cloud: SpeechCloud, words: [String]) async throws -> Groq.Transcript {
         let language = Prefs.language
         let audio = await Task.detached { Groq.upload(samples) }.value
         // Groq usually answers in under a second, even for a minute of audio. If nothing comes back
@@ -672,8 +683,16 @@ final class DictationController {
         // With Parakeet ready the Mac is as quick and nearly as good, so give up on Groq sooner, but not
         // so soon that an ordinary slow answer (3 s now and then) is thrown away: falling back costs more.
         let seconds = Double(samples.count) / Clip.sampleRate
-        let timeout = LocalModels.shared.state(.parakeet) == .ready ? min(7, 4 + seconds * 0.05)
-                                                                    : min(12, 5 + seconds * 0.1)
+        let parakeet = LocalModels.shared.state(.parakeet) == .ready
+        guard cloud.service == .groq else {
+            // The others are slower to answer, AssemblyAI most of all.
+            let slow = cloud.service == .assemblyai ? 2.0 : 1.0
+            let timeout = slow * (parakeet ? min(10, 5 + seconds * 0.1) : min(20, 8 + seconds * 0.2))
+            return try await CloudSpeech.transcribe(cloud.service, key: cloud.key, audio: audio.data, filename: audio.filename,
+                                                    words: words, language: language, timeout: timeout)
+        }
+        let key = cloud.key
+        let timeout = parakeet ? min(7, 4 + seconds * 0.05) : min(12, 5 + seconds * 0.1)
         if language == "auto" {
             return try await Groq.transcribeAuto(wav: audio.data, key: key, words: words, filename: audio.filename,
                                                  timeout: timeout, grace: .milliseconds(500)).pick
@@ -686,11 +705,11 @@ final class DictationController {
     /// The parts sent early plus the rest, as one transcript. nil if there were no parts or one failed,
     /// and then the whole clip goes in one go instead.
     private func joinParts(_ sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)], samples: [Float],
-                           key: String, words: [String]) async -> Groq.Transcript? {
+                           _ cloud: SpeechCloud, words: [String]) async -> Groq.Transcript? {
         guard let last = sent.last else { return nil }
         let rest = Array(samples[min(last.end, samples.count)...])
         async let tail: Groq.Transcript? = Clip.speechSeconds(rest) >= 0.15
-            ? try? await cloudTranscript(rest, key: key, words: words)
+            ? try? await cloudTranscript(rest, cloud, words: words)
             : Groq.Transcript(text: "", language: nil)
         var texts: [String] = []
         var languages: [String: Int] = [:]

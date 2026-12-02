@@ -37,7 +37,7 @@ enum Assistant {
         prompt += "\n\nWhat they said: \(said)"
 
         let text: String
-        if let key = Keychain.claudeKey, !Prefs.localOnly {
+        if let key = Chat.claude?.key {
             let schema: [String: Any] = [
                 "type": "object",
                 "properties": ["mode": ["type": "string", "enum": ["write", "answer"]], "text": ["type": "string"]],
@@ -46,14 +46,15 @@ enum Assistant {
             ]
             text = try await Claude.send(prompt, system: system, images: screen.image.map { [$0] } ?? [], key: key,
                                          effort: "low", schema: schema, maxTokens: 6000, timeout: 60, what: "assistant")
-        } else if let key = Keychain.groqKey {
+        } else if let target = Commands.targets.first {
+            // Without Claude it can't see the screenshot, only the window's text.
             let messages = [
                 ["role": "system", "content": system + "\n\nReply with one JSON object: {\"mode\": \"write\" or \"answer\", \"text\": \"...\"}"],
                 ["role": "user", "content": prompt],
             ]
-            text = try await Groq.chat(messages, key: key, model: Prefs.cleanupModel, maxTokens: 3000, timeout: 20, json: true)
+            text = try await target.send(messages, maxTokens: 3000, timeout: 20, json: true, what: "assistant")
         } else {
-            throw Claude.Failure(message: "The assistant needs a Claude or Groq key")
+            throw Claude.Failure(message: "The assistant needs a key for Claude, Groq or another service")
         }
         var reply = try JSONDecoder().decode(Reply.self, from: Data(text.utf8))
         if reply.writes, !canWrite { reply = Reply(mode: "answer", text: reply.text) }

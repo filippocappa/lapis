@@ -424,7 +424,7 @@ actor LocalSpeech {
     }
 
     /// Words into sentences: a new one after . ? ! or a pause of more than 0.8 s.
-    private static func sentences(_ words: [(word: String, start: Double, end: Double)]) -> [Groq.Segment] {
+    static func sentences(_ words: [(word: String, start: Double, end: Double)]) -> [Groq.Segment] {
         var out: [Groq.Segment] = []
         var current: [(word: String, start: Double, end: Double)] = []
         func flush() {

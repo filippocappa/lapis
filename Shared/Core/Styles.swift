@@ -213,14 +213,14 @@ enum ToneExamples {
     /// Returns true if anything new was saved.
     @discardableResult
     static func fill(_ bundleIDs: [String], name: (String) -> String) async -> Bool {
-        guard let groqKey = Keychain.groqKey else { return false }
+        guard let target = Chat.chain(.main).first(where: { $0.service != .local }) else { return false }
         let missing = bundleIDs.filter { saved($0) == nil && !tried.contains($0) }
         guard !missing.isEmpty else { return false }
         missing.forEach { tried.insert($0) }
         var any = false
         for start in stride(from: 0, to: missing.count, by: 8) {
             let chunk = Array(missing[start..<min(start + 8, missing.count)])
-            guard let made = try? await generate(chunk.map { ($0, name($0)) }, key: groqKey) else { continue }
+            guard let made = try? await generate(chunk.map { ($0, name($0)) }, target) else { continue }
             var all = UserDefaults.standard.dictionary(forKey: key) as? [String: [String: String]] ?? [:]
             for (id, tones) in made where chunk.contains(id) { all[id] = tones; any = true }
             UserDefaults.standard.set(all, forKey: key)
@@ -229,7 +229,7 @@ enum ToneExamples {
         return any
     }
 
-    private static func generate(_ apps: [(id: String, name: String)], key: String) async throws -> [String: [String: String]] {
+    private static func generate(_ apps: [(id: String, name: String)], _ target: Chat.Target) async throws -> [String: [String: String]] {
         let italian = Prefs.language == "it"
         var tones: [String] = [
             "formal: \(Tone.formal.rule ?? "formal, complete sentences")",
@@ -248,9 +248,9 @@ enum ToneExamples {
         Reply with JSON only: {"apps": [{"id": "<the app's id>", "formal": "...", "normal": "...", "casual": "...", "veryCasual": "...", "exact": "..."\(Tone.custom.rule == nil ? "" : ", \"custom\": \"...\"")}]}
         """
         let list = apps.map { "- id: \($0.id), name: \($0.name)" }.joined(separator: "\n")
-        let json = try await Groq.chat([["role": "system", "content": system], ["role": "user", "content": "Apps:\n" + list]],
-                                       key: key, model: Prefs.recapModel, maxTokens: 400 * apps.count + 400,
-                                       timeout: 30, json: true)
+        let json = try await target.send([["role": "system", "content": system], ["role": "user", "content": "Apps:\n" + list]],
+                                         maxTokens: 400 * apps.count + 400, timeout: target.service == .groq ? 30 : 60,
+                                         json: true, what: "tone examples")
         struct R: Decodable { let apps: [[String: String]] }
         guard let data = json.data(using: .utf8) else { return [:] }
         let r = try JSONDecoder().decode(R.self, from: data)
@@ -271,7 +271,8 @@ enum ToneExamples {
 /// The tone of each app, the tones' instructions and their examples, the same on the Mac and the iPhone:
 /// kept in UserDefaults as before, and copied through iCloud's key-value store.
 nonisolated enum SyncedStyle {
-    static let keys = ["appTones", "toneRules", "toneExamples"]
+    /// The tones, and which services hear and write (the keys themselves sync through iCloud Keychain).
+    static let keys = ["appTones", "toneRules", "toneExamples", "speechEngine", "textService"]
     /// Posted when the other device changed one.
     static let changed = Notification.Name("SyncedStyleChanged")
 
@@ -291,13 +292,17 @@ nonisolated enum SyncedStyle {
 
     static func push(_ key: String) {
         let store = NSUbiquitousKeyValueStore.default
-        if let v = UserDefaults.standard.dictionary(forKey: key) { store.set(v, forKey: key) } else { store.removeObject(forKey: key) }
+        switch UserDefaults.standard.object(forKey: key) {
+        case let v as [String: Any]: store.set(v, forKey: key)
+        case let v as String: store.set(v, forKey: key)
+        default: store.removeObject(forKey: key)
+        }
     }
 
     private static func pull(_ changed: [String]) {
         let store = NSUbiquitousKeyValueStore.default
         for k in changed where keys.contains(k) {
-            if let v = store.dictionary(forKey: k) { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) }
+            if let v = store.object(forKey: k) { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) }
         }
         NotificationCenter.default.post(name: Self.changed, object: nil)
     }

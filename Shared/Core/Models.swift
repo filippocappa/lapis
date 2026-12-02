@@ -18,7 +18,7 @@ final class Dictation {
     var latencyMs: Int = 0
     var appName: String?
     var appBundleID: String?
-    /// "groq", "apple", "parakeet" or "whisper".
+    /// A cloud service ("groq", "openai", "deepgram"…, see SpeechService), or "apple", "parakeet", "whisper".
     var engine: String = ""
     /// "en", "it", ...
     var language: String?

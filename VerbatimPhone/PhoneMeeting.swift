@@ -86,9 +86,9 @@ final class PhoneMeeting {
                 }
             }
         }
-        // No Parakeet and no Groq: Apple's offline speech, whose model may need fetching first.
+        // No Parakeet and no cloud service: Apple's offline speech, whose model may need fetching first.
         let language = Prefs.language == "auto" ? Prefs.offlineLanguage : Prefs.language
-        if LocalModels.shared.state(.parakeet) != .ready, Keychain.groqKey == nil {
+        if LocalModels.shared.state(.parakeet) != .ready, SpeechService.cloud == nil {
             AppleTranscriber.prepare(language)
         }
         captions.reset()
