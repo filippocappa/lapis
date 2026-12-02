@@ -768,31 +768,20 @@ private struct MeetingSettings: View {
     @State private var models = LocalModels.shared
     @State private var calendarDenied = false
     @State private var voices = VoiceBook.all()
-    @State private var folder = MeetingNotes.folder
-    /// A folder just picked, while asking whether to move the meetings already saved.
-    @State private var newFolder: URL?
+    @State private var inCloud = MeetingNotes.inCloud
 
     var body: some View {
         SettingsPage {
             SettingsGroup(title: "Notes",
-                          footer: "Each meeting is a Markdown file. Put the folder in an Obsidian vault, iCloud Drive or Dropbox and the notes sync, and can be searched and linked there.") {
-                SettingsRow(symbol: "folder", title: "Saved in", detail: shortPath(folder)) {
-                    Button("Change…") { pickFolder() }
-                        .disabled(MeetingController.shared.isRecording)
-                        .help(MeetingController.shared.isRecording ? "Stop the notes first" : "")
+                          footer: "Each meeting is a Markdown file in your iCloud, so your iPhone has it too.") {
+                SettingsRow(symbol: inCloud ? "icloud" : "icloud.slash", title: "Saved in iCloud Drive",
+                            detail: inCloud ? "In the \(AppInfo.name) folder." : "iCloud isn't on, so they're on this Mac for now. They move to iCloud when you sign in.") {
+                    Button("Show") { NSWorkspace.shared.open(MeetingNotes.folder) }
                 }
                 SettingsRow(symbol: "waveform", title: "Keep the recording",
                             detail: "The call's audio, in Recordings next to the notes (about 15 MB an hour). Hover a line of the transcript to hear it again.") {
                     Switch(isOn: $keepRecording)
                 }
-            }
-            .confirmationDialog("Move the \(MeetingNotes.files(in: folder).count) meetings already saved to “\(newFolder?.lastPathComponent ?? "")”?",
-                                isPresented: Binding(get: { newFolder != nil }, set: { if !$0 { newFolder = nil } })) {
-                Button("Move Them") { useFolder(move: true) }
-                Button("Leave Them") { useFolder(move: false) }
-                Button("Cancel", role: .cancel) { newFolder = nil }
-            } message: {
-                Text("Meetings left behind stay on disk but don't show in Meetings.")
             }
 
             SettingsGroup(title: "When a call starts") {
@@ -887,32 +876,7 @@ private struct MeetingSettings: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: VoiceBook.changed)) { _ in voices = VoiceBook.all() }
-    }
-
-    private func pickFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.directoryURL = folder
-        panel.prompt = "Use This Folder"
-        panel.message = "Where should meeting notes be saved?"
-        guard panel.runModal() == .OK, let url = panel.url,
-              url.standardizedFileURL != folder.standardizedFileURL else { return }
-        newFolder = url
-        if MeetingNotes.files(in: folder).isEmpty { useFolder(move: false) }
-    }
-
-    private func useFolder(move: Bool) {
-        guard let url = newFolder else { return }
-        MeetingNotes.changeFolder(to: url, move: move)
-        folder = MeetingNotes.folder
-        newFolder = nil
-    }
-
-    private func shortPath(_ url: URL) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return url.path.hasPrefix(home + "/") ? "~" + url.path.dropFirst(home.count) : url.path
+        .onReceive(NotificationCenter.default.publisher(for: MeetingNotes.folderChanged)) { _ in inCloud = MeetingNotes.inCloud }
     }
 
     private var speechFooter: String {

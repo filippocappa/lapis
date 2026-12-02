@@ -42,6 +42,19 @@
     <string>$(APP_DISPLAY_NAME) listens only while you dictate, to turn your voice into text.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>$(APP_DISPLAY_NAME) uses Apple's on-device speech engine when you're offline.</string>
+    <!-- The meetings folder in iCloud Drive: "Verbatim" in Finder and in Files on the iPhone. -->
+    <key>NSUbiquitousContainers</key>
+    <dict>
+        <key>iCloud.com.fcappa.Verbatim</key>
+        <dict>
+            <key>NSUbiquitousContainerIsDocumentScopePublic</key>
+            <true/>
+            <key>NSUbiquitousContainerName</key>
+            <string>Verbatim</string>
+            <key>NSUbiquitousContainerSupportedFolderLevels</key>
+            <string>Any</string>
+        </dict>
+    </dict>
     <key>NSHumanReadableCopyright</key>
     <string>For personal use.</string>
 </dict>

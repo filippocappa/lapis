@@ -50,8 +50,7 @@ struct MeetingFile: Identifiable, Equatable {
     }
 
     static func all() -> [MeetingFile] {
-        let urls = (try? FileManager.default.contentsOfDirectory(at: MeetingNotes.folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
-        return urls.filter { $0.pathExtension == "md" }.compactMap(MeetingFile.init).sorted { $0.started > $1.started }
+        MeetingNotes.files(in: MeetingNotes.folder).compactMap(MeetingFile.init).sorted { $0.started > $1.started }
     }
 }
 

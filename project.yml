@@ -45,8 +45,8 @@ targets:
         INFOPLIST_FILE: Verbatim/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Verbatim/Resources/Verbatim.entitlements
-        CODE_SIGN_STYLE: Manual
-        CODE_SIGN_IDENTITY: Apple Development
+        # Automatic: iCloud needs a provisioning profile, which Xcode makes and renews.
+        CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 6HCM796G2T
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_APP_SANDBOX: NO
@@ -70,6 +70,8 @@ targets:
         PRODUCT_NAME: Verbatim
         PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Verbatim
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: VerbatimPhone/Info.plist
+        CODE_SIGN_ENTITLEMENTS: VerbatimPhone/VerbatimPhone.entitlements
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: $(APP_DISPLAY_NAME)
         TARGETED_DEVICE_FAMILY: "1"

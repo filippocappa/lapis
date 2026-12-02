@@ -119,6 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let answers = AnswerPanel()
         self.answers = answers
         controller.onAnswer = { [weak answers] question, answer in answers?.show(question: question, answer: answer) }
+        // Meetings live in iCloud Drive: find the folder, and again when the iCloud account changes.
+        MeetingNotes.connectCloud()
+        NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { MeetingNotes.connectCloud() }
+        }
         #if DEBUG
         // A test run (-test…) does its job and quits: no shortcuts, no meeting watching, next to the real app.
         if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-test") }) {

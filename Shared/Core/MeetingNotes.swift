@@ -5,7 +5,7 @@ import AppKit
 import os
 
 /// Meeting notes: while the call runs, both sides are transcribed in ~25 s pieces and written to a Markdown
-/// file in the meetings folder (Settings → Meetings). When the call ends, the voices on the other side are told apart
+/// file in the Verbatim folder in iCloud Drive. When the call ends, the voices on the other side are told apart
 /// and a recap goes on top. No audio is kept.
 @MainActor
 final class MeetingNotes {
@@ -23,15 +23,23 @@ final class MeetingNotes {
 
     let file: URL
 
-    /// Where the notes go: Documents → Verbatim Meetings unless another folder is picked in Settings → Meetings
-    /// (an Obsidian vault, iCloud Drive…, so the notes sync and are searchable there).
+    /// Where the notes go: the Verbatim folder in iCloud Drive, so they're on the iPhone too. There's no other place.
+    /// Until iCloud answers at launch, or signed out of iCloud, they're written on this device (`localFolder`)
+    /// and moved to iCloud as soon as it's there.
     static var folder: URL {
-        if let f = UserDefaults.standard.string(forKey: Prefs.Key.meetingsFolder), !f.isEmpty {
+        #if DEBUG
+        // -meetingsFolder <folder>: the test runs in Demo.swift write somewhere else.
+        if let f = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[Prefs.Key.meetingsFolder] as? String, !f.isEmpty {
             return URL(fileURLWithPath: (f as NSString).expandingTildeInPath, isDirectory: true)
         }
-        return defaultFolder
+        #endif
+        return cloudFolder ?? localFolder
     }
-    static var defaultFolder: URL {
+    /// The Documents folder of Verbatim's iCloud container, shown as "Verbatim" in iCloud Drive and in Files.
+    /// nil until `connectCloud` has found it, and while signed out of iCloud.
+    private(set) static var cloudFolder: URL?
+    static var inCloud: Bool { cloudFolder != nil }
+    static var localFolder: URL {
         #if os(macOS)
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Verbatim Meetings", isDirectory: true)
         #else
@@ -39,46 +47,75 @@ final class MeetingNotes {
         #endif
     }
 
-    /// The meeting files in `folder`.
-    static func files(in folder: URL) -> [URL] {
-        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "md" }
+    /// Finds the iCloud folder (off the main thread: the first call can take a while) and moves the notes kept
+    /// anywhere else into it. Called at launch and when the iCloud account changes.
+    static func connectCloud() {
+        Task.detached(priority: .utility) {
+            let container = FileManager.default.url(forUbiquityContainerIdentifier: Store.iCloudID)
+            let docs = container?.appending(path: "Documents", directoryHint: .isDirectory)
+            if let docs { try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true) }
+            await MainActor.run {
+                let was = cloudFolder
+                cloudFolder = docs
+                Logger(subsystem: AppInfo.bundleID, category: "meetings").info("meetings folder: \(folder.path, privacy: .public)")
+                if let docs { moveIn(to: docs) }
+                if was != docs { NotificationCenter.default.post(name: folderChanged, object: nil) }
+            }
+        }
+    }
+    static let folderChanged = Notification.Name("MeetingNotes.folderChanged")
+
+    /// Moves the notes and recordings from the old places (the folder picked in Settings before iCloud,
+    /// Documents → Verbatim Meetings) into iCloud, then forgets the old folder and removes it if nothing's left.
+    /// A note whose name is already in iCloud stays where it was.
+    private static func moveIn(to cloud: URL) {
+        #if DEBUG
+        guard UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[Prefs.Key.meetingsFolder] == nil else { return }
+        #endif
+        let fm = FileManager.default
+        var olds = [localFolder]
+        if let picked = UserDefaults.standard.persistentDomain(forName: AppInfo.bundleID)?[Prefs.Key.meetingsFolder] as? String, !picked.isEmpty {
+            olds.append(URL(fileURLWithPath: (picked as NSString).expandingTildeInPath, isDirectory: true))
+        }
+        var left = false
+        for old in olds where old.standardizedFileURL != cloud.standardizedFileURL && fm.fileExists(atPath: old.path) {
+            var moved = 0
+            for url in files(in: old) {
+                let target = cloud.appending(path: url.lastPathComponent)
+                if !fm.fileExists(atPath: target.path), (try? fm.moveItem(at: url, to: target)) != nil { moved += 1 } else { left = true }
+            }
+            let rec = old.appending(path: "Recordings")
+            let newRec = cloud.appending(path: "Recordings")
+            for name in (try? fm.contentsOfDirectory(atPath: rec.path)) ?? [] where name.hasSuffix(".m4a") {
+                try? fm.createDirectory(at: newRec, withIntermediateDirectories: true)
+                if (try? fm.moveItem(at: rec.appending(path: name), to: newRec.appending(path: name))) == nil { left = true }
+            }
+            removeIfEmpty(rec)
+            removeIfEmpty(old)
+            if moved > 0 {
+                Logger(subsystem: AppInfo.bundleID, category: "meetings").info("moved \(moved) meetings from \(old.path, privacy: .public) to iCloud")
+            }
+        }
+        if !left { UserDefaults.standard.removeObject(forKey: Prefs.Key.meetingsFolder) }
     }
 
-    /// Points the notes at `new`, moving the meetings already written there when `move` is set.
-    /// A file with the same name already in the new folder is left where it was. Returns how many moved.
-    @discardableResult
-    static func changeFolder(to new: URL, move: Bool) -> Int {
-        let old = folder
-        var moved = 0
-        if move, old.standardizedFileURL != new.standardizedFileURL {
-            try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
-            for url in files(in: old) {
-                let target = new.appending(path: url.lastPathComponent)
-                guard !FileManager.default.fileExists(atPath: target.path) else { continue }
-                if (try? FileManager.default.moveItem(at: url, to: target)) != nil { moved += 1 }
-            }
-            // The kept recordings go with them.
-            let rec = old.appending(path: "Recordings")
-            let newRec = new.appending(path: "Recordings")
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: rec.path)) ?? [] where name.hasSuffix(".m4a") {
-                try? FileManager.default.createDirectory(at: newRec, withIntermediateDirectories: true)
-                try? FileManager.default.moveItem(at: rec.appending(path: name), to: newRec.appending(path: name))
-            }
-        }
-        #if os(macOS)
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        #else
-        let home = NSHomeDirectory()
-        #endif
-        let path = new.path.hasPrefix(home + "/") ? "~" + new.path.dropFirst(home.count) : new.path
-        if new.standardizedFileURL == defaultFolder.standardizedFileURL {
-            UserDefaults.standard.removeObject(forKey: Prefs.Key.meetingsFolder)
-        } else {
-            UserDefaults.standard.set(path, forKey: Prefs.Key.meetingsFolder)
-        }
-        return moved
+    /// Removes `folder` if only Finder's .DS_Store is in it.
+    private static func removeIfEmpty(_ folder: URL) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path),
+              names.allSatisfy({ $0 == ".DS_Store" }) else { return }
+        try? FileManager.default.removeItem(at: folder)
     }
+
+    /// The meeting files in `folder`. Notes iCloud hasn't downloaded to this device yet (".name.md.icloud")
+    /// are asked for, and show up once they're here.
+    static func files(in folder: URL) -> [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for url in all where url.lastPathComponent.hasSuffix(".md.icloud") {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        }
+        return all.filter { $0.pathExtension == "md" }
+    }
+
     private let title: String
     private let started: Date
     var startedAt: Date { started }

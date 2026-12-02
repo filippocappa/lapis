@@ -12,7 +12,7 @@ project:
 
 build: project
 	xcodebuild -project $(APP_NAME).xcodeproj -scheme $(APP_NAME) -configuration Debug \
-		-derivedDataPath $(DERIVED) -quiet build
+		-derivedDataPath $(DERIVED) -allowProvisioningUpdates -quiet build
 
 run: build
 	-pkill -x $(APP_NAME); sleep 0.3
@@ -20,7 +20,7 @@ run: build
 
 install: project
 	xcodebuild -project $(APP_NAME).xcodeproj -scheme $(APP_NAME) -configuration Release \
-		-derivedDataPath $(DERIVED) -quiet build
+		-derivedDataPath $(DERIVED) -allowProvisioningUpdates -quiet build
 	-pkill -x $(APP_NAME); sleep 0.3
 	rm -rf /Applications/$(APP_NAME).app
 	cp -R $(DERIVED)/Build/Products/Release/$(APP_NAME).app /Applications/

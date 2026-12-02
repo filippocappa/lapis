@@ -34,7 +34,7 @@ enum Prefs {
         static let meetingAutoStart = "meetingAutoStart" // take notes as soon as a call starts, without asking
         static let liveWords = "liveWords"               // show what's heard in the pill while you talk (Parakeet)
         static let rememberVoices = "rememberVoices"     // name voices met in earlier meetings (VoiceBook)
-        static let meetingsFolder = "meetingsFolder"     // where meeting notes are written; unset is Documents/Verbatim Meetings
+        static let meetingsFolder = "meetingsFolder"     // the folder picked before iCloud, moved in once; also -meetingsFolder for test runs
         static let localText = "localText"               // the text model on this Mac: "apple" or "server" (Ollama and the like)
         static let localServerURL = "localServerURL"     // that server's OpenAI-style address, ending in /v1
         static let localServerModel = "localServerModel" // the model to ask there, e.g. qwen3:8b
@@ -128,14 +128,29 @@ enum Keychain {
         set { write("anthropic-api-key", newValue) }
     }
 
-    private static func base(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: AppInfo.bundleID,
-         kSecAttrAccount as String: account]
+    /// The keys sync through iCloud Keychain (end-to-end encrypted), so the iPhone has them without typing them again.
+    /// A build that can't use iCloud Keychain keeps them in this Mac's login keychain, as before.
+    private static func base(_ account: String, synced: Bool) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: "com.fcappa.Verbatim",
+                                kSecAttrAccount as String: account]
+        if synced {
+            q[kSecAttrSynchronizable as String] = true
+            q[kSecUseDataProtectionKeychain as String] = true
+        }
+        return q
     }
 
     private static func read(_ account: String) -> String? {
-        var query = base(account)
+        if let s = read(account, synced: true) { return s }
+        // From before iCloud: move it over, once that works.
+        guard let old = read(account, synced: false) else { return nil }
+        if add(account, old, synced: true) { SecItemDelete(base(account, synced: false) as CFDictionary) }
+        return old
+    }
+
+    private static func read(_ account: String, synced: Bool) -> String? {
+        var query = base(account, synced: synced)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
@@ -146,10 +161,16 @@ enum Keychain {
     }
 
     private static func write(_ account: String, _ value: String?) {
-        SecItemDelete(base(account) as CFDictionary)
+        SecItemDelete(base(account, synced: true) as CFDictionary)
+        SecItemDelete(base(account, synced: false) as CFDictionary)
         guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return }
-        var add = base(account)
-        add[kSecValueData as String] = Data(v.utf8)
-        SecItemAdd(add as CFDictionary, nil)
+        if !add(account, v, synced: true) { add(account, v, synced: false) }
+    }
+
+    @discardableResult
+    private static func add(_ account: String, _ value: String, synced: Bool) -> Bool {
+        var add = base(account, synced: synced)
+        add[kSecValueData as String] = Data(value.utf8)
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 }

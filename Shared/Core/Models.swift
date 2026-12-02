@@ -1,23 +1,25 @@
 import Foundation
+import os
 import SwiftData
 
 @Model
 final class Dictation {
     #Index<Dictation>([\.date])
 
-    var date: Date
+    // Every field has a default: CloudKit, which syncs History to the iPhone, needs one.
+    var date: Date = Date.now
     /// What was pasted.
-    var text: String
+    var text: String = ""
     /// What the speech model heard, before cleanup.
-    var raw: String
-    var words: Int
-    var audioSeconds: Double
+    var raw: String = ""
+    var words: Int = 0
+    var audioSeconds: Double = 0
     /// Second ⌘ tap to paste.
-    var latencyMs: Int
+    var latencyMs: Int = 0
     var appName: String?
     var appBundleID: String?
     /// "groq", "apple", "parakeet" or "whisper".
-    var engine: String
+    var engine: String = ""
     /// "en", "it", ...
     var language: String?
 
@@ -38,14 +40,14 @@ final class Dictation {
 
 @Model
 final class VocabEntry {
-    var word: String
+    var word: String = ""
     /// Lowercased spellings the speech model produced instead of `word`.
-    var heardAs: [String]
+    var heardAs: [String] = []
     /// Learned from a fix the user made, rather than added by hand.
-    var learned: Bool
+    var learned: Bool = false
     /// Swap `heardAs` for `word` without asking the cleanup model.
-    var alwaysReplace: Bool
-    var added: Date
+    var alwaysReplace: Bool = false
+    var added: Date = Date.now
 
     init(word: String, heardAs: [String] = [], learned: Bool = false, alwaysReplace: Bool = false, added: Date = .now) {
         self.word = word
@@ -61,10 +63,10 @@ final class VocabEntry {
 /// Say the trigger, get the text: "my email" → the full address.
 @Model
 final class Snippet {
-    var trigger: String
-    var text: String
-    var added: Date
-    var uses: Int
+    var trigger: String = ""
+    var text: String = ""
+    var added: Date = Date.now
+    var uses: Int = 0
 
     init(trigger: String, text: String, added: Date = .now) {
         self.trigger = trigger
@@ -124,10 +126,27 @@ enum Store {
         return dir.appending(path: file)
     }()
 
+    /// The iCloud container: CloudKit for History, the Dictionary and Snippets, iCloud Drive for the meetings.
+    nonisolated static let iCloudID = "iCloud.com.fcappa.Verbatim"
+
+    /// History, the Dictionary and Snippets, synced through your private iCloud database so the iPhone has them.
+    /// Signed out of iCloud it works the same, on this device only, and catches up when you sign in.
     static let container: ModelContainer = {
-        let config = ModelConfiguration(url: url)
+        let types: [any PersistentModel.Type] = [Dictation.self, VocabEntry.self, Snippet.self]
+        var synced = true
+        #if DEBUG
+        // The screenshot data stays off iCloud.
+        if UserDefaults.standard.bool(forKey: "demoData") { synced = false }
+        #endif
+        if synced {
+            do {
+                return try ModelContainer(for: Schema(types), configurations: ModelConfiguration(url: url, cloudKitDatabase: .private(iCloudID)))
+            } catch {
+                Logger(subsystem: AppInfo.bundleID, category: "library").error("couldn't open the library with iCloud, opening it on this device only: \(error, privacy: .public)")
+            }
+        }
         do {
-            return try ModelContainer(for: Dictation.self, VocabEntry.self, Snippet.self, configurations: config)
+            return try ModelContainer(for: Schema(types), configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
         } catch {
             fatalError("Couldn't open the library: \(error)")
         }
