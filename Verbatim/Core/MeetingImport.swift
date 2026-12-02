@@ -82,12 +82,12 @@ final class MeetingImport {
 
         let paced = Self.groqPaced
         let audio = CallAudio()
-        let piece = 25 * Int(rate)
-        for start in stride(from: 0, to: samples.count, by: piece) {
+        for r in Self.pieces(samples) {
+            let start = r.lowerBound
             if Task.isCancelled { break }
             status = "Transcribing, \(Int(Double(start) / Double(samples.count) * 100))%"
             let began = ContinuousClock.now
-            let p = Array(samples[start..<min(start + piece, samples.count)])
+            let p = Array(samples[r])
             audio.append(p)
             await notes.transcribe(p, at: Double(start) / rate, them: true)
             if paced, !GroqLimits.speechResting { try? await Task.sleep(until: began + Self.groqPace) }
@@ -105,6 +105,41 @@ final class MeetingImport {
         status = ""
         lastFile = notes.file
         DictationController.shared.showMeeting(.saved(notes.file))
+    }
+
+    /// The recording in pieces of about 25 s, cut at a pause as during a call. Cutting every 25 s on the dot
+    /// split words in two, and lost a short last piece (under 0.8 s of talk is skipped), so the end goes with
+    /// the piece before it.
+    static func pieces(_ samples: [Float]) -> [Range<Int>] {
+        let rate = Int(AudioRecorder.sampleRate)
+        var out: [Range<Int>] = []
+        var from = 0
+        while from < samples.count {
+            let left = samples.count - from
+            if left <= 35 * rate { out.append(from..<samples.count); break }
+            let window = Array(samples[from..<(from + 30 * rate)])
+            // A pause between 18 and 30 s in; with none (fast talkers), the quietest moment there, between words.
+            let cut = AudioRecorder.pause(in: window, lookback: 12 * rate).flatMap { $0 > 15 * rate ? $0 : nil }
+                ?? quietest(window, after: 18 * rate)
+            out.append(from..<(from + cut))
+            from += cut
+        }
+        return out
+    }
+
+    /// The middle of the quietest 0.2 s after `start`, as an index into `samples`.
+    private static func quietest(_ samples: [Float], after start: Int) -> Int {
+        let frame = Int(AudioRecorder.sampleRate * 0.02), span = 10
+        let energy = stride(from: start, to: samples.count - frame, by: frame).map { i in
+            samples[i..<(i + frame)].reduce(Float(0)) { $0 + $1 * $1 }
+        }
+        guard energy.count > span else { return samples.count }
+        var sum = energy[0..<span].reduce(0, +), best = sum, at = 0
+        for i in span..<energy.count {
+            sum += energy[i] - energy[i - span]
+            if sum < best { best = sum; at = i - span + 1 }
+        }
+        return start + (at + span / 2) * frame
     }
 
     // MARK: Improve
@@ -163,12 +198,12 @@ final class MeetingImport {
             log.notice("improving a meeting from a recording: \(samples.count / Int(rate)) s, \(names.count) names kept")
             let paced = Self.groqPaced
             let audio = CallAudio()
-            let piece = 25 * Int(rate)
-            for start in stride(from: 0, to: samples.count, by: piece) {
+            for r in Self.pieces(samples) {
+                let start = r.lowerBound
                 if Task.isCancelled { break }
                 status = "Transcribing again, \(Int(Double(start) / Double(samples.count) * 100))%"
                 let began = ContinuousClock.now
-                let p = Array(samples[start..<min(start + piece, samples.count)])
+                let p = Array(samples[r])
                 audio.append(p)
                 await notes.transcribe(p, at: Double(start) / rate, them: true)
                 if paced, !GroqLimits.speechResting { try? await Task.sleep(until: began + Self.groqPace) }
