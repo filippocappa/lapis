@@ -142,6 +142,14 @@ struct MeetingsTab: View {
                     try? await Task.sleep(for: .seconds(1))
                     asking = true
                 }
+                // -removeTestFiles "a|b": deletes files left by test runs, paths inside Application Support.
+                if let list = UserDefaults.standard.string(forKey: "removeTestFiles") {
+                    for path in list.split(separator: "|") {
+                        let url = URL.applicationSupportDirectory.appending(path: String(path))
+                        let ok = (try? FileManager.default.removeItem(at: url)) != nil
+                        print("remove \(path): \(ok ? "done" : "failed")")
+                    }
+                }
                 // -recoverCutOff YES: writes the notes of a cut-off recording without asking.
                 if UserDefaults.standard.bool(forKey: "recoverCutOff"), meeting.cutOff != nil { meeting.recoverCutOff(true) }
                 // -autoRecord YES: starts recording in the room straight away, for testing with real sound.

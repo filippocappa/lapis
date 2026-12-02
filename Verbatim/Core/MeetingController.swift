@@ -225,6 +225,8 @@ final class MeetingController {
         cut(final: true)
         mineLive.stop()
         theirsLive.stop()
+        // In a room the mic's live voices are everyone's; in a call the other side's are.
+        notes?.liveTalkers = inPerson ? mineLive.talkers : theirsLive.talkers
         them?.stop()
         _ = you?.stop()
         them = nil

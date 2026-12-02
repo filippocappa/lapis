@@ -211,6 +211,11 @@ struct MeetingsView: View {
                 controller.startInPerson()
                 reload()
                 open = controller.lastFile
+                // -stopAfter N: and stops after N seconds, to see the note written.
+                let after = UserDefaults.standard.integer(forKey: "stopAfter")
+                if after > 0 {
+                    Task { try? await Task.sleep(for: .seconds(after)); _ = controller.stop() }
+                }
             }
             guard let path = UserDefaults.standard.string(forKey: "openMeeting") else { return }
             open = URL(fileURLWithPath: path)

@@ -129,6 +129,7 @@ final class PhoneMeeting {
         chunker?.cancel()
         meter?.cancel()
         captions.stop()
+        notes.liveTalkers = captions.talkers
         cut(final: true)
         recorder.stop()
         self.recorder = nil

@@ -235,6 +235,10 @@ final class MeetingNotes {
                 text = t.text
                 segments = t.segments
                 if let l = t.language { language = l }
+                if !segments.isEmpty {
+                    segments = await Self.fillGaps(in: audio, segments)
+                    text = segments.map(\.text).joined(separator: " ")
+                }
             } catch {
                 log.error("meeting piece failed on Parakeet: \(error.localizedDescription, privacy: .public)")
             }
@@ -295,14 +299,63 @@ final class MeetingNotes {
         write(recap: nil)
     }
 
+    /// Parakeet now and then skips a whole sentence, most often where the room switches language (Dec 2026:
+    /// "Perfect. One more thing: the ads budget" after a minute of Italian, every time it came after Italian in the same
+    /// piece). Each stretch of 2 s or more that has talking in it and no words gets heard again on its own, and what
+    /// it says goes in where it belongs.
+    static func fillGaps(in audio: [Float], _ segments: [Groq.Segment]) async -> [Groq.Segment] {
+        let rate = Clip.sampleRate
+        let length = Double(audio.count) / rate
+        // Loudness every 20 ms, and how loud talking is against this piece's quietest moments.
+        let frame = Int(rate * 0.02)
+        var rms: [Float] = []
+        var i = 0
+        while i + frame <= audio.count {
+            var sum: Float = 0
+            for j in i..<(i + frame) { sum += audio[j] * audio[j] }
+            rms.append((sum / Float(frame)).squareRoot())
+            i += frame
+        }
+        guard rms.count > 50 else { return segments }
+        let threshold = max(rms.sorted()[rms.count / 5] * 4, 0.0012)
+        func talking(_ from: Double, _ to: Double) -> Double {
+            let a = max(0, Int(from / 0.02)), b = min(rms.count, Int(to / 0.02))
+            guard b > a else { return 0 }
+            return Double(rms[a..<b].filter { $0 > threshold }.count) * 0.02
+        }
+        let sorted = segments.sorted { $0.start < $1.start }
+        var gaps: [(Double, Double)] = []
+        var covered = 0.0
+        for seg in sorted {
+            if seg.start - covered >= 2 { gaps.append((covered, seg.start)) }
+            covered = max(covered, seg.end)
+        }
+        if length - covered >= 2 { gaps.append((covered, length)) }
+        var found: [Groq.Segment] = []
+        for (from, to) in gaps where talking(from, to) >= 1 {
+            let a = max(0, from - 0.2), b = min(length, to + 0.2)
+            let slice = Array(audio[Int(a * rate)..<Int(b * rate)])
+            guard let t = try? await LocalSpeech.shared.transcribe(slice, model: .parakeet, language: nil, prompt: nil,
+                                                                   timed: true, names: true) else { continue }
+            let heard = t.segments.filter { !$0.text.isEmpty && !Cleanup.isHallucination($0.text) }
+            Logger(subsystem: AppInfo.bundleID, category: "meetings")
+                .notice("parakeet skipped \(to - from, format: .fixed(precision: 1)) s, heard again: \(heard.count) sentences")
+            found += heard.map { Groq.Segment(start: a + $0.start, end: a + $0.end, text: $0.text) }
+        }
+        return found.isEmpty ? segments : (segments + found).sorted { $0.start < $1.start }
+    }
+
     // MARK: Voices
 
     /// Gives each "Them" sentence the voice that talked most during it: Person 1, Person 2… in the order
     /// they first speak. With only one voice it stays "Them".
+    /// How many voices the live captions heard talking, if they did: the note finds at least that many.
+    var liveTalkers: Int?
+
     func tellVoicesApart(_ file: URL) async {
         guard lines.contains(where: \.them) else { return }
         let turns: [Voices.Turn]
-        do { (turns, prints) = try await Voices.shared.turns(in: file) } catch {
+        do { (turns, prints) = try await Voices.shared.turns(in: file, atLeast: liveTalkers) } catch {
             log.error("couldn't tell the voices apart: \(error.localizedDescription, privacy: .public)")
             return
         }

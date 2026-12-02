@@ -23,13 +23,16 @@ actor Voices {
 
     /// Who spoke when, in the recording of the other side, and a print of each voice (see VoiceBook).
     /// The models are loaded for this and dropped after.
-    func turns(in file: URL) async throws -> (turns: [Turn], prints: [String: [Float]]) {
+    /// `atLeast`: how many voices there were at least, when that's known some other way (the live voices).
+    func turns(in file: URL, atLeast: Int? = nil) async throws -> (turns: [Turn], prints: [String: [Float]]) {
         let started = Date()
-        let manager = OfflineDiarizerManager(config: .default)
+        var config = OfflineDiarizerConfig.default
+        if let atLeast, atLeast > 1 { config.clustering.minSpeakers = atLeast }
+        let manager = OfflineDiarizerManager(config: config)
         try await manager.prepareModels(directory: Self.folder)
         let result = try await manager.process(file)
         let turns = result.segments.map { Turn(start: Double($0.startTimeSeconds), end: Double($0.endTimeSeconds), speaker: $0.speakerId) }
-        log.notice("voices: \(Set(turns.map(\.speaker)).count) in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
+        log.notice("voices: \(Set(turns.map(\.speaker)).count) (at least \(atLeast ?? 0)) in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
         return (turns, result.speakerDatabase ?? [:])
     }
 }

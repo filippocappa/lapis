@@ -189,6 +189,23 @@ enum Demo {
             exit(0)
         }
         // -testPieces <file> -at 350,550: sends those 25 s pieces to Groq with and without the Dictionary prompt.
+        // -testParakeet <file> -at 0,44: Parakeet on 25 s from each start, its text and then its sentences.
+        if let path = d.string(forKey: "testParakeet") {
+            Task {
+                let all = load16k(URL(fileURLWithPath: path))
+                let rate = Int(Clip.sampleRate)
+                try? await LocalSpeech.shared.warm(.parakeet)
+                for at in (d.string(forKey: "at") ?? "0").split(separator: ",").compactMap({ Int($0) }) {
+                    let p = Array(all[(at * rate)..<min((at + 27) * rate, all.count)])
+                    let t = try? await LocalSpeech.shared.transcribe(Clip.boost(p), model: .parakeet, language: nil, prompt: nil, timed: true, names: false)
+                    print("[\(at) s] TEXT: \(t?.text ?? "failed")")
+                    let filled = await MeetingNotes.fillGaps(in: Clip.boost(p), t?.segments ?? [])
+                    for seg in filled { print(String(format: "   %5.1f–%5.1f ", seg.start, seg.end) + seg.text) }
+                }
+                exit(0)
+            }
+            return
+        }
         if let path = d.string(forKey: "testPieces") {
             Task {
                 let all = load16k(URL(fileURLWithPath: path))
@@ -324,6 +341,16 @@ enum Demo {
         }
         // -testVoices "a.wav|b.wav": prints of each file's voices, how alike they are across files, and which
         // of b's voices the voice book recognises after learning a's (named in order of first turn).
+        // -testTurns <file> [-atLeast N]: who spoke when, as the note would see it.
+        if let path = d.string(forKey: "testTurns") {
+            Task {
+                let n = d.integer(forKey: "atLeast")
+                guard let r = try? await Voices.shared.turns(in: URL(fileURLWithPath: path), atLeast: n > 0 ? n : nil) else { print("failed"); exit(1) }
+                for t in r.turns { print(String(format: "%6.1f–%6.1f ", t.start, t.end) + t.speaker) }
+                exit(0)
+            }
+            return
+        }
         if let files = d.string(forKey: "testVoices") {
             Task {
                 let urls = files.components(separatedBy: "|").map { URL(fileURLWithPath: $0) }

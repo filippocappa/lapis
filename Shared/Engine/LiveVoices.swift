@@ -152,6 +152,14 @@ nonisolated final class LiveVoices: @unchecked Sendable {
         return (zero + Double(first) * Self.frame, Array(all[first...]))
     }
 
+    /// How many voices talked for at least `seconds` in all.
+    func talkers(atLeast seconds: Double) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        var frames: [Int8: Int] = [:]
+        for v in settled + maybe where v >= 0 { frames[v, default: 0] += 1 }
+        return frames.values.filter { Double($0) * Self.frame >= seconds }.count
+    }
+
     /// Stops working on what's still queued and lets the model go.
     func stop() {
         lock.lock()

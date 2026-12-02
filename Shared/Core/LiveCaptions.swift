@@ -47,6 +47,8 @@ final class LiveCaptions {
     @ObservationIgnored private var feeder: Feeder?
     @ObservationIgnored private var readers: [Task<Void, Never>] = []
     @ObservationIgnored private var voices: LiveVoices?
+    /// How many voices talked for 8 s or more, counted when it stopped: at least that many for the note.
+    @ObservationIgnored private(set) var talkers: Int?
     @ObservationIgnored private var words: [Word] = []
     @ObservationIgnored private var volatile: [String: [Word]] = [:]
     /// Voice slots from the model onto the numbers shown, in the order they first spoke.
@@ -321,6 +323,7 @@ final class LiveCaptions {
         numbers = [:]
         spoken = [:]
         checked = false
+        talkers = nil
     }
 
     func stop() {
@@ -331,6 +334,7 @@ final class LiveCaptions {
         #endif
         stopWords()
         source?.listen(name + ".voices", nil)
+        if let voices { talkers = voices.talkers(atLeast: 8) }
         voices?.stop()
         voices = nil
         on = false
