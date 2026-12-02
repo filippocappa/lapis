@@ -59,8 +59,9 @@ struct HistoryTab: View {
                 }
             }
             .navigationTitle("History")
+            .toolbarTitleDisplayMode(.inlineLarge)
             .navigationDestination(for: Dictation.self) { DictationDetail(d: $0) { delete($0) } }
-            .searchable(text: $search, prompt: "Search what you said")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search what you said")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {

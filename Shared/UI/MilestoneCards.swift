@@ -651,7 +651,7 @@ private struct SeededRandom {
 }
 
 /// One card held up close: drag it, point at it on the Mac, or tilt the iPhone, and the light follows. The
-/// arrows go through the whole set; a card still ahead can be seen as it will look. Nothing moves on its own,
+/// arrows go round the cards of its kind; a card still ahead can be seen as it will look. Nothing moves on its own,
 /// so it costs nothing while you just look. Tap outside to put it back.
 struct MilestoneSpotlight: View {
     let milestones: [Milestone]
@@ -743,7 +743,7 @@ struct MilestoneSpotlight: View {
     private var controls: some View {
         HStack(spacing: 14) {
             Button { step(-1) } label: { Image(systemName: "chevron.left").frame(width: 22, height: 22) }
-                .disabled(index == 0)
+                .disabled(kin.count < 2)
                 .accessibilityLabel("Previous card")
             Button {
                 withAnimation(.snappy) { preview.toggle() }
@@ -754,16 +754,22 @@ struct MilestoneSpotlight: View {
             .disabled(!locked)
             .opacity(locked ? 1 : 0)
             Button { step(1) } label: { Image(systemName: "chevron.right").frame(width: 22, height: 22) }
-                .disabled(index == milestones.count - 1)
+                .disabled(kin.count < 2)
                 .accessibilityLabel("Next card")
         }
         .buttonStyle(.glass)
         .controlSize(.large)
     }
 
+    /// Where the cards of this one's kind are in the set, in order.
+    private var kin: [Int] { milestones.indices.filter { milestones[$0].kind == milestone.kind } }
+
+    /// To the next or previous card of the same kind, going round: after the last Time Saved card comes the
+    /// first Time Saved card, not the next kind's.
     private func step(_ by: Int) {
-        let to = index + by
-        guard milestones.indices.contains(to) else { return }
+        let kin = kin
+        guard kin.count > 1, let at = kin.firstIndex(of: index) else { return }
+        let to = kin[(at + by + kin.count) % kin.count]
         forward = by > 0
         withAnimation(.snappy(duration: 0.3)) {
             index = to

@@ -12,17 +12,18 @@ struct MeetingsTab: View {
     @State private var choosing = false
     @State private var confirmDelete: MeetingFile?
     @State private var background: UIBackgroundTaskIdentifier?
+    /// Where the Ask button is, for the bar to grow out of.
+    @State private var askFrame: CGRect?
     private let cloud = CloudFiles.shared
     private let meeting = PhoneMeeting.shared
     private let importer = MeetingImport.shared
 
     private var askOverlay: some View {
-        MeetingAskView(close: { withAnimation(.snappy) { asking = false } }) { m in
+        MeetingAskView(close: { asking = false }, from: askFrame) { m in
             asking = false
             search = ""
             path = [m.url]
         }
-        .transition(.opacity)
     }
 
     private var filtered: [MeetingFile] {
@@ -85,17 +86,16 @@ struct MeetingsTab: View {
                     MeetingScreen(meeting: m, changed: reload, trash: { confirmDelete = m })
                 }
             }
-            .searchable(text: $search, prompt: "Search meetings")
-            .overlay(alignment: .bottomTrailing) {
-                if !meetings.isEmpty, !asking {
-                    AskOrb { withAnimation(.snappy) { asking = true } }
-                        .padding(.trailing, 20)
-                        .padding(.bottom, 10)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                }
-            }
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search meetings")
             .toolbar(asking ? .hidden : .automatic, for: .tabBar)
             .toolbar {
+                if !meetings.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        AskButton(frame: $askFrame) { asking = true }
+                    }
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     if meeting.busy {
                         // Recording, or writing the note: back to it.
@@ -129,7 +129,6 @@ struct MeetingsTab: View {
                     }
                 }
             }
-            .overlay { if asking { askOverlay } }
             .fullScreenCover(isPresented: $showRecorder) { RecordingScreen() }
             .modifier(CutOffAlert())
             #if DEBUG
@@ -138,7 +137,11 @@ struct MeetingsTab: View {
                     meeting.demo(what)
                     showRecorder = true
                 }
-                if UserDefaults.standard.bool(forKey: "demoAsk") { asking = true }
+                if UserDefaults.standard.bool(forKey: "demoAsk") {
+                    // Once the Ask button is in the bar, so it opens out of it.
+                    try? await Task.sleep(for: .seconds(1))
+                    asking = true
+                }
                 // -recoverCutOff YES: writes the notes of a cut-off recording without asking.
                 if UserDefaults.standard.bool(forKey: "recoverCutOff"), meeting.cutOff != nil { meeting.recoverCutOff(true) }
                 // -autoRecord YES: starts recording in the room straight away, for testing with real sound.
@@ -207,6 +210,7 @@ struct MeetingsTab: View {
             }
             #endif
         }
+        .overlay { if asking { askOverlay } }
     }
 
     private func reload() {
@@ -230,23 +234,23 @@ private struct MeetingScreen: View {
     @State private var find = ""
     @State private var seek: String?
     @State private var asking = false
+    @State private var askFrame: CGRect?
 
     var body: some View {
         MeetingDetail(meeting: meeting, live: false, find: $find, seek: $seek, changed: changed, trash: trash)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { withAnimation(.snappy) { asking = true } } label: { Label("Ask", systemImage: "sparkles") }
+                    AskButton(frame: $askFrame) { asking = true }
                 }
             }
-            .toolbar(asking ? .hidden : .automatic, for: .tabBar, .navigationBar)
+            .toolbar(asking ? .hidden : .automatic, for: .tabBar)
             .overlay {
                 if asking {
                     MeetingAskView(meeting: meeting, seek: { time in
                         asking = false
                         seek = time
-                    }, close: { withAnimation(.snappy) { asking = false } }) { _ in asking = false }
-                    .transition(.opacity)
+                    }, close: { asking = false }, from: askFrame) { _ in asking = false }
                 }
             }
             .onDisappear { NotePlayer.shared.stop() }
@@ -274,34 +278,19 @@ private struct ImportRow: View {
     }
 }
 
-/// The way into Ask from a list: a bar at the bottom lit in Siri's colours, saying what it does.
-/// Ask, closed: a small round button in the corner in Siri's colours. Opens into the bar at the bottom.
-/// Not the system's stretchy glass: under a finger it stretched on its own and left the coloured ring behind,
-/// so the whole thing shrinks a little together instead.
-struct AskOrb: View {
+/// Ask in the bar at the top: its sparkles in Ask's colours. Knows where it is on screen, so the bar at the
+/// bottom can grow out of it.
+struct AskButton: View {
+    @Binding var frame: CGRect?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "sparkles")
-                .font(.title3.weight(.semibold))
                 .foregroundStyle(MeetingAskView.sparkle)
-                .frame(width: 54, height: 54)
-                .glassEffect(.regular, in: .circle)
-                .overlay { Circle().strokeBorder(MeetingAskView.siri, lineWidth: 1.5).opacity(0.85) }
-                .background { Circle().fill(MeetingAskView.siri).blur(radius: 10).opacity(0.35) }
-                .contentShape(.circle)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
         }
-        .buttonStyle(Squeeze())
-        .accessibilityLabel("Ask your meetings")
-    }
-
-    private struct Squeeze: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .scaleEffect(configuration.isPressed ? 0.9 : 1)
-                .animation(.spring(duration: 0.25), value: configuration.isPressed)
-        }
+        .accessibilityLabel("Ask")
     }
 }
 

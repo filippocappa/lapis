@@ -210,6 +210,8 @@ final class PhoneMeeting {
         recorder?.listen(nil)
         recorder?.stop()
         recorder = nil
+        // The note was being written as it went: thrown away too, or it stays in the list half done.
+        if let file = notes?.file { try? FileManager.default.removeItem(at: file) }
         notes = nil
         audio?.delete()
         audio = nil

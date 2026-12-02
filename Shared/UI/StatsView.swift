@@ -120,7 +120,12 @@ struct StatsView: View {
         }
         #endif
         .navigationTitle("Stats")
+        #if os(iOS)
+        // On the toolbar's row, as the other tabs.
+        .toolbarTitleDisplayMode(.inlineLarge)
+        #else
         .toolbarTitleDisplayMode(.inline)
+        #endif
     }
 
     private func milestoneTile(_ all: [Milestone]) -> some View {
@@ -131,7 +136,12 @@ struct StatsView: View {
     private func header(_ info: Insights) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("\(Format.number(info.totalWords)) words")
+                #if os(iOS)
+                // The page's title is in the bar: this is its first number, in the same type as the rest.
+                .font(.title.weight(.bold))
+                #else
                 .font(.pageTitle)
+                #endif
                 .monospacedDigit()
             if let first = info.firstDate {
                 Text("Since \(first.formatted(.dateTime.day().month(.wide).year())), in \(Format.number(info.dictations)) dictations. About \(Format.number(info.pages)) pages of text.")

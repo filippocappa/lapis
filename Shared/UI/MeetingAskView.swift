@@ -8,6 +8,8 @@ struct MeetingAskView: View {
     var seek: (String) -> Void = { _ in }
     /// Closes it when it's shown over the page rather than as a sheet.
     var close: (() -> Void)? = nil
+    /// Where the Ask button that opened it is on screen (iPhone): the bar grows out of it and goes back into it.
+    var from: CGRect? = nil
     let open: (MeetingFile) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
@@ -18,8 +20,11 @@ struct MeetingAskView: View {
     @FocusState private var focused: Bool
     /// How tall the answer is, so the window grows with it up to a point and then scrolls.
     @State private var answerHeight: CGFloat = 0
-    /// The iPhone's bar has grown out of the round button it opened from.
+    /// The iPhone's bar has grown out of the button it opened from.
     @State private var grown = false
+    /// Where this view sits on screen, to put the button's twin over the button.
+    @State private var origin: CGPoint?
+    @Namespace private var morph
 
     private var busy: Bool { job != nil }
 
@@ -141,37 +146,76 @@ struct MeetingAskView: View {
     #else
     /// The iPhone: like Siri, a glowing bar at the bottom over the page, the answer in a card just above it.
     /// No sheet to slide up, so the keyboard comes up at once without a stutter. Tap outside to close.
+    /// It opens out of the Ask button in the bar at the top: a twin of the button drops down and widens into
+    /// the bar, and goes back up into it on closing.
     private var phoneBody: some View {
         ZStack(alignment: .bottom) {
             Rectangle()
                 .fill(.black.opacity(0.35))
                 .ignoresSafeArea()
                 .onTapGesture { finish() }
+                .opacity(grown ? 1 : 0)
             AskGlow(thinking: busy)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+                .opacity(grown ? 1 : 0)
             VStack(spacing: 10) {
-                if asked.isEmpty {
-                    suggestions
+                if grown {
+                    if asked.isEmpty {
+                        suggestions
+                    } else {
+                        card
+                    }
+                    inputBar
                 } else {
-                    card
+                    Color.clear.frame(height: 54)
                 }
-                inputBar
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
+            if !grown, let from, let origin {
+                seed(from.size)
+                    .position(x: from.midX - origin.x, y: from.midY - origin.y)
+            }
         }
+        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { origin = $0 }
         .environment(\.openURL, links)
-        .onAppear {
+        .task {
             restore()
+            if from != nil {
+                // A frame with the twin over the button first, then off it goes.
+                try? await Task.sleep(for: .milliseconds(30))
+                withAnimation(.spring(duration: 0.5, bounce: 0.18)) { grown = true }
+            } else {
+                grown = true
+            }
             if asked.isEmpty { focused = true }
-            withAnimation(.spring(duration: 0.45, bounce: 0.2)) { grown = true }
         }
+    }
+
+    /// The Ask button's twin, where the bar starts from and goes back to.
+    private func seed(_ size: CGSize) -> some View {
+        Image(systemName: "sparkles")
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Self.sparkle)
+            .frame(width: max(size.width, 44), height: max(size.height, 44))
+            .matchedGeometryEffect(id: "bar", in: morph)
+            .glassEffect(.regular, in: .rect(cornerRadius: 27))
+            .overlay { RoundedRectangle(cornerRadius: 27).strokeBorder(Self.aura, lineWidth: 1).opacity(0.5) }
     }
 
     private func finish() {
         job?.cancel()
         focused = false
+        #if os(iOS)
+        if from != nil, grown {
+            // Back up into the button, then gone.
+            withAnimation(.spring(duration: 0.4, bounce: 0.1)) { grown = false } completion: {
+                if let close { close() } else { dismiss() }
+            }
+            return
+        }
+        #endif
         if let close { close() } else { dismiss() }
     }
 
@@ -246,50 +290,46 @@ struct MeetingAskView: View {
         .padding(.top, 2)
     }
 
-    /// Typed at the bottom, like Siri: the edge lit in its colours. Opens out of the round button: it starts that
-    /// size in the corner and grows to the width of the screen.
+    /// Typed at the bottom, like Siri, the edge lit softly in Ask's colours.
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 10) {
             Image(systemName: "sparkles")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Self.sparkle)
                 .padding(.bottom, 15)
-            if grown {
-                TextField(meeting == nil ? "Ask your meetings" : "Ask about this meeting", text: $question, axis: .vertical)
-                    .lineLimit(1...4)
-                    .focused($focused)
-                    .submitLabel(.send)
-                    .onSubmit(ask)
-                    .padding(.vertical, 14)
-                    .transition(.opacity)
-                if !question.trimmingCharacters(in: .whitespaces).isEmpty, !busy {
-                    Button(action: ask) {
-                        Image(systemName: "arrow.up")
-                            .font(.body.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Self.sparkle, in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.bottom, 9)
-                    .accessibilityLabel("Ask")
+            TextField(meeting == nil ? "Ask your meetings" : "Ask about this meeting", text: $question, axis: .vertical)
+                .lineLimit(1...4)
+                .focused($focused)
+                .submitLabel(.send)
+                .onSubmit(ask)
+                .padding(.vertical, 14)
+            if !question.trimmingCharacters(in: .whitespaces).isEmpty, !busy {
+                Button(action: ask) {
+                    Image(systemName: "arrow.up")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Self.sparkle, in: .circle)
                 }
+                .buttonStyle(.plain)
+                .padding(.bottom, 9)
+                .accessibilityLabel("Ask")
             }
         }
-        .padding(.leading, grown ? 17 : 0).padding(.trailing, grown ? 9 : 0)
-        .frame(minWidth: 54, maxWidth: grown ? .infinity : 54, minHeight: 54)
+        .padding(.leading, 17).padding(.trailing, 9)
+        .frame(maxWidth: .infinity, minHeight: 54)
+        .matchedGeometryEffect(id: "bar", in: morph)
         .glassEffect(.regular, in: .rect(cornerRadius: 27))
         .overlay {
-            RoundedRectangle(cornerRadius: 27).strokeBorder(Self.siri, lineWidth: 1.5).opacity(0.85)
+            RoundedRectangle(cornerRadius: 27).strokeBorder(Self.aura, lineWidth: 1).opacity(0.5)
         }
         .background {
-            RoundedRectangle(cornerRadius: 27).fill(Self.siri).blur(radius: 12).opacity(0.3)
+            RoundedRectangle(cornerRadius: 27).fill(Self.aura).blur(radius: 14).opacity(0.18)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    /// Siri's colours, round the edge.
-    static let siri = AngularGradient(colors: [.orange, .pink, .purple, .blue, .cyan, .orange], center: .center)
+    /// Ask's colours: a quiet indigo to blue, not the whole rainbow.
+    static let aura = AngularGradient(colors: [.indigo, .purple, .blue, .indigo], center: .center)
     #endif
 
     private var reading: String { meeting == nil ? "Reading your meetings…" : "Reading this meeting…" }
@@ -412,7 +452,7 @@ struct AskGlow: View {
     @State private var shown = false
 
     var body: some View {
-        let colors: [Color] = [.orange, .pink, .purple, .blue, .cyan, .orange]
+        let colors: [Color] = [.indigo, .purple, .blue, .indigo]
         ZStack {
             ContainerRelativeShape()
                 .strokeBorder(AngularGradient(colors: colors, center: .center, angle: .degrees(turn)), lineWidth: 12)
@@ -422,7 +462,7 @@ struct AskGlow: View {
                 .blur(radius: 1.5)
                 .opacity(0.6)
         }
-        .opacity(shown ? (thinking ? 0.75 : 0.45) : 0)
+        .opacity(shown ? (thinking ? 0.6 : 0.32) : 0)
         .drawingGroup()
         .onAppear { withAnimation(.easeOut(duration: 0.5)) { shown = true } }
         .task(id: thinking) {

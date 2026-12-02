@@ -71,6 +71,7 @@ struct SettingsTab: View {
                 }
             }
             .navigationTitle("Settings")
+            .toolbarTitleDisplayMode(.inlineLarge)
             #if DEBUG
             // -settingsPage style|snippets|dictionary|sync: opens that page, for checking it.
             .navigationDestination(item: $debugPage) { p in
