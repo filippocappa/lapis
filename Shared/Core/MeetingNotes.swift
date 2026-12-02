@@ -140,6 +140,23 @@ final class MeetingNotes {
     /// Only these teach the voice book.
     private var sureNames: Set<String> = []
 
+    /// Your name, for naming your voice in a room. The iPhone doesn't know it: the Mac leaves it in iCloud.
+    static var myName: String? {
+        #if os(macOS)
+        let n = NSFullUserName()
+        return n.isEmpty ? nil : n
+        #else
+        return NSUbiquitousKeyValueStore.default.string(forKey: "myName").flatMap { $0.isEmpty ? nil : $0 }
+        #endif
+    }
+
+    #if os(macOS)
+    static func shareMyName() {
+        let kv = NSUbiquitousKeyValueStore.default
+        if let n = myName, kv.string(forKey: "myName") != n { kv.set(n, forKey: "myName") }
+    }
+    #endif
+
     /// The `service` of a meeting made from a recording instead of a call.
     static let recordingService = "recording"
     /// The `service` of a meeting in a room, heard only through the mic.
@@ -505,7 +522,7 @@ final class MeetingNotes {
         let people = seen + invited.filter { !seen.contains($0) }
         do {
             // In a room you're one of the voices: Claude can name you when someone calls you by name.
-            let recorder = service == Self.inPersonService ? (NSFullUserName().isEmpty ? nil : NSFullUserName()) : nil
+            let recorder = service == Self.inPersonService ? Self.myName : nil
             let review = try await Claude.review(transcript: plainTranscript(), title: title, names: knownNames,
                                                  labels: labels, people: people, recorder: recorder, key: key)
             for s in review.speakers {

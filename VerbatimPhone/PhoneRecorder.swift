@@ -1,0 +1,151 @@
+import AVFoundation
+
+/// The iPhone's microphone as 16 kHz mono Float32, the same as the Mac's `AudioRecorder`, for a meeting in a
+/// room. It keeps going with the screen locked (the audio background mode). A phone call or Siri pauses it:
+/// the gap is filled with silence, so times in the transcript keep matching the clock.
+/// The tap runs on an audio thread, so this class is not main-actor bound; the samples sit behind `lock`.
+nonisolated final class PhoneRecorder: @unchecked Sendable {
+    private let engine = AVAudioEngine()
+    private let lock = NSLock()
+    private var samples: [Float] = []
+    /// Samples dropped from the front with `discard(upTo:)`. Positions keep counting from the start.
+    private var base = 0
+    private var level: Float = 0
+    private var converter: AVAudioConverter?
+    private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Clip.sampleRate, channels: 1, interleaved: false)!
+    /// When the mic went quiet because something else took it, to fill the gap once it's back.
+    private var stoppedAt: Date?
+    private var observers: [NSObjectProtocol] = []
+    private(set) var isRunning = false
+
+    func start() throws {
+        let session = AVAudioSession.sharedInstance()
+        // The phone's own mic, which hears the room. Not AirPods: they'd only hear you.
+        try session.setCategory(.record, mode: .default)
+        try session.setActive(true)
+        try open()
+        isRunning = true
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
+                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+                self?.interrupted(began: type == .began)
+            },
+            // A different mic (a headset plugged in, the route changed): the format may change with it.
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+                self?.reopen()
+            },
+        ]
+    }
+
+    /// Installs the tap at the mic's own format and starts the engine.
+    private func open() throws {
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw NSError(domain: "Verbatim", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone found"])
+        }
+        // Mono at the mic's rate first, so the converter only resamples.
+        guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false) else {
+            throw NSError(domain: "Verbatim", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unsupported microphone format"])
+        }
+        converter = AVAudioConverter(from: mono, to: outFormat)
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 4096, format: mono) { [weak self] buffer, _ in
+            self?.process(buffer)
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    private func interrupted(began: Bool) {
+        guard isRunning else { return }
+        if began {
+            stoppedAt = Date()
+            engine.pause()
+        } else {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            reopen()
+        }
+    }
+
+    /// Starts the mic again after an interruption or a route change, padding what was missed with silence.
+    private func reopen() {
+        guard isRunning else { return }
+        let gapFrom = stoppedAt ?? Date()
+        engine.stop()
+        do {
+            try open()
+            let gap = Int(Date().timeIntervalSince(gapFrom) * Clip.sampleRate)
+            if gap > 0 { lock.lock(); samples.append(contentsOf: repeatElement(0, count: gap)); lock.unlock() }
+            stoppedAt = nil
+        } catch {
+            // Still taken: try again when the interruption ends.
+            stoppedAt = gapFrom
+        }
+    }
+
+    /// Whether the mic is actually listening now (not taken by a phone call).
+    var listening: Bool { isRunning && stoppedAt == nil }
+
+    /// How many samples are recorded so far.
+    var sampleCount: Int { lock.lock(); defer { lock.unlock() }; return base + samples.count }
+
+    /// Loudness of the last bit heard, 0 to 1.
+    var currentLevel: Float { lock.lock(); defer { lock.unlock() }; return level }
+
+    /// A copy of part of the recording. Positions count from the start; anything discarded is skipped.
+    func samples(from start: Int, to end: Int) -> [Float] {
+        lock.lock(); defer { lock.unlock() }
+        let s = max(start - base, 0), e = min(end - base, samples.count)
+        return s < e ? Array(samples[s..<e]) : []
+    }
+
+    /// Frees everything before `position`, once it's been transcribed, so an hour stays small.
+    func discard(upTo position: Int) {
+        lock.lock(); defer { lock.unlock() }
+        let n = min(max(position - base, 0), samples.count)
+        guard n > 0 else { return }
+        samples.removeFirst(n)
+        base += n
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        // Back to playing recordings with the ring switch on silent, as the app does otherwise.
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+    }
+
+    private func process(_ buffer: AVAudioPCMBuffer) {
+        guard let converter else { return }
+        let ratio = outFormat.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
+        guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else { return }
+        var fed = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if fed { status.pointee = .noDataNow; return nil }
+            fed = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, let ch = out.floatChannelData?[0], out.frameLength > 0 else { return }
+        let n = Int(out.frameLength)
+        let chunk = UnsafeBufferPointer(start: ch, count: n)
+        var sum: Float = 0
+        for s in chunk { sum += s * s }
+        let rms = sqrt(sum / Float(n))
+        // Speech loudness (about 0.005 to 0.2 RMS) onto 0...1, on a log scale.
+        let db = 20 * log10(max(rms, 1e-6))
+        lock.lock()
+        samples.append(contentsOf: chunk)
+        level = Float(min(1, max(0, (db + 50) / 40)))
+        lock.unlock()
+    }
+}

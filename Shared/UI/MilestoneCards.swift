@@ -3,47 +3,135 @@ import SwiftUI
 import CoreMotion
 #endif
 
-/// The Milestones row on the Stats page: a card per round number reached, foil that catches the light as the
-/// row scrolls, and the next ones still to get, greyed with how far along you are. Tap one to hold it.
-struct MilestoneRow: View {
+/// Milestones on the Stats page: one tile, the latest cards fanned out, how many of the set you have, and the
+/// next one coming. Opens the whole collection.
+struct MilestonesTile: View {
     let milestones: [Milestone]
-    let total: Int
-    @Binding var shown: Milestone?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle(title: "Milestones", detail: "\(milestones.filter { $0.earned != nil }.count) of \(total)")
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 14) {
-                    ForEach(milestones) { m in
-                        RowCard(milestone: m, total: total)
-                            .onTapGesture { withAnimation(.spring(duration: 0.45, bounce: 0.25)) { shown = m } }
+        let earned = milestones.filter { $0.earned != nil }.count
+        let next = Milestones.next(milestones)
+        HStack(spacing: 22) {
+            fan
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Milestones").font(.headline)
+                Text("\(earned) of \(milestones.count) cards collected")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if let next {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Next: \(next.goalText)").font(.callout.weight(.medium)).lineLimit(2)
+                        ProgressView(value: next.progress)
+                        Text("\(Int((next.progress * 100).rounded(.down)))% there")
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .padding(.top, 6)
+                }
+            }
+            .frame(maxWidth: 380, alignment: .leading)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.callout.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .tile()
+        .contentShape(.rect)
+    }
+
+    /// The three latest cards, held like a hand of cards. None yet: the first one, still locked.
+    private var fan: some View {
+        let recent = Milestones.recent(milestones, 3)
+        let cards = recent.isEmpty ? Array(milestones.prefix(1)) : recent.reversed()
+        let angles: [Double] = cards.count == 1 ? [0] : cards.count == 2 ? [-7, 7] : [-12, 0, 12]
+        return ZStack {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { i, m in
+                MilestoneCard(milestone: m, shine: CGPoint(x: angles[i] / 20, y: -0.3), width: 62)
+                    .rotationEffect(.degrees(angles[i]), anchor: .bottom)
+                    .offset(x: angles[i] * 1.3)
+            }
+        }
+        .frame(width: 110, height: 96)
+    }
+}
+
+/// The whole set, a section for each kind: what counts, where you are, and its cards in order, the ones still
+/// ahead greyed with how far along you are. Tap a card to hold it up.
+struct MilestonesView: View {
+    let milestones: [Milestone]
+    let now: [Milestone.Kind: Double]
+    @State private var spotlight: Milestone?
+    @State private var width: CGFloat = 0
+    #if os(macOS)
+    @Environment(\.dismiss) private var dismiss
+    #endif
+
+    private var margin: CGFloat { PageLayout.margin }
+    private let gap: CGFloat = 12
+
+    var body: some View {
+        let inner = max(0, width - margin * 2)
+        let columns = max(2, Int((inner + gap) / (140 + gap)))
+        let card = max(60, min(170, (inner - gap * CGFloat(columns - 1)) / CGFloat(columns)))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 34) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Milestones").font(.pageTitle)
+                    Text("\(milestones.filter { $0.earned != nil }.count) of \(milestones.count) cards collected. Tap one to hold it up.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(Milestone.Kind.allCases, id: \.self) { kind in
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Label(kind.title, systemImage: kind.symbol).font(.title3.weight(.semibold))
+                                Spacer()
+                                Text(kind.now(now[kind] ?? 0)).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            Text(kind.explain).font(.callout).foregroundStyle(.secondary)
+                        }
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(card), spacing: gap), count: columns),
+                                  alignment: .leading, spacing: gap + 4) {
+                            ForEach(milestones.filter { $0.kind == kind }) { m in
+                                GridCard(milestone: m, width: card)
+                                    .onTapGesture { withAnimation(.spring(duration: 0.45, bounce: 0.25)) { spotlight = m } }
+                            }
+                        }
                     }
                 }
-                .padding(.vertical, 10)
-                .scrollTargetLayout()
             }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollClipDisabled()
+            .padding(.horizontal, margin)
+            .padding(.vertical, 22)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .navigationTitle("Milestones")
+        #if os(iOS)
+        .toolbarTitleDisplayMode(.inline)
+        .toolbar(spotlight == nil ? .visible : .hidden, for: .tabBar, .navigationBar)
+        #else
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+        #endif
+        .overlay {
+            if let m = spotlight {
+                MilestoneSpotlight(milestone: m, total: milestones.count) { spotlight = nil }
+            }
         }
     }
 }
 
-/// A card in the row. Where it is on screen moves the foil and leans it a little, like turning it in the hand.
-private struct RowCard: View {
+/// A card in the collection. The light sweeps across it as the page scrolls.
+private struct GridCard: View {
     let milestone: Milestone
-    let total: Int
+    let width: CGFloat
     @State private var shine = CGPoint(x: 0, y: -0.3)
 
     var body: some View {
-        MilestoneCard(milestone: milestone, total: total, shine: shine, width: 150)
+        MilestoneCard(milestone: milestone, shine: shine, width: width)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 let f = proxy.frame(in: .scrollView)
-                let width = proxy.bounds(of: .scrollView)?.width ?? 400
-                return max(-1, min(1, (f.midX / max(width, 1)) * 2 - 1))
-            } action: { shine = CGPoint(x: $0, y: -0.3 + abs($0) * 0.2) }
-            .rotation3DEffect(.degrees(Double(-shine.x) * 10), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                let height = proxy.bounds(of: .scrollView)?.height ?? 800
+                return max(-1, min(1, (f.midY / max(height, 1)) * 2 - 1))
+            } action: { shine = CGPoint(x: $0 * 0.9, y: -0.3 + $0 * 0.3) }
     }
 }
 
@@ -51,7 +139,6 @@ private struct RowCard: View {
 /// the rainbow foil and the glare.
 struct MilestoneCard: View {
     let milestone: Milestone
-    let total: Int
     var shine: CGPoint = .zero
     var width: CGFloat = 150
 
@@ -59,6 +146,8 @@ struct MilestoneCard: View {
     private var radius: CGFloat { width * 0.075 }
     private var earned: Bool { milestone.earned != nil }
     private var s: CGFloat { width / 150 }
+    /// Too small for the small print: only the symbol and the number.
+    private var compact: Bool { width < 100 }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -90,14 +179,16 @@ struct MilestoneCard: View {
 
     private var face: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(milestone.kind.label.uppercased())
-                Spacer()
-                Text(milestone.tier.name.uppercased())
+            if !compact {
+                HStack {
+                    Text(milestone.kind.label.uppercased())
+                    Spacer()
+                    Text(milestone.tier.name.uppercased())
+                }
+                .font(.system(size: 8.5 * s, weight: .bold, design: .rounded))
+                .tracking(0.8 * s)
+                .foregroundStyle(.white.opacity(0.8))
             }
-            .font(.system(size: 8.5 * s, weight: .bold, design: .rounded))
-            .tracking(0.8 * s)
-            .foregroundStyle(.white.opacity(0.8))
 
             Spacer(minLength: 0)
 
@@ -120,20 +211,22 @@ struct MilestoneCard: View {
                 .shadow(color: .black.opacity(0.25), radius: 2 * s, y: 1 * s)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
-            Text(milestone.caption)
-                .font(.system(size: 11 * s, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.85))
+            if !compact {
+                Text(milestone.caption)
+                    .font(.system(size: 11 * s, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
 
             Spacer(minLength: 0)
 
-            if let date = milestone.earned {
-                HStack {
-                    Text(date.formatted(.dateTime.day().month(.abbreviated).year()))
-                    Spacer()
-                    Text(String(format: "%02d/%02d", milestone.number, total))
-                }
-                .font(.system(size: 8.5 * s, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.7))
+            if compact {
+                EmptyView()
+            } else if let date = milestone.earned {
+                Text(date.formatted(.dateTime.day().month(.abbreviated).year()))
+                    .font(.system(size: 8.5 * s, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.7))
             } else {
                 VStack(spacing: 4 * s) {
                     GeometryReader { g in
@@ -264,7 +357,7 @@ struct MilestoneSpotlight: View {
             TimelineView(.animation(paused: dragging)) { t in
                 let tilt = tilt(at: t.date, width: width)
                 VStack(spacing: 22) {
-                    MilestoneCard(milestone: milestone, total: total, shine: tilt, width: width)
+                    MilestoneCard(milestone: milestone, shine: tilt, width: width)
                         .rotation3DEffect(.degrees(Double(tilt.x) * 18), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
                         .rotation3DEffect(.degrees(Double(-tilt.y) * 14), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
                         .scaleEffect(appeared ? 1 : 0.6)
@@ -275,9 +368,10 @@ struct MilestoneSpotlight: View {
                                 dragging = false
                             })
                     VStack(spacing: 6) {
-                        Text(milestone.earned.map { "Earned \($0.formatted(date: .long, time: .omitted))" }
-                             ?? "\(Int((milestone.progress * 100).rounded(.down)))% of the way")
-                            .font(.headline)
+                        Text(milestone.goalText).font(.headline)
+                        Text(milestone.earned.map { "Earned \($0.formatted(date: .long, time: .omitted)) · card \(milestone.number) of \(total)" }
+                             ?? "\(Int((milestone.progress * 100).rounded(.down)))% of the way · card \(milestone.number) of \(total)")
+                            .font(.subheadline.weight(.medium))
                         Text(milestone.story).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                     .padding(.horizontal, 30)

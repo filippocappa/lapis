@@ -1,7 +1,7 @@
 import CoreLocation
 import os
 
-/// Where this Mac is, for a meeting whose Calendar event doesn't say: "Via Roma 1, Torino".
+/// Where this Mac or iPhone is, for a meeting whose Calendar event doesn't say: "Via Roma 1, Torino".
 /// Only read when "Where you are" is on in Settings → Meetings. The Mac finds itself by Wi-Fi, to about the street.
 @MainActor
 final class MeetingPlace: NSObject, CLLocationManagerDelegate {
@@ -17,9 +17,15 @@ final class MeetingPlace: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     }
 
-    var allowed: Bool { manager.authorizationStatus == .authorizedAlways }
+    var allowed: Bool {
+        #if os(macOS)
+        manager.authorizationStatus == .authorizedAlways
+        #else
+        [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus)
+        #endif
+    }
 
-    /// Asks macOS for Location access. Returns whether it was given.
+    /// Asks for Location access. Returns whether it was given.
     func requestAccess() async -> Bool {
         if allowed { return true }
         guard manager.authorizationStatus == .notDetermined else { return false }
@@ -29,7 +35,7 @@ final class MeetingPlace: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    /// Where this Mac is now, as a street and town. nil when it's off, not allowed, or not found within 15 s.
+    /// Where this device is now, as a street and town. nil when it's off, not allowed, or not found within 15 s.
     func current() async -> String? {
         guard Prefs.meetingLocation, allowed, finding == nil else { return nil }
         let location: CLLocation? = await withCheckedContinuation { c in
@@ -65,7 +71,7 @@ final class MeetingPlace: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         let why = error.localizedDescription
         MainActor.assumeIsolated {
-            log.error("couldn't find where this Mac is: \(why, privacy: .public)")
+            log.error("couldn't find where this device is: \(why, privacy: .public)")
             found(nil)
         }
     }

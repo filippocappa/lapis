@@ -42,7 +42,7 @@ struct DictionaryView: View {
                     let learned = shown.filter(\.learned)
                     if !mine.isEmpty { group("Added by you", mine) }
                     if !learned.isEmpty { group("Learned from your fixes", learned) }
-                    Text("\(PageLayout.isPhone ? "Tap" : "Click") a word to change how it's written: it's pasted exactly like that. “Always swap” replaces its “heard as” spellings with it every time; off, the cleanup model is only told about the word and decides.")
+                    Text("\(PageLayout.isPhone ? "Tap" : "Click") a word to change how it's written: it's pasted exactly like that. “Heard as” are the ways it came out wrong before, so the cleanup knows what to look for.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -144,13 +144,6 @@ private struct WordRow: View {
         HStack(spacing: 12) {
             if editing { editor } else { label }
             Spacer(minLength: 12)
-            if !editing && !entry.heardAs.isEmpty {
-                Toggle("Always swap", isOn: Binding(get: { entry.alwaysReplace }, set: { entry.alwaysReplace = $0; save() }))
-                    .toggleStyle(.switch).controlSize(.mini)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize()
-                    .help("On: whenever one of its “heard as” spellings comes out, it's replaced with this word, exactly as written here. Off: the cleanup model is only told about the word and decides.")
-            }
             if editing {
                 Button("Cancel") { editing = false }
                 Button("Save", action: commit).buttonStyle(.glass).keyboardShortcut(.defaultAction)

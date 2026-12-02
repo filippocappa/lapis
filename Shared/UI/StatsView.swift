@@ -9,7 +9,7 @@ struct StatsView: View {
     @Query(sort: \Dictation.date, order: .reverse) private var history: [Dictation]
     @Query private var vocab: [VocabEntry]
     @AppStorage(Prefs.Key.typingWPM) private var typingWPM = 40
-    @State private var spotlight: Milestone?
+    @State private var collection = false
 
     #if os(macOS)
     static let margin: CGFloat = 28
@@ -26,7 +26,7 @@ struct StatsView: View {
         // The per-day chart covers the days you've actually used it, from a week up to 30 days.
         let span = history.last.map { min(30, max(7, (Calendar.current.dateComponents([.day], from: $0.date, to: .now).day ?? 0) + 1)) } ?? 7
         let info = Insights(items: history, vocab: vocab, days: span)
-        let milestones = Milestones.all(items: history, typingWPM: max(10, typingWPM))
+        let milestones = Milestones.progress(items: history, typingWPM: max(10, typingWPM))
 
         ScrollViewReader { proxy in
         ScrollView {
@@ -38,7 +38,7 @@ struct StatsView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     Numbers(stats: stats, info: info, recent: Array(history.prefix(20).reversed()))
-                    MilestoneRow(milestones: Milestones.shown(milestones), total: milestones.count, shown: $spotlight)
+                    milestoneTile(milestones.milestones)
                         .padding(.top, 10)
                         .id("milestones")
                     FunFacts(info: info)
@@ -93,22 +93,34 @@ struct StatsView: View {
         }
         // `.tint` alone goes grey whenever the window isn't the front one.
         .tint(Self.accent)
-        .overlay {
-            if let m = spotlight {
-                MilestoneSpotlight(milestone: m, total: milestones.count) { spotlight = nil }
-            }
+        #if os(iOS)
+        .navigationDestination(isPresented: $collection) {
+            MilestonesView(milestones: milestones.milestones, now: milestones.now)
         }
+        #else
+        .sheet(isPresented: $collection) {
+            NavigationStack {
+                MilestonesView(milestones: milestones.milestones, now: milestones.now)
+            }
+            .frame(width: 820, height: 700)
+        }
+        #endif
         #if DEBUG
-        // -spotlight YES: holds up the first milestone card.
+        // -milestones YES: opens the collection.
         .task {
-            if UserDefaults.standard.bool(forKey: "spotlight") {
+            if UserDefaults.standard.bool(forKey: "milestones") {
                 try? await Task.sleep(for: .seconds(1))
-                spotlight = Milestones.shown(Milestones.all(items: history, typingWPM: max(10, typingWPM))).first
+                collection = true
             }
         }
         #endif
         .navigationTitle("Stats")
         .toolbarTitleDisplayMode(.inline)
+    }
+
+    private func milestoneTile(_ all: [Milestone]) -> some View {
+        Button { collection = true } label: { MilestonesTile(milestones: all) }
+            .buttonStyle(.plain)
     }
 
     private func header(_ info: Insights) -> some View {

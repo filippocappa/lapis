@@ -34,6 +34,9 @@ final class CloudFiles {
         query.start()
     }
 
+    /// A note was written on this iPhone: the lists read the folder again.
+    func refresh() { version += 1 }
+
     /// Asks iCloud for a file this iPhone doesn't have yet.
     func download(_ url: URL) {
         try? FileManager.default.startDownloadingUbiquitousItem(at: url)

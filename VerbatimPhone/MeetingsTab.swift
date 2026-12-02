@@ -7,9 +7,13 @@ struct MeetingsTab: View {
     @State private var search = ""
     @State private var path: [URL] = []
     @State private var asking = false
-    @State private var startNotes = false
+    @State private var showRecorder = false
+    @State private var importing = false
     @State private var confirmDelete: MeetingFile?
+    @State private var background: UIBackgroundTaskIdentifier?
     private let cloud = CloudFiles.shared
+    private let meeting = PhoneMeeting.shared
+    private let importer = MeetingImport.shared
 
     private var filtered: [MeetingFile] {
         let q = search.trimmingCharacters(in: .whitespaces)
@@ -29,6 +33,10 @@ struct MeetingsTab: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let file = importer.file {
+                        ImportRow(name: file.deletingPathExtension().lastPathComponent, status: importer.status)
+                            .padding(.top, 12)
+                    }
                     ForEach(sections, id: \.day) { section in
                         Text(header(section.day))
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -52,10 +60,10 @@ struct MeetingsTab: View {
                 .padding(.bottom, 24)
             }
             .overlay {
-                if meetings.isEmpty {
+                if meetings.isEmpty, importer.file == nil {
                     ContentUnavailableView("No meetings yet", systemImage: "person.2.wave.2",
                                            description: Text(MeetingNotes.inCloud
-                                                             ? "Notes taken on your Mac show up here."
+                                                             ? "Tap Take Notes to record a meeting in the room or transcribe a recording. Notes taken on your Mac show up here too."
                                                              : "Sign in to iCloud to see the notes taken on your Mac."))
                 } else if filtered.isEmpty {
                     ContentUnavailableView.search(text: search)
@@ -74,12 +82,66 @@ struct MeetingsTab: View {
                         .disabled(meetings.isEmpty)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { startNotes = true } label: {
-                        Label("Take Notes", systemImage: "record.circle").labelStyle(.titleAndIcon)
+                    if meeting.busy {
+                        // Recording, or writing the note: back to it.
+                        Button { showRecorder = true } label: {
+                            if meeting.isRecording, let started = meeting.started {
+                                RecordingBadge(started: started)
+                            } else {
+                                Label("Writing Notes", systemImage: "ellipsis").labelStyle(.titleAndIcon)
+                            }
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(.red.opacity(0.75))
+                    } else {
+                        Menu {
+                            Button {
+                                Task {
+                                    await meeting.start()
+                                    showRecorder = true
+                                }
+                            } label: {
+                                Label("Record in the Room", systemImage: "mic")
+                            }
+                            Button { importing = true } label: {
+                                Label("Transcribe a Recording…", systemImage: "waveform.badge.plus")
+                            }
+                        } label: {
+                            Label("Take Notes", systemImage: "record.circle").labelStyle(.titleAndIcon)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(.red.opacity(0.75))
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(.red.opacity(0.75))
                 }
+            }
+            .fullScreenCover(isPresented: $showRecorder) { RecordingScreen() }
+            .fileImporter(isPresented: $importing, allowedContentTypes: MeetingImport.types, allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { importer.add(urls) }
+            }
+            .onChange(of: meeting.phase) { _, phase in
+                if case .saved(let url) = phase {
+                    showRecorder = false
+                    meeting.reset()
+                    reload()
+                    search = ""
+                    path = [url]
+                }
+            }
+            // A recording being transcribed: the screen stays on, and a locked phone gets a little time to finish.
+            .onChange(of: importer.file) { old, new in
+                UIApplication.shared.isIdleTimerDisabled = new != nil || meeting.busy
+                if new != nil, old == nil {
+                    background = UIApplication.shared.beginBackgroundTask(withName: "Transcribing a recording")
+                } else if new == nil {
+                    reload()
+                    if let b = background { UIApplication.shared.endBackgroundTask(b); background = nil }
+                }
+            }
+            .alert("Couldn't transcribe it", isPresented: Binding(get: { importer.lastError != nil },
+                                                                 set: { if !$0 { importer.lastError = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(importer.lastError ?? "")
             }
             .sheet(isPresented: $asking) {
                 MeetingAskView { m in
@@ -87,11 +149,6 @@ struct MeetingsTab: View {
                     search = ""
                     path = [m.url]
                 }
-            }
-            .alert("Taking notes on iPhone is coming next", isPresented: $startNotes) {
-                Button("OK") {}
-            } message: {
-                Text("For now, start notes on your Mac. Here you'll soon record a meeting in the room or transcribe a voice memo.")
             }
             .confirmationDialog("Delete “\(confirmDelete?.title ?? "")”?", isPresented: Binding(
                 get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
@@ -157,5 +214,26 @@ private struct MeetingScreen: View {
                 }) { _ in asking = false }
             }
             .onDisappear { NotePlayer.shared.stop() }
+    }
+}
+
+/// A recording being made into notes: its name and how far along.
+private struct ImportRow: View {
+    let name: String
+    let status: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ProgressView()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.headline).lineLimit(1)
+                Text(status.isEmpty ? "Starting" : status).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer(minLength: 0)
+            Button("Stop", role: .cancel) { MeetingImport.shared.cancel() }
+                .buttonStyle(.glass)
+        }
+        .padding(16)
+        .boxed()
     }
 }

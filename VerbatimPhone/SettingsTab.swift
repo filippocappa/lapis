@@ -10,6 +10,9 @@ struct SettingsTab: View {
     @State private var inCloud = MeetingNotes.inCloud
     @State private var groq = Keychain.groqKey != nil
     @State private var claude = Keychain.claudeKey != nil
+    @AppStorage(Prefs.Key.meetingCalendar) private var calendar = true
+    @AppStorage(Prefs.Key.meetingLocation) private var location = true
+    @AppStorage(Prefs.Key.keepRecording) private var keepRecording = true
 
     var body: some View {
         NavigationStack {
@@ -28,6 +31,17 @@ struct SettingsTab: View {
                     Text("Dictation")
                 } footer: {
                     Text("The same as on your Mac: a change here is there in a few seconds.")
+                }
+
+                Section {
+                    ParakeetRow()
+                    Toggle("Name it from Calendar", isOn: $calendar)
+                    Toggle("Note where you are", isOn: $location)
+                    Toggle("Keep the recording", isOn: $keepRecording)
+                } header: {
+                    Text("Taking notes")
+                } footer: {
+                    Text("Parakeet writes the transcript on this iPhone, with nothing sent anywhere. Without it, Groq does, then Apple's speech recognition. The recap uses your keys, like on the Mac.")
                 }
 
                 Section {
@@ -108,6 +122,43 @@ private struct Item: View {
             Text(title)
             Spacer()
             Text(detail).foregroundStyle(.secondary).font(.subheadline)
+        }
+    }
+}
+
+/// Parakeet on this iPhone: download it, see it come down, or delete it.
+private struct ParakeetRow: View {
+    private var models = LocalModels.shared
+
+    var body: some View {
+        let state = models.state(.parakeet)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Parakeet speech model")
+                switch state {
+                case .ready: Text("On this iPhone").font(.footnote).foregroundStyle(.secondary)
+                case .downloading(let p):
+                    ProgressView(value: p).frame(maxWidth: 160)
+                case .preparing: Text("Getting it ready, about a minute").font(.footnote).foregroundStyle(.secondary)
+                case .failed(let why): Text(why).font(.footnote).foregroundStyle(.red).lineLimit(2)
+                case .none: Text("\(LocalModel.parakeet.size), best on Wi-Fi").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            switch state {
+            case .ready:
+                Menu {
+                    Button("Delete", role: .destructive) { Task { await models.delete(.parakeet) } }
+                } label: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
+                }
+            case .downloading:
+                Button("Stop") { models.cancel(.parakeet) }.buttonStyle(.borderless)
+            case .preparing:
+                ProgressView()
+            case .none, .failed:
+                Button("Download") { models.download(.parakeet) }.buttonStyle(.borderless)
+            }
         }
     }
 }

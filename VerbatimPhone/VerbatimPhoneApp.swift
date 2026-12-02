@@ -7,6 +7,9 @@ import SwiftUI
 struct VerbatimPhoneApp: App {
     init() {
         Prefs.registerDefaults()
+        // On the iPhone a meeting is in a room: the Calendar event and where you are name it.
+        UserDefaults.standard.register(defaults: [Prefs.Key.meetingCalendar: true, Prefs.Key.meetingLocation: true])
+        CallAudio.deleteLeftovers()
         MeetingNotes.connectCloud()
         CloudFiles.shared.start()
         SyncedStyle.start()
@@ -43,5 +46,11 @@ struct RootView: View {
             Tab("Settings", systemImage: "gearshape", value: .settings) { SettingsTab() }
         }
         .lockable()
+        // A voice memo or a recording shared to Verbatim, or opened with it from Files.
+        .onOpenURL { url in
+            guard url.isFileURL else { return }
+            tab = .meetings
+            MeetingImport.shared.add([url])
+        }
     }
 }

@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
         // Find the folder, and again when the iCloud account changes.
         SyncedStyle.start()
+        MeetingNotes.shareMyName()
         MeetingNotes.connectCloud()
         NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { MeetingNotes.connectCloud() }
