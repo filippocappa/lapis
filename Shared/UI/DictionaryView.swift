@@ -148,6 +148,7 @@ private struct WordRow: View {
                 Toggle("Always swap", isOn: Binding(get: { entry.alwaysReplace }, set: { entry.alwaysReplace = $0; save() }))
                     .toggleStyle(.switch).controlSize(.mini)
                     .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize()
                     .help("On: whenever one of its “heard as” spellings comes out, it's replaced with this word, exactly as written here. Off: the cleanup model is only told about the word and decides.")
             }
             if editing {

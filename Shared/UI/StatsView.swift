@@ -28,6 +28,7 @@ struct StatsView: View {
         let info = Insights(items: history, vocab: vocab, days: span)
         let milestones = Milestones.all(items: history, typingWPM: max(10, typingWPM))
 
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header(info)
@@ -39,6 +40,7 @@ struct StatsView: View {
                     Numbers(stats: stats, info: info, recent: Array(history.prefix(20).reversed()))
                     MilestoneRow(milestones: Milestones.shown(milestones), total: milestones.count, shown: $spotlight)
                         .padding(.top, 10)
+                        .id("milestones")
                     FunFacts(info: info)
                         .padding(.top, 10)
                     PerDayChart(info: info, span: span)
@@ -80,7 +82,15 @@ struct StatsView: View {
         }
         #if DEBUG
         .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "scrollBottom") ? .bottom : .top)
+        // -scrollTo milestones: opens on the card row.
+        .task {
+            if let id = UserDefaults.standard.string(forKey: "scrollTo") {
+                try? await Task.sleep(for: .seconds(0.5))
+                proxy.scrollTo(id, anchor: .top)
+            }
+        }
         #endif
+        }
         // `.tint` alone goes grey whenever the window isn't the front one.
         .tint(Self.accent)
         .overlay {
