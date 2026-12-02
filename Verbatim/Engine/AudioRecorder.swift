@@ -4,7 +4,7 @@ import AudioToolbox
 /// Captures the microphone as 16 kHz mono Float32, which is what Whisper wants.
 /// The mic is only open while recording, so the mic indicator is off the rest of the time.
 /// The tap runs on a Core Audio thread, so this class is not main-actor bound; shared state sits behind `lock`.
-nonisolated final class AudioRecorder: @unchecked Sendable {
+nonisolated final class AudioRecorder: LiveSource, @unchecked Sendable {
     static let sampleRate = Clip.sampleRate
 
     /// Called on the main actor ~30 times a second with a 0...1 loudness value.
@@ -14,6 +14,8 @@ nonisolated final class AudioRecorder: @unchecked Sendable {
     private var renderBuffer: AVAudioPCMBuffer?
     private let lock = NSLock()
     private var samples: [Float] = []
+    /// Also get every bit heard as it comes in: the live captions and voices.
+    private var listeners: [String: Clip.Listener] = [:]
     /// Samples dropped from the front with `discard(upTo:)`. Positions keep counting from the start.
     private var base = 0
     private var peakRMS: Float = 0
@@ -155,6 +157,10 @@ nonisolated final class AudioRecorder: @unchecked Sendable {
     }
 
     /// How many samples are recorded so far.
+    func listen(_ name: String, _ listener: Clip.Listener?) {
+        lock.lock(); listeners[name] = listener; lock.unlock()
+    }
+
     var sampleCount: Int { lock.lock(); defer { lock.unlock() }; return base + samples.count }
 
     /// A copy of part of the recording so far, for sending the start of a long dictation early.
@@ -224,9 +230,12 @@ nonisolated final class AudioRecorder: @unchecked Sendable {
         let rms = sqrt(sum / Float(n))
 
         lock.lock()
+        let position = base + samples.count
         samples.append(contentsOf: chunk)
         if rms > peakRMS { peakRMS = rms }
+        let listeners = self.listeners.values
         lock.unlock()
+        for listener in listeners { listener(out, position) }
 
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastLevelPost > 0.033, let onLevel {

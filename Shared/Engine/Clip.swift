@@ -1,9 +1,20 @@
 import AVFoundation
 
+/// A recording that hands its audio to listeners as it comes in: the Mac's mic and the call's other side,
+/// the iPhone's mic. For the live captions and the live voices.
+nonisolated protocol LiveSource: AnyObject, Sendable {
+    /// Hands every bit heard from now on to `listener` too, under `name` (nil stops it).
+    func listen(_ name: String, _ listener: Clip.Listener?)
+}
+
 /// 16 kHz mono audio, what every speech model here takes: how much of it is talk, where it pauses, and
 /// making quiet speech louder. Shared by the Mac's recorder and the iPhone's.
 nonisolated enum Clip {
     static let sampleRate: Double = 16_000
+
+    /// Gets each bit of a recording as it comes in, on the audio thread: 16 kHz mono Float32, and the
+    /// position of its first sample in the recording.
+    typealias Listener = @Sendable (AVAudioPCMBuffer, Int) -> Void
 
     /// Roughly how many seconds of the clip sound like a voice: 20 ms frames well above the room's
     /// background noise. The first and last moments are skipped because they hold the click of the

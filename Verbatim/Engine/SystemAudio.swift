@@ -8,7 +8,7 @@ import CoreAudio
 /// Needs the "System Audio Recording" permission (`NSAudioCaptureUsageDescription`). When it's refused,
 /// the tap still runs but delivers silence, so callers watch `peakRMS` rather than waiting for an error.
 /// Audio comes in on a Core Audio thread, so shared state sits behind `lock`, like `AudioRecorder`.
-nonisolated final class SystemAudio: @unchecked Sendable {
+nonisolated final class SystemAudio: LiveSource, @unchecked Sendable {
     /// An app process Core Audio knows about.
     struct Process: Sendable, CustomStringConvertible {
         let object: AudioObjectID
@@ -34,6 +34,8 @@ nonisolated final class SystemAudio: @unchecked Sendable {
 
     private let lock = NSLock()
     private var samples: [Float] = []
+    /// Also get every bit heard as it comes in: the live captions and voices.
+    private var hearers: [String: Clip.Listener] = [:]
     /// How many samples were dropped from the front, so indexes stay the same for the whole call.
     private var base = 0
     private var peak: Float = 0
@@ -222,6 +224,10 @@ nonisolated final class SystemAudio: @unchecked Sendable {
     // MARK: Reading
 
     /// Total samples heard since start, including ones already dropped.
+    func listen(_ name: String, _ listener: Clip.Listener?) {
+        lock.lock(); hearers[name] = listener; lock.unlock()
+    }
+
     var sampleCount: Int { lock.lock(); defer { lock.unlock() }; return base + samples.count }
 
     /// The loudest moment so far. Stays at zero when the permission is missing.
@@ -262,9 +268,12 @@ nonisolated final class SystemAudio: @unchecked Sendable {
         for s in chunk { sum += s * s }
         let rms = sqrt(sum / Float(chunk.count))
         lock.lock()
+        let position = base + samples.count
         samples.append(contentsOf: chunk)
         if rms > peak { peak = rms }
+        let hearers = self.hearers.values
         lock.unlock()
+        for hear in hearers { hear(out, position) }
     }
 
     // MARK: Core Audio lookups

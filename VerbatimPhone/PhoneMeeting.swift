@@ -92,7 +92,7 @@ final class PhoneMeeting {
         }
         captions.reset()
         captions.onDone = { [weak self] line in self?.showLine(line) }
-        Task { await captions.start(recorder, language: Prefs.language == "auto" ? LiveCaptions.guess(language) : language) }
+        Task { await captions.start(recorder, languages: LiveCaptions.languages(Prefs.language)) }
         audio = CallAudio()
         cutAt = 0
         pending = []
@@ -129,7 +129,6 @@ final class PhoneMeeting {
         chunker?.cancel()
         meter?.cancel()
         captions.stop()
-        recorder.listen(nil)
         cut(final: true)
         recorder.stop()
         self.recorder = nil
@@ -185,7 +184,11 @@ final class PhoneMeeting {
                   "Yes, I'll run the import on a two-hour file and see where it stops.",
                   "And the ads budget: three hundred euros, all of it on Instagram."]
         heard = recent.count
-        captions.demo(done: Array(recent.dropLast()), current: "And the ads budget: three hundred euros, all of it on")
+        captions.demo([
+            .init(voice: 1, text: "So the launch stays on Monday the fifteenth, that's settled. Luca, can you check the new Groq limits by Thursday?", live: false),
+            .init(voice: 2, text: "Yes, I'll run the import on a two-hour file and see where it stops.", live: false),
+            .init(voice: 1, text: "And the ads budget: three hundred euros, all of it on", live: true),
+        ])
         levels = (0..<48).map { (i: Int) -> Float in
             let x = Double(i)
             let wave: Double = abs(sin(x * 0.55)) * x / 48
@@ -207,11 +210,10 @@ final class PhoneMeeting {
         for t in pending { t.cancel() }
         pending = []
         captions.stop()
-        recorder?.listen(nil)
         recorder?.stop()
         recorder = nil
         // The note was being written as it went: thrown away too, or it stays in the list half done.
-        if let file = notes?.file { try? FileManager.default.removeItem(at: file) }
+        notes?.discard()
         notes = nil
         audio?.delete()
         audio = nil

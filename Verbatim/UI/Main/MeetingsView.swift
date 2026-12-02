@@ -113,6 +113,9 @@ struct MeetingsView: View {
             } else if let m = opened {
                 MeetingDetail(meeting: m, live: isLive(m), note: note(m), find: $find, seek: $seek, changed: reload, trash: { confirmDelete = m })
                     .id(m.url)
+                    .safeAreaInset(edge: .bottom) {
+                        if controller.isRecording, controller.lastFile == m.url { LiveWords(controller: controller) }
+                    }
             } else {
                 feed
             }
@@ -203,6 +206,12 @@ struct MeetingsView: View {
             // -demoAsk YES / -demoStart YES: the Ask window, or the ways to start notes.
             asking = UserDefaults.standard.bool(forKey: "demoAsk")
             starting = UserDefaults.standard.bool(forKey: "demoStart")
+            // -autoInPerson YES: notes in the room straight away, opened, to see the live words.
+            if UserDefaults.standard.bool(forKey: "autoInPerson"), !controller.isRecording {
+                controller.startInPerson()
+                reload()
+                open = controller.lastFile
+            }
             guard let path = UserDefaults.standard.string(forKey: "openMeeting") else { return }
             open = URL(fileURLWithPath: path)
             // -demoPlayer YES: the recording's player, paused a few seconds in.
@@ -404,3 +413,41 @@ private struct LaterRow: View {
 }
 
 /// A past meeting in the list: what it was, when, and the recap's first point.
+
+/// What's being said now, word by word, at the bottom of the meeting being recorded: a block for each person.
+/// The transcript above fills in from the pieces, which are better, a little later.
+private struct LiveWords: View {
+    let controller: MeetingController
+
+    var body: some View {
+        let mine = controller.mineLive, theirs = controller.theirsLive
+        if mine.on || theirs.on {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle().fill(.red).frame(width: 7, height: 7)
+                    Text("Live").font(.callout.weight(.semibold))
+                    Text("Word by word as it's said. The transcript above is the better one.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                ScrollView {
+                    if mine.blocks.isEmpty && theirs.blocks.isEmpty {
+                        Text("Listening…").foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading)
+                    } else if theirs.on {
+                        LiveBlocks(mine: mine.blocks, theirs: theirs.blocks, font: .body)
+                    } else {
+                        LiveBlocks(mine.blocks, font: .body)
+                    }
+                }
+                .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                .scrollIndicators(.never)
+                .frame(maxHeight: 200)
+            }
+            .padding(16)
+            .frame(maxWidth: 1000)
+            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .padding(.horizontal, 32)
+            .padding(.bottom, 16)
+        }
+    }
+}

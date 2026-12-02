@@ -45,6 +45,10 @@ final class MeetingController {
     @ObservationIgnored private var cutYou = 0
     /// The notes file being written, or the last one.
     private(set) var lastFile: URL?
+    /// What's being said now, word by word: the mic (you, or the whole room in person), and the call's other
+    /// side, each voice told apart. Only for the screen.
+    let mineLive = LiveCaptions()
+    let theirsLive = LiveCaptions()
     @ObservationIgnored private let log = Logger(subsystem: AppInfo.bundleID, category: "meetings")
 
     func startWatching() {
@@ -141,6 +145,7 @@ final class MeetingController {
         log.notice("taking notes: \(them.tapped.joined(separator: ", "), privacy: .public)")
         DictationController.shared.showMeeting(.started(title: title, bundleID: call.app.bundleID, service: call.service))
         watchHearing(them)
+        startLive(mine: you, theirs: them)
         elapsed = 0
         let started = Date()
         ticker = Task { [weak self] in
@@ -196,6 +201,7 @@ final class MeetingController {
                 self.cut(final: false)
             }
         }
+        startLive(mine: you, theirs: nil)
         log.notice("taking notes in person")
         DictationController.shared.showMeeting(.started(title: title))
         elapsed = 0
@@ -217,6 +223,8 @@ final class MeetingController {
         peopleReader?.cancel()
         captionReader?.cancel()
         cut(final: true)
+        mineLive.stop()
+        theirsLive.stop()
         them?.stop()
         _ = you?.stop()
         them = nil
@@ -252,6 +260,18 @@ final class MeetingController {
             await LocalSpeech.shared.listen(for: [])
             self.log.notice("notes written: \(ok)")
             DictationController.shared.showMeeting(.saved(notes.file))
+        }
+    }
+
+    /// The live captions: in a room the mic's voices are told apart; on a call yours is just you, and theirs
+    /// are told apart.
+    private func startLive(mine: AudioRecorder, theirs: SystemAudio?) {
+        mineLive.reset()
+        theirsLive.reset()
+        let languages = LiveCaptions.languages(Prefs.language)
+        Task {
+            await mineLive.start(mine, languages: languages, voices: theirs == nil)
+            if let theirs { await theirsLive.start(theirs, languages: languages) }
         }
     }
 

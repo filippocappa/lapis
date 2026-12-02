@@ -679,8 +679,19 @@ final class MeetingNotes {
     }
 
     private var recapText: String?
+    /// Thrown away: nothing more is written, even by a piece still being transcribed.
+    private var discarded = false
+
+    /// Throws the note away, file and all. Pieces still in flight won't bring it back.
+    func discard() {
+        discarded = true
+        do { try FileManager.default.removeItem(at: file) } catch {
+            Logger(subsystem: AppInfo.bundleID, category: "meetings").error("couldn't throw the note away: \(error.localizedDescription, privacy: .public)")
+        }
+    }
 
     private func write(recap: String?) {
+        guard !discarded else { return }
         if let recap { recapText = recap }
         let when = started.formatted(date: .complete, time: .shortened)
         var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "") -->\n\n\(when)\n\n"

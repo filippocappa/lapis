@@ -4,7 +4,7 @@ import AVFoundation
 /// room. It keeps going with the screen locked (the audio background mode). A phone call or Siri pauses it:
 /// the gap is filled with silence, so times in the transcript keep matching the clock.
 /// The tap runs on an audio thread, so this class is not main-actor bound; the samples sit behind `lock`.
-nonisolated final class PhoneRecorder: @unchecked Sendable {
+nonisolated final class PhoneRecorder: LiveSource, @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let lock = NSLock()
     private var samples: [Float] = []
@@ -18,8 +18,9 @@ nonisolated final class PhoneRecorder: @unchecked Sendable {
     private var meterFill = 0
     /// When the newest audio came in (reference-date seconds), so the waveform can glide between deliveries.
     private var meterWall: Double = 0
-    /// Also gets every bit heard, at 16 kHz mono, on the audio thread: the live captions.
-    private var listener: (@Sendable (AVAudioPCMBuffer) -> Void)?
+    /// Also get every bit heard, at 16 kHz mono, on the audio thread, with where it starts in the recording:
+    /// the live captions and the live voices.
+    private var listeners: [String: Clip.Listener] = [:]
     private var converter: AVAudioConverter?
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Clip.sampleRate, channels: 1, interleaved: false)!
     /// When the mic went quiet because something else took it, to fill the gap once it's back.
@@ -112,9 +113,9 @@ nonisolated final class PhoneRecorder: @unchecked Sendable {
         return (Array(meterLevels.suffix(count)), meterCount, meterWall)
     }
 
-    /// Hands every bit heard from now on to `listener` too (nil stops it).
-    func listen(_ listener: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
-        lock.lock(); self.listener = listener; lock.unlock()
+    /// Hands every bit heard from now on to `listener` too, under `name` (nil stops it).
+    func listen(_ name: String, _ listener: Clip.Listener?) {
+        lock.lock(); listeners[name] = listener; lock.unlock()
     }
 
     /// A copy of part of the recording. Positions count from the start; anything discarded is skipped.
@@ -165,6 +166,7 @@ nonisolated final class PhoneRecorder: @unchecked Sendable {
         for s in chunk { sum += s * s }
         let slice = Int(Clip.sampleRate / Self.meterRate)
         lock.lock()
+        let position = base + samples.count
         samples.append(contentsOf: chunk)
         level = Self.loudness(sum / Float(n))
         // The waveform's slices: the mic delivers about a tenth of a second at a time, cut finer here.
@@ -180,9 +182,9 @@ nonisolated final class PhoneRecorder: @unchecked Sendable {
         }
         if meterLevels.count > 400 { meterLevels.removeFirst(meterLevels.count - 200) }
         meterWall = Date.timeIntervalSinceReferenceDate
-        let listener = self.listener
+        let listeners = self.listeners.values
         lock.unlock()
-        listener?(out)
+        for listener in listeners { listener(out, position) }
     }
 
     /// Speech loudness (about 0.005 to 0.2 RMS) onto 0...1, on a log scale.

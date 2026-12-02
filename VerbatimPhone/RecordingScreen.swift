@@ -275,36 +275,26 @@ private struct Captions: View {
 
     var body: some View {
         let captions = meeting.captions
-        let lines: [String]
-        let live: String
         // The live words once they come; until then (or without the speech model) the pieces' lines.
-        if captions.on, !(captions.done.isEmpty && captions.current.isEmpty) {
-            lines = captions.done
-            live = captions.current
-        } else {
-            let hidden = max(0, min(meeting.recent.count, meeting.heard - shown))
-            lines = Array(meeting.recent.dropLast(hidden))
-            live = ""
-        }
+        let words = captions.on && !captions.blocks.isEmpty
+        let hidden = max(0, min(meeting.recent.count, meeting.heard - shown))
+        let lines = words ? [] : Array(meeting.recent.dropLast(hidden))
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if lines.isEmpty, live.isEmpty {
+                if words {
+                    LiveBlocks(captions.blocks)
+                } else if lines.isEmpty {
                     Text(meeting.heard == 0 ? "What's said shows up here as it's said. You can lock the phone: it keeps listening." : "")
                         .font(.title3)
                         .foregroundStyle(.tertiary)
                 } else {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                        let newest = live.isEmpty && i == lines.count - 1
+                        let newest = i == lines.count - 1
                         Text(line)
                             .font(.title3.weight(newest ? .medium : .regular))
                             .foregroundStyle(newest ? .primary : .secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .transition(.opacity)
-                    }
-                    if !live.isEmpty {
-                        Text(live)
-                            .font(.title3.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
