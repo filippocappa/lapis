@@ -1,6 +1,11 @@
 import Charts
 import SwiftData
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Every number, all time, plus the fun ones.
 struct StatsView: View {
@@ -302,8 +307,12 @@ private struct FunFacts: View {
     @State private var index = Int.random(in: 0..<1000)
     @State private var forward = true
     @State private var hovering = false
-    /// How far through the current fact's time on screen, 0 to 1. Shown as the filling bar.
+    /// How far the current fact's bar had filled when it last stopped, 0 to 1.
     @State private var progress = 0.0
+    /// The part of the current fact's time already used before the last pause.
+    @State private var used = 0.0
+    /// When the bar last started filling.
+    @State private var resumed = Date()
     private let seconds = 7.0
 
     private struct Fact: Identifiable {
@@ -333,18 +342,17 @@ private struct FunFacts: View {
                     // One segment per fact: the past ones full, the current one filling up until it moves on.
                     HStack(spacing: 5) {
                         ForEach(facts.indices, id: \.self) { n in
-                            GeometryReader { g in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(.quaternary)
-                                    Capsule().fill(StatsView.accent)
-                                        .frame(width: g.size.width * (n < i ? 1 : n == i ? progress : 0))
-                                }
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.quaternary)
+                                FillBar(value: n < i ? 1 : n == i ? progress : 0,
+                                        fillsIn: n == i && !hovering ? seconds * (1 - used) : nil,
+                                        color: StatsView.accent)
                             }
                             .frame(maxWidth: 44)
                             .frame(height: 3)
                             .padding(.vertical, 6)
                             .contentShape(.rect)
-                            .onTapGesture { forward = n > i; progress = 0; withAnimation(.snappy) { index = n } }
+                            .onTapGesture { restart(); forward = n > i; withAnimation(.snappy) { index = n } }
                         }
                     }
                     .frame(maxWidth: 420)
@@ -355,24 +363,37 @@ private struct FunFacts: View {
             }
             .padding(StatsView.wide ? 20 : 16)
             .tile()
-            .onHover { hovering = $0 }
-            // Moves on by itself every few seconds, but holds still while the pointer is over it.
-            .task {
-                let tick = 1.0 / 30
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(tick))
-                    guard !hovering else { continue }
-                    progress += tick / seconds
-                    if progress >= 1 { go(1, makeFacts().count) }
+            .onHover { inside in
+                if inside, !hovering {
+                    // Stop the bar where it is.
+                    used = min(1, used + Date().timeIntervalSince(resumed) / seconds)
+                    progress = used
                 }
+                hovering = inside
+            }
+            // Moves on by itself every few seconds, but holds still while the pointer is over it.
+            .task(id: "\(index) \(hovering)") {
+                guard !hovering else { return }
+                let left = seconds * (1 - used)
+                resumed = Date()
+                try? await Task.sleep(for: .seconds(left))
+                guard !Task.isCancelled else { return }
+                go(1, facts.count)
             }
         }
     }
 
+    /// The next fact's time starts from empty.
+    private func restart() {
+        used = 0
+        progress = 0
+        resumed = Date()
+    }
+
     private func go(_ step: Int, _ count: Int) {
         guard count > 0 else { return }
+        restart()
         forward = step > 0
-        progress = 0
         withAnimation(.smooth(duration: 0.45)) { index = (index % count + step + count) % count }
     }
 
@@ -639,3 +660,85 @@ private struct Pad<Content: View>: View {
         content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+// MARK: - Fill bar
+
+#if os(macOS)
+private typealias PlatformView = NSView
+private typealias PlatformColor = NSColor
+#else
+private typealias PlatformView = UIView
+private typealias PlatformColor = UIColor
+#endif
+
+/// A thin bar at `value`, or, given `fillsIn`, filling from there to full over that many seconds. Core
+/// Animation runs the filling, so SwiftUI doesn't redraw the whole page sixty times a second for it.
+private struct FillBar {
+    let value: Double
+    let fillsIn: Double?
+    let color: Color
+
+    final class Bar: PlatformView {
+        let fill = CALayer()
+        var shown: (Double, Double?)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            #if os(macOS)
+            wantsLayer = true
+            layer?.addSublayer(fill)
+            #else
+            isUserInteractionEnabled = false
+            layer.addSublayer(fill)
+            #endif
+            fill.anchorPoint = CGPoint(x: 0, y: 0.5)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        #if os(macOS)
+        override func layout() { super.layout(); place() }
+        override var isFlipped: Bool { true }
+        #else
+        override func layoutSubviews() { super.layoutSubviews(); place() }
+        #endif
+
+        private func place() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fill.bounds = CGRect(origin: .zero, size: bounds.size)
+            fill.position = CGPoint(x: 0, y: bounds.midY)
+            fill.cornerRadius = bounds.height / 2
+            CATransaction.commit()
+        }
+
+        func show(_ value: Double, fillsIn: Double?, color: Color) {
+            fill.backgroundColor = PlatformColor(color).cgColor
+            guard shown.map({ $0.0 != value || $0.1 != fillsIn }) ?? true else { return }
+            shown = (value, fillsIn)
+            fill.removeAllAnimations()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            fill.transform = CATransform3DMakeScale(fillsIn == nil ? value : 1, 1, 1)
+            CATransaction.commit()
+            if let fillsIn, fillsIn > 0 {
+                let a = CABasicAnimation(keyPath: "transform.scale.x")
+                a.fromValue = value
+                a.toValue = 1
+                a.duration = fillsIn
+                fill.add(a, forKey: "fill")
+            }
+        }
+    }
+}
+
+#if os(macOS)
+extension FillBar: NSViewRepresentable {
+    func makeNSView(context: Context) -> Bar { Bar(frame: .zero) }
+    func updateNSView(_ bar: Bar, context: Context) { bar.show(value, fillsIn: fillsIn, color: color) }
+}
+#else
+extension FillBar: UIViewRepresentable {
+    func makeUIView(context: Context) -> Bar { Bar(frame: .zero) }
+    func updateUIView(_ bar: Bar, context: Context) { bar.show(value, fillsIn: fillsIn, color: color) }
+}
+#endif
