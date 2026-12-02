@@ -16,12 +16,12 @@ enum Demo {
         var all: [Float] = []
         var spans: [(start: Double, end: Double)] = []
         for f in files {
-            let start = Double(all.count) / AudioRecorder.sampleRate
+            let start = Double(all.count) / Clip.sampleRate
             all += load16k(f)
-            spans.append((start, Double(all.count) / AudioRecorder.sampleRate))
+            spans.append((start, Double(all.count) / Clip.sampleRate))
             all += [Float](repeating: 0, count: 6_400)
         }
-        print("audio: \(files.count) files, \(Int(Double(all.count) / AudioRecorder.sampleRate)) s")
+        print("audio: \(files.count) files, \(Int(Double(all.count) / Clip.sampleRate)) s")
         // -meetingNames "Ann Lee|Acme": stands in for the people Calendar would give.
         let people = (UserDefaults.standard.string(forKey: "meetingNames") ?? "").split(separator: "|").map(String.init)
         // -fakeZoom <tsv> -fakeZoomStart <epoch>: Zoom's active speaker from a log of "epoch<TAB>first tile<TAB>unmuted; names",
@@ -37,7 +37,7 @@ enum Demo {
                 let on = f.count > 2 ? f[2].components(separatedBy: "; ").contains(f[1]) : true
                 return (epoch - start, f[1], on)
             }
-            let end = Double(all.count) / AudioRecorder.sampleRate
+            let end = Double(all.count) / Clip.sampleRate
             var votes = 0
             for (i, r) in rows.enumerated() where r.unmuted {
                 let until = i + 1 < rows.count ? rows[i + 1].at : end
@@ -54,12 +54,12 @@ enum Demo {
             for t in stride(from: span.start + 1.5, through: span.end + 1.5, by: 1) { notes.heard(name, at: t) }
         }
         let audio = CallAudio()
-        let piece = 25 * Int(AudioRecorder.sampleRate)
+        let piece = 25 * Int(Clip.sampleRate)
         let began = Date()
         for start in stride(from: 0, to: all.count, by: piece) {
             let p = Array(all[start..<min(start + piece, all.count)])
             audio.append(p)
-            await notes.transcribe(p, at: Double(start) / AudioRecorder.sampleRate, them: true)
+            await notes.transcribe(p, at: Double(start) / Clip.sampleRate, them: true)
             // -pieceDelay 3: a real call sends a piece every 25 s; this keeps tests under Groq's 20 a minute.
             let delay = UserDefaults.standard.double(forKey: "pieceDelay")
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
@@ -95,11 +95,11 @@ enum Demo {
 
     private static func load16k(_ url: URL) -> [Float] {
         guard let file = try? AVAudioFile(forReading: url),
-              let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: AudioRecorder.sampleRate, channels: 1, interleaved: false),
+              let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Clip.sampleRate, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: file.processingFormat, to: target),
               let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
               (try? file.read(into: input)) != nil else { return [] }
-        let capacity = AVAudioFrameCount(Double(input.frameLength) * AudioRecorder.sampleRate / file.processingFormat.sampleRate) + 1024
+        let capacity = AVAudioFrameCount(Double(input.frameLength) * Clip.sampleRate / file.processingFormat.sampleRate) + 1024
         guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return [] }
         var done = false
         converter.convert(to: out, error: nil) { _, status in
@@ -192,10 +192,10 @@ enum Demo {
         if let path = d.string(forKey: "testPieces") {
             Task {
                 let all = load16k(URL(fileURLWithPath: path))
-                let rate = Int(AudioRecorder.sampleRate)
+                let rate = Int(Clip.sampleRate)
                 for at in (d.string(forKey: "at") ?? "0").split(separator: ",").compactMap({ Int($0) }) {
                     let p = Array(all[(at * rate)..<min((at + 25) * rate, all.count)])
-                    let up = Groq.upload(AudioRecorder.boost(p))
+                    let up = Groq.upload(Clip.boost(p))
                     let words = Vocabulary.promptWords(Vocabulary.all()).joined(separator: ", ")
                     for (name, prompt) in [("with prompt", words), ("no prompt", "")] {
                         guard let key = Keychain.groqKey else { print("no key"); exit(1) }
@@ -519,7 +519,7 @@ enum Demo {
                     print("snippet:", t, "→", Snippets.expand(t, snips).text)
                 }
                 print("whole:", Snippets.whole("My email.", snips)?.text ?? "nil", "/", Snippets.whole("my email is", snips)?.text ?? "nil")
-                print("boost quiet:", AudioRecorder.boost([0.01, -0.02, 0.005]), "loud:", AudioRecorder.boost([0.5, -0.4]))
+                print("boost quiet:", Clip.boost([0.01, -0.02, 0.005]), "loud:", Clip.boost([0.5, -0.4]))
 
                 guard let key = Keychain.groqKey else { print("no key"); exit(1) }
                 let phrases = ["open YouTube", "apri Slack", "search YouTube for lo-fi beats", "google best pizza in Milan",
@@ -771,7 +771,7 @@ enum Demo {
         let mic = SystemAudio.inputDevice(prefixes: prefixes).flatMap { Microphone.device(id: $0) } ?? Microphone.choose(Prefs.microphone)
         do { try you.start(device: mic) } catch { print("mic failed:", error.localizedDescription) }
         print("mic:", Microphone.device(id: you.deviceID)?.name ?? "?")
-        let rate = Int(AudioRecorder.sampleRate)
+        let rate = Int(Clip.sampleRate)
         func rms(_ x: [Float]) -> Float { x.isEmpty ? 0 : sqrt(x.reduce(0) { $0 + $1 * $1 } / Float(x.count)) }
         var lastThem = 0, lastYou = 0
         for second in 1...Int(seconds) {
@@ -828,14 +828,14 @@ enum Demo {
     /// and compares the parts joined up with the whole clip in one go.
     static func partsTest(_ path: String) async {
         guard let key = Keychain.groqKey, let samples = try? load(path) else { print("no key or clip"); return }
-        let rate = Int(AudioRecorder.sampleRate)
+        let rate = Int(Clip.sampleRate)
         var cuts: [Int] = []
         var t = rate
         while t <= samples.count {
             let start = cuts.last ?? 0
             if t - start >= rate * 15 {
                 let pending = Array(samples[start..<t])
-                if let at = AudioRecorder.pause(in: Array(pending.dropLast(rate / 5)), lookback: rate * 4) { cuts.append(start + at) }
+                if let at = Clip.pause(in: Array(pending.dropLast(rate / 5)), lookback: rate * 4) { cuts.append(start + at) }
             }
             t += rate
         }

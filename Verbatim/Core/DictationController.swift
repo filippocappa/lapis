@@ -360,18 +360,18 @@ final class DictationController {
         guard phase == .listening else { return }
         let start = parts.last?.end ?? 0
         let count = recorder.sampleCount
-        let rate = Int(AudioRecorder.sampleRate)
+        let rate = Int(Clip.sampleRate)
         guard count - start >= rate * 15 else { return }
         let pending = recorder.samples(from: start, to: count)
         // The pause must be in the last 4 s and leave a little room before "now", in case it's a word starting.
-        guard let at = AudioRecorder.pause(in: Array(pending.dropLast(rate / 5)), lookback: rate * 4) else { return }
+        guard let at = Clip.pause(in: Array(pending.dropLast(rate / 5)), lookback: rate * 4) else { return }
         let part = Array(pending[..<at])
-        guard AudioRecorder.speechSeconds(part) >= 0.5 else { parts.append((start + at, nil)); return }
+        guard Clip.speechSeconds(part) >= 0.5 else { parts.append((start + at, nil)); return }
         let words = Vocabulary.promptWords(Vocabulary.all())
         let task = Task<Groq.Transcript?, Never> { [weak self] in
             guard let self else { return nil }
             let t: Groq.Transcript?
-            do { t = try await self.cloudTranscript(AudioRecorder.boost(part), key: key, words: words) } catch {
+            do { t = try await self.cloudTranscript(Clip.boost(part), key: key, words: words) } catch {
                 if !Task.isCancelled { self.log.error("early part failed: \(error.localizedDescription, privacy: .public)") }
                 t = nil
             }
@@ -418,12 +418,12 @@ final class DictationController {
         let stoppedAt = ContinuousClock.now
         let (samples, peak) = recorder.stop()
         Sound.play(.stop)
-        let seconds = Double(samples.count) / AudioRecorder.sampleRate
+        let seconds = Double(samples.count) / Clip.sampleRate
         // Whisper mode: the floor is low enough for speaking softly; boost() then brings it up to level.
         partWatcher?.cancel()
         let sent = parts
         parts = []
-        guard seconds >= 0.3, peak >= 0.0015, AudioRecorder.speechSeconds(samples) >= 0.15 else {
+        guard seconds >= 0.3, peak >= 0.0015, Clip.speechSeconds(samples) >= 0.15 else {
             for p in sent { p.task?.cancel() }
             command = nil
             show(.notice(.nothingHeard)); return
@@ -438,7 +438,7 @@ final class DictationController {
         }
         let field = self.field
         let app = targetApp
-        let audio = AudioRecorder.boost(samples)
+        let audio = Clip.boost(samples)
         if command == .rewrite || command == .action, let selection {
             job = Task { [weak self] in
                 await self?.runCommand(samples: audio, selection: await selection.value, field: field, app: app)
@@ -620,7 +620,7 @@ final class DictationController {
             }
             // Groq answers in about a second nearly every time (95% of dictations were done, cleanup included,
             // within 2.3 s). Still nothing after 1.5 s means it's probably stuck, so the Mac starts too.
-            let seconds = Double(samples.count) / AudioRecorder.sampleRate
+            let seconds = Double(samples.count) / Clip.sampleRate
             let result = try await hedge(after: .seconds(1.5 + seconds * 0.01), cloud) { [weak self] in
                 guard let self else { throw CancellationError() }
                 return try await self.onDeviceBackup(samples)
@@ -671,7 +671,7 @@ final class DictationController {
         // for a few seconds it's having trouble, and the Mac's own engine will be quicker.
         // With Parakeet ready the Mac is as quick and nearly as good, so give up on Groq sooner, but not
         // so soon that an ordinary slow answer (3 s now and then) is thrown away: falling back costs more.
-        let seconds = Double(samples.count) / AudioRecorder.sampleRate
+        let seconds = Double(samples.count) / Clip.sampleRate
         let timeout = LocalModels.shared.state(.parakeet) == .ready ? min(7, 4 + seconds * 0.05)
                                                                     : min(12, 5 + seconds * 0.1)
         if language == "auto" {
@@ -689,7 +689,7 @@ final class DictationController {
                            key: String, words: [String]) async -> Groq.Transcript? {
         guard let last = sent.last else { return nil }
         let rest = Array(samples[min(last.end, samples.count)...])
-        async let tail: Groq.Transcript? = AudioRecorder.speechSeconds(rest) >= 0.15
+        async let tail: Groq.Transcript? = Clip.speechSeconds(rest) >= 0.15
             ? try? await cloudTranscript(rest, key: key, words: words)
             : Groq.Transcript(text: "", language: nil)
         var texts: [String] = []
@@ -809,7 +809,7 @@ final class DictationController {
                 let language = Prefs.language == "auto" ? nil : Prefs.language
                 let prompt = model == .whisper
                     ? Groq.whisperPrompt(words: Vocabulary.promptWords(entries), language: Prefs.language) : nil
-                let t = try await LocalSpeech.shared.transcribe(AudioRecorder.boost(samples), model: model,
+                let t = try await LocalSpeech.shared.transcribe(Clip.boost(samples), model: model,
                                                                 language: language, prompt: prompt)
                 return (t, model.engine)
             } catch {

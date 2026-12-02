@@ -1,4 +1,9 @@
+import Foundation
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import FluidAudio
 import Foundation
 import WhisperKit
@@ -105,7 +110,7 @@ final class LocalModels {
     private let log = Logger(subsystem: "com.fcappa.Verbatim", category: "local")
 
     private init() {
-        for m in LocalModel.allCases { states[m] = m.isOnDisk ? .ready : .none }
+        for m in LocalModel.allCases { states[m] = m.isOnDisk ? .ready : State.none }
     }
 
     func state(_ m: LocalModel) -> State { states[m] ?? .none }
@@ -139,7 +144,7 @@ final class LocalModels {
                     states[m] = .failed(error.localizedDescription)
                     log.error("\(m.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 } else {
-                    states[m] = m.isOnDisk ? .ready : .none
+                    states[m] = m.isOnDisk ? .ready : State.none
                 }
             }
             jobs[m] = nil
@@ -157,7 +162,7 @@ final class LocalModels {
         let folder = m == .parakeet ? LocalModel.parakeetFolder : LocalModel.whisperBase
         try? FileManager.default.removeItem(at: folder)
         if m == .parakeet { try? FileManager.default.removeItem(at: LocalModel.ctcFolder) }
-        states[m] = .none
+        states[m] = State.none
         log.notice("deleted \(m.rawValue, privacy: .public)")
     }
 }
@@ -294,6 +299,7 @@ actor LocalSpeech {
     /// out capitalized, so a word counts as ordinary when it's lowercase, or capitalized only because a
     /// sentence starts there, and the spell checker knows it.
     @MainActor private static func sensible(_ fixes: [VocabularyRescorer.RescoringResult]) -> [VocabularyRescorer.RescoringResult] {
+        #if os(macOS)
         let checker = NSSpellChecker.shared
         func known(_ w: String) -> Bool {
             ["it", "en"].contains { lang in
@@ -301,6 +307,15 @@ actor LocalSpeech {
                                       inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
             }
         }
+        #else
+        let checker = UITextChecker()
+        func known(_ w: String) -> Bool {
+            ["it_IT", "en_US"].contains { lang in
+                checker.rangeOfMisspelledWord(in: w, range: NSRange(location: 0, length: (w as NSString).length),
+                                              startingAt: 0, wrap: false, language: lang).location == NSNotFound
+            }
+        }
+        #endif
         func same(_ a: String, _ b: String) -> Bool {
             a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
         }

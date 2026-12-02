@@ -37,22 +37,8 @@ enum MeetingExport {
         }
     }
 
-    /// The notes file without the hidden line Verbatim keeps for itself.
-    static func markdown(_ meeting: MeetingFile) -> String {
-        meeting.text.replacingOccurrences(of: #"<!--.*-->\n\n"#, with: "", options: .regularExpression)
-    }
-
-    static func plain(_ meeting: MeetingFile) -> String {
-        markdown(meeting).components(separatedBy: "\n").map { raw -> String in
-            var l = raw
-            for h in ["### ", "## ", "# "] where l.hasPrefix(h) { l = String(l.dropFirst(h.count)); break }
-            if l.hasPrefix("- [ ] ") { l = "[ ] " + l.dropFirst(6) }
-            if l.lowercased().hasPrefix("- [x] ") { l = "[x] " + l.dropFirst(6) }
-            l = l.replacingOccurrences(of: "**", with: "")
-            if l.count > 1, l.hasPrefix("_"), l.hasSuffix("_") { l = String(l.dropFirst().dropLast()) }
-            return l
-        }.joined(separator: "\n")
-    }
+    static func markdown(_ meeting: MeetingFile) -> String { meeting.markdown }
+    static func plain(_ meeting: MeetingFile) -> String { meeting.plain }
 
     // MARK: PDF
 

@@ -300,14 +300,14 @@ final class MeetingController {
     /// Sends each side's audio off in pieces of about 25 s, cut at a pause, then frees it.
     private func cut(final: Bool) {
         guard let notes, isRecording else { return }
-        let rate = Int(AudioRecorder.sampleRate)
+        let rate = Int(Clip.sampleRate)
         func piece(_ count: Int, _ from: Int, _ read: (Int, Int) -> [Float]) -> (samples: [Float], end: Int)? {
             let available = count - from
             if final { return available > rate / 2 ? (read(from, count), count) : nil }
             guard available >= 25 * rate else { return nil }
             let all = read(from, count)
             // Cut at a pause in the last 10 s; past 40 s, cut anyway.
-            if let p = AudioRecorder.pause(in: all, lookback: 10 * rate), p > 15 * rate { return (Array(all[..<p]), from + p) }
+            if let p = Clip.pause(in: all, lookback: 10 * rate), p > 15 * rate { return (Array(all[..<p]), from + p) }
             return available >= 40 * rate ? (all, count) : nil
         }
         if let them, let p = piece(them.sampleCount, cutThem, them.samples(from:to:)) {
@@ -353,7 +353,7 @@ final class MeetingController {
         guard elapsed >= 30 else { return }
         let sides: [(String, Int?)] = [("call", them?.sampleCount), ("mic", you?.sampleCount)]
         for case let (side, count?) in sides where !driftReported.contains(side) {
-            let heard = Double(count) / AudioRecorder.sampleRate
+            let heard = Double(count) / Clip.sampleRate
             guard abs(heard - elapsed) / elapsed > 0.1 else { continue }
             driftReported.insert(side)
             log.error("call audio drift: \(side, privacy: .public) has \(Int(heard)) s after \(Int(elapsed)) s")

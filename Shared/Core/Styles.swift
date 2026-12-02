@@ -1,4 +1,7 @@
+import Foundation
+#if os(macOS)
 import AppKit
+#endif
 
 /// How dictated text should sound in a given app: formal in Mail, casual in Messages.
 nonisolated enum Tone: String, CaseIterable, Identifiable, Sendable {

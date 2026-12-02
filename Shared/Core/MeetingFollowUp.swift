@@ -1,4 +1,7 @@
+import Foundation
+#if os(macOS)
 import AppKit
+#endif
 import os
 
 /// The email you send after a meeting: thanks, what was decided, who does what. Written from the recap and
@@ -18,6 +21,7 @@ enum MeetingFollowUp {
         return (found.event, found.emails)
     }
 
+    #if os(macOS)
     /// Opens the email in Mail, ready to send. Without a Mail account set up it's copied instead.
     @MainActor
     static func open(to: [String], subject: String, body: String) throws {
@@ -31,6 +35,7 @@ enum MeetingFollowUp {
             throw Failure(errorDescription: "Mail isn't set up on this Mac, so the email was copied: paste it where you write emails.")
         }
     }
+    #endif
 
     static func draft(_ m: MeetingFile) async throws -> (subject: String, body: String) {
         let notes = recap(m)

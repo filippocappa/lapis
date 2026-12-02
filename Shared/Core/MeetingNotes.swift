@@ -1,4 +1,7 @@
+import Foundation
+#if os(macOS)
 import AppKit
+#endif
 import os
 
 /// Meeting notes: while the call runs, both sides are transcribed in ~25 s pieces and written to a Markdown
@@ -29,7 +32,11 @@ final class MeetingNotes {
         return defaultFolder
     }
     static var defaultFolder: URL {
+        #if os(macOS)
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Verbatim Meetings", isDirectory: true)
+        #else
+        URL.documentsDirectory.appending(path: "Meetings", directoryHint: .isDirectory)
+        #endif
     }
 
     /// The meeting files in `folder`.
@@ -59,7 +66,11 @@ final class MeetingNotes {
                 try? FileManager.default.moveItem(at: rec.appending(path: name), to: newRec.appending(path: name))
             }
         }
+        #if os(macOS)
         let home = FileManager.default.homeDirectoryForCurrentUser.path
+        #else
+        let home = NSHomeDirectory()
+        #endif
         let path = new.path.hasPrefix(home + "/") ? "~" + new.path.dropFirst(home.count) : new.path
         if new.standardizedFileURL == defaultFolder.standardizedFileURL {
             UserDefaults.standard.removeObject(forKey: Prefs.Key.meetingsFolder)
@@ -123,7 +134,9 @@ final class MeetingNotes {
         if LocalModels.shared.state(.parakeet) == .ready {
             Task { [names] in await LocalSpeech.shared.listen(for: names) }
         } else {
+            #if os(macOS)
             MeetingBrief.suggestParakeet()
+            #endif
         }
     }
 
@@ -139,20 +152,22 @@ final class MeetingNotes {
         }
     }
 
+    #if os(macOS)
     /// Meet's captions showed `name` saying something new, `at` seconds into the call.
     func heard(_ name: String, at: Double) {
         guard let name = CallPeople.clean(name) else { return }
         captioned.append((at, name))
         met([name])
     }
+    #endif
 
     // MARK: Transcribing a piece
 
     /// One piece of one side. `at` is seconds from the start of the call.
     func transcribe(_ samples: [Float], at: Double, them: Bool) async {
-        let speech = AudioRecorder.speechSeconds(samples)
+        let speech = Clip.speechSeconds(samples)
         guard speech >= 0.8 else { return }
-        let audio = AudioRecorder.boost(samples)
+        let audio = Clip.boost(samples)
         var text: String?
         var segments: [Groq.Segment] = []
         let local = LocalModels.shared.active
@@ -215,7 +230,7 @@ final class MeetingNotes {
             text = try? await AppleTranscriber.transcribe(samples: audio, languageCode: lang, vocabulary: [])
         }
         guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, !Cleanup.isHallucination(t) else { return }
-        let length = Double(samples.count) / AudioRecorder.sampleRate
+        let length = Double(samples.count) / Clip.sampleRate
         let timed = segments.filter { !$0.text.isEmpty && !Cleanup.isHallucination($0.text) }
         if timed.isEmpty {
             lines.append(Line(at: at, end: at + length, them: them, text: t))

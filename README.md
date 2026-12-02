@@ -159,15 +159,20 @@ Meetings use a Core Audio process tap to hear only the call app, plus the mic. B
 
 ## Project structure
 
+`Shared/` is compiled into both the Mac app and the iPhone app; everything under `Verbatim/` is the Mac app only.
+
 | Folder | Responsibility |
 |---|---|
-| `App/` | Entry point, menu bar and window setup |
-| `Core/` | Dictation and meeting controllers, live words, spoken formatting, backup, settings, stats, styles, permissions |
-| `Engine/` | Hotkeys, recording, Groq, Claude, local speech, Apple speech, the text model on the Mac (Apple Intelligence or your own), system audio tap, call detection, Calendar, voices, screen reading, pasting |
-| `UI/Main/` | The main window pages |
-| `UI/Pill/` | The pill and the notch island |
-| `UI/Settings/` · `UI/Onboarding/` · `UI/MenuBar/` | Settings, first launch, menu bar menu |
-| `Resources/` | Info.plist, entitlements, app icon, start and stop sounds |
+| `Shared/Core/` | Meeting notes, imports, Ask, follow-up, the meeting file format, live words, spoken formatting, settings, stats, styles, History's data |
+| `Shared/Engine/` | Groq, Claude, local speech (Parakeet, Whisper), Apple speech, Apple Intelligence, audio files and 16 kHz clips, Calendar, voices |
+| `Verbatim/App/` | Entry point, menu bar and window setup |
+| `Verbatim/Core/` | Dictation and meeting controllers, backup, permissions, the pre-meeting notice |
+| `Verbatim/Engine/` | Hotkeys, the mic, system audio tap, call detection, people on the call, screen reading, pasting, commands |
+| `VerbatimPhone/` | The iPhone app (just started) |
+| `Verbatim/UI/Main/` | The main window pages |
+| `Verbatim/UI/Pill/` | The pill and the notch island |
+| `Verbatim/UI/Settings/` · `Onboarding/` · `MenuBar/` | Settings, first launch, menu bar menu |
+| `Verbatim/Resources/` | Info.plist, entitlements, app icon, start and stop sounds |
 
 ## Dependencies
 

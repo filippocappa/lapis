@@ -154,7 +154,7 @@ enum MeetingAsk {
 
     /// The notes without the title and hidden line.
     private static func body(_ m: MeetingFile) -> String {
-        MeetingExport.markdown(m).components(separatedBy: "\n").dropFirst().joined(separator: "\n")
+        m.markdown.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

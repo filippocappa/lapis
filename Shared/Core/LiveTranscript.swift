@@ -62,12 +62,12 @@ struct LiveTranscript {
     /// latest pause (never in the last second, a word may be starting there), or cut anyway at 20 s.
     /// Returns false when there was nothing new to show.
     mutating func advance(open: [Float], language: String?) async -> Bool {
-        let rate = Int(AudioRecorder.sampleRate)
+        let rate = Int(Clip.sampleRate)
         if open.count >= rate * 8,
-           let cut = AudioRecorder.pause(in: Array(open.dropLast(rate)), lookback: open.count - rate)
+           let cut = Clip.pause(in: Array(open.dropLast(rate)), lookback: open.count - rate)
                ?? (open.count >= rate * 20 ? open.count - rate : nil) {
             let piece = Array(open[..<cut])
-            if AudioRecorder.speechSeconds(piece) < 0.2 {
+            if Clip.speechSeconds(piece) < 0.2 {
                 close("", at: end + cut)
             } else {
                 guard let heard = await Self.hear(piece, language) else { return false }
@@ -77,7 +77,7 @@ struct LiveTranscript {
             _ = await advance(open: Array(open[cut...]), language: language)
             return true
         }
-        guard open.count >= rate / 2, AudioRecorder.speechSeconds(open) >= 0.2,
+        guard open.count >= rate / 2, Clip.speechSeconds(open) >= 0.2,
               let heard = await Self.hear(open, language),
               !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         read(heard)
@@ -85,7 +85,7 @@ struct LiveTranscript {
     }
 
     private static func hear(_ audio: [Float], _ language: String?) async -> String? {
-        try? await LocalSpeech.shared.transcribe(AudioRecorder.boost(audio), model: .parakeet,
+        try? await LocalSpeech.shared.transcribe(Clip.boost(audio), model: .parakeet,
                                                  language: language, prompt: nil).text
     }
 

@@ -45,7 +45,7 @@ final class CallAudio {
 
     init() {
         url = FileManager.default.temporaryDirectory.appendingPathComponent("\(Self.prefix)\(UUID().uuidString).caf")
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: AudioRecorder.sampleRate, channels: 1, interleaved: false)!
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Clip.sampleRate, channels: 1, interleaved: false)!
         file = try? AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
     }
 
@@ -62,7 +62,7 @@ final class CallAudio {
         let frames = file?.length ?? 0
         file?.close()
         file = nil
-        return frames > Int64(AudioRecorder.sampleRate) ? url : nil
+        return frames > Int64(Clip.sampleRate) ? url : nil
     }
 
     func delete() {

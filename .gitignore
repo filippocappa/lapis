@@ -4,3 +4,4 @@ build/
 xcuserdata/
 .build/
 build-shots/
+build-ios/

@@ -25,7 +25,7 @@ nonisolated final class SystemAudio: @unchecked Sendable {
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
-    private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: AudioRecorder.sampleRate,
+    private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Clip.sampleRate,
                                           channels: 1, interleaved: false)!
     private let queue = DispatchQueue(label: "verbatim.systemaudio", qos: .userInitiated)
     /// Property listeners only post here; the rebuild itself runs on `control`, so removing a listener never waits on a rebuild.
@@ -208,7 +208,7 @@ nonisolated final class SystemAudio: @unchecked Sendable {
         do {
             try build()
             // Keep the timeline: the time spent rebuilding is silence, not missing.
-            let gap = Int(Date().timeIntervalSince(started) * AudioRecorder.sampleRate)
+            let gap = Int(Date().timeIntervalSince(started) * Clip.sampleRate)
             lock.lock(); samples.append(contentsOf: repeatElement(0, count: gap)); lock.unlock()
             result = "rebuilt call audio: \(before) → \(builtOn?.output ?? "?") \(Int(inputRate)) Hz"
         } catch {

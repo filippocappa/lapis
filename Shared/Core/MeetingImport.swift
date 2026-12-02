@@ -1,4 +1,7 @@
+import Foundation
+#if os(macOS)
 import AppKit
+#endif
 import Observation
 import os
 import UniformTypeIdentifiers
@@ -25,6 +28,7 @@ final class MeetingImport {
 
     private init() {}
 
+    #if os(macOS)
     func pick() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.types
@@ -34,6 +38,7 @@ final class MeetingImport {
         guard panel.runModal() == .OK else { return }
         add(panel.urls)
     }
+    #endif
 
     func add(_ urls: [URL]) {
         let usable = urls.filter { url in Self.types.contains { UTType(filenameExtension: url.pathExtension)?.conforms(to: $0) == true } }
@@ -72,8 +77,8 @@ final class MeetingImport {
             fail("Couldn't open “\(name)”: \(error.localizedDescription)")
             return
         }
-        let rate = AudioRecorder.sampleRate
-        guard AudioRecorder.speechSeconds(samples) >= 1 else { fail("Nothing is said in “\(name)”."); return }
+        let rate = Clip.sampleRate
+        guard Clip.speechSeconds(samples) >= 1 else { fail("Nothing is said in “\(name)”."); return }
         let seconds = Double(samples.count) / rate
         let notes = MeetingNotes(title: name, bundleID: "", service: MeetingNotes.recordingService,
                                  started: await AudioFile.recordedAt(url), length: seconds)
@@ -104,14 +109,16 @@ final class MeetingImport {
         file = nil
         status = ""
         lastFile = notes.file
+        #if os(macOS)
         DictationController.shared.showMeeting(.saved(notes.file))
+        #endif
     }
 
     /// The recording in pieces of about 25 s, cut at a pause as during a call. Cutting every 25 s on the dot
     /// split words in two, and lost a short last piece (under 0.8 s of talk is skipped), so the end goes with
     /// the piece before it.
     static func pieces(_ samples: [Float]) -> [Range<Int>] {
-        let rate = Int(AudioRecorder.sampleRate)
+        let rate = Int(Clip.sampleRate)
         var out: [Range<Int>] = []
         var from = 0
         while from < samples.count {
@@ -119,7 +126,7 @@ final class MeetingImport {
             if left <= 35 * rate { out.append(from..<samples.count); break }
             let window = Array(samples[from..<(from + 30 * rate)])
             // A pause between 18 and 30 s in; with none (fast talkers), the quietest moment there, between words.
-            let cut = AudioRecorder.pause(in: window, lookback: 12 * rate).flatMap { $0 > 15 * rate ? $0 : nil }
+            let cut = Clip.pause(in: window, lookback: 12 * rate).flatMap { $0 > 15 * rate ? $0 : nil }
                 ?? quietest(window, after: 18 * rate)
             out.append(from..<(from + cut))
             from += cut
@@ -129,7 +136,7 @@ final class MeetingImport {
 
     /// The middle of the quietest 0.2 s after `start`, as an index into `samples`.
     private static func quietest(_ samples: [Float], after start: Int) -> Int {
-        let frame = Int(AudioRecorder.sampleRate * 0.02), span = 10
+        let frame = Int(Clip.sampleRate * 0.02), span = 10
         let energy = stride(from: start, to: samples.count - frame, by: frame).map { i in
             samples[i..<(i + frame)].reduce(Float(0)) { $0 + $1 * $1 }
         }
@@ -146,6 +153,7 @@ final class MeetingImport {
 
     /// Asks for a better recording of a meeting already in the notes (the call's video from Zoom, say) and
     /// makes its notes again from it.
+    #if os(macOS)
     func pickImprove(_ meeting: MeetingFile) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.types
@@ -154,6 +162,7 @@ final class MeetingImport {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         improve(meeting, with: url)
     }
+    #endif
 
     /// Makes a meeting's notes again. With a recording: transcribed from scratch, voices told apart, the old
     /// note's names offered to Claude, and the times lined up with the old note's. Without one: the names and
@@ -183,9 +192,9 @@ final class MeetingImport {
                 fail("Couldn't open “\(recording.lastPathComponent)”: \(error.localizedDescription)")
                 return
             }
-            guard AudioRecorder.speechSeconds(samples) >= 1 else { fail("Nothing is said in “\(recording.lastPathComponent)”."); return }
+            guard Clip.speechSeconds(samples) >= 1 else { fail("Nothing is said in “\(recording.lastPathComponent)”."); return }
         }
-        let rate = AudioRecorder.sampleRate
+        let rate = Clip.sampleRate
         let names = old.map(\.speaker).reduce(into: [String]()) { out, s in
             if s != "You", s != "Them", !s.hasPrefix("Person "), !out.contains(s) { out.append(s) }
         }
@@ -227,7 +236,9 @@ final class MeetingImport {
         file = nil
         status = ""
         lastFile = notes.file
+        #if os(macOS)
         DictationController.shared.showMeeting(.saved(notes.file))
+        #endif
     }
 
     /// A copy of the note in the Trash, "… (before Improve)", so nothing is lost if the new one is worse.
