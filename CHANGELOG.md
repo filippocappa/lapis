@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 3 December 2026 (night), the iPhone keyboard, nothing lost on the Mac
+
+- **The Verbatim keyboard on the iPhone.** It opens on a voice page: a wide capsule to talk, ⌫ and return under the thumbs, and the last dictation word by word above it. Tap a wrong word to pick another ending or a spelling guess, or say it again; the arrow takes the whole dictation out. The letters are one button away, with accents on a long press and the space bar as a trackpad. A keyboard can't use the mic, so the first tap opens Verbatim, which keeps the mic ready in the background for five minutes after the last dictation; until then the keyboard starts and stops without leaving the app you're in, and music keeps playing. The text is cleaned up like on the Mac, with the same Dictionary, snippets and spoken formatting. Settings → Keyboard says how to turn it on. While a meeting is recorded, the meeting has the mic.
+- **A crash doesn't lose a dictation.** What you say is written to disk once a second while you talk. If Verbatim crashes or is force quit, on the next launch it's transcribed, copied, and put in History, and the pill says "Recovered your last dictation".
+- **Quitting while you talk** finishes the dictation first: Verbatim waits for the text (up to 20 s), pastes it, then quits.
+- **Esc twice to cancel.** The first Esc shows "Esc again to cancel" on the pill for a second and a half; a single Esc meant for another app no longer throws a dictation away.
+
 ## 3 December 2026, calls without headphones, steadier live lines
 
 - **Calls without headphones.** The mic hears the speakers, so the other side's words used to come back as "You" (56 "You" lines on a test call, 5 of them really yours). Now each piece of the mic is compared with the call audio at the same moment, and the speakers' echo is made silent before it's transcribed: on the test call all of the echo went and 86% of your voice stayed. With headphones nothing is taken out. The two sides also line up in time now: the call ran 3.5 s ahead of the mic.

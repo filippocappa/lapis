@@ -55,6 +55,7 @@ final class DictationController {
         didSet {
             if phase != oldValue { onPhaseChange?(phase) }
             if phase != .listening, liveTask != nil { liveTask?.cancel(); liveTask = nil }
+            if !phase.isBusy, escArmed { escArmed = false; escTask?.cancel() }
             // The words stay up while the real text is written, and go when it's pasted.
             if phase != .listening, phase != .writing, !live.isEmpty || liveCard {
                 live = LiveText()
@@ -75,6 +76,12 @@ final class DictationController {
     private(set) var command: CommandKind?
     /// A second line for the "Writing" pill, e.g. when Groq is slow and the Mac takes over.
     private(set) var writingNote: String?
+    /// Esc was pressed once: a second one within a moment cancels. One alone is too easy to hit by mistake,
+    /// since the app you're in gets it too.
+    private(set) var escArmed = false
+    @ObservationIgnored private var escTask: Task<Void, Never>?
+    /// Writes the take to disk once a second, for `TakeSpool`.
+    @ObservationIgnored private var spoolTask: Task<Void, Never>?
 
     enum CommandKind: Equatable {
         case rewrite // text was selected
@@ -133,7 +140,7 @@ final class DictationController {
 
     func start() {
         hotkey.onTap = { [weak self] t in self?.handleTap(t) }
-        hotkey.onEscape = { [weak self] in self?.cancel() }
+        hotkey.onEscape = { [weak self] in self?.escape() }
         hotkey.start()
         commandKey.onTap = { [weak self] t in self?.handleOptionTap(t) }
         commandKey.start()
@@ -145,13 +152,14 @@ final class DictationController {
         watcher.onFixes = { [weak self] fixes in self?.learn(fixes) }
 
         if !accessibilityTrusted { pollAccessibility() }
+        recoverLeftover()
 
         // Have the offline model ready before it's needed, and again whenever the language changes.
-        AppleTranscriber.prepare(offlineLanguage)
+        AppleTranscriber.prepare(Dictate.offlineLanguage)
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                AppleTranscriber.prepare(self.offlineLanguage)
+                AppleTranscriber.prepare(Dictate.offlineLanguage)
             }
         }
     }
@@ -296,6 +304,7 @@ final class DictationController {
         phase = .listening
         Sound.play(.start)
         startLiveWords()
+        startSpool(isCommand: isCommand)
 
         dropParts()
         let local = LocalModels.shared.active
@@ -372,7 +381,7 @@ final class DictationController {
         let task = Task<Groq.Transcript?, Never> { [weak self] in
             guard let self else { return nil }
             let t: Groq.Transcript?
-            do { t = try await self.cloudTranscript(Clip.boost(part), cloud, words: words) } catch {
+            do { t = try await Dictate.cloudTranscript(Clip.boost(part), cloud, words: words) } catch {
                 if !Task.isCancelled { self.log.error("early part failed: \(error.localizedDescription, privacy: .public)") }
                 t = nil
             }
@@ -395,9 +404,24 @@ final class DictationController {
         levels.append(level)
     }
 
-    /// Esc: drop the recording, or abandon a transcription in flight.
+    /// Esc twice: the first one only asks for a second.
+    private func escape() {
+        guard phase.isBusy else { return }
+        if escArmed { cancel(); return }
+        escArmed = true
+        escTask?.cancel()
+        escTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.escArmed = false
+        }
+    }
+
+    /// Drop the recording, or abandon a transcription in flight.
     func cancel() {
         limitTask?.cancel()
+        stopSpool()
+        TakeSpool.discard()
         switch phase {
         case .listening:
             _ = recorder.stop()
@@ -419,6 +443,10 @@ final class DictationController {
         let stoppedAt = ContinuousClock.now
         let (samples, peak) = recorder.stop()
         Sound.play(.stop)
+        // Keep the whole take on disk until it's pasted, in case the app dies while it's being written.
+        let spooling = spoolTask != nil
+        stopSpool()
+        if spooling { TakeSpool.append(Array(samples.dropFirst(TakeSpool.written))) }
         let seconds = Double(samples.count) / Clip.sampleRate
         // Whisper mode: the floor is low enough for speaking softly; boost() then brings it up to level.
         partWatcher?.cancel()
@@ -427,6 +455,7 @@ final class DictationController {
         guard seconds >= 0.3, peak >= 0.0015, Clip.speechSeconds(samples) >= 0.15 else {
             for p in sent { p.task?.cancel() }
             command = nil
+            TakeSpool.discard()
             show(.notice(.nothingHeard)); return
         }
         writingNote = nil
@@ -447,7 +476,59 @@ final class DictationController {
         } else {
             job = Task { [weak self] in
                 await self?.process(samples: audio, seconds: seconds, stoppedAt: stoppedAt, field: field, app: app, sent: sent)
+                if !Task.isCancelled { TakeSpool.discard() }
             }
+        }
+    }
+
+    // MARK: Not losing a take
+
+    private func startSpool(isCommand: Bool) {
+        stopSpool()
+        // A command makes no sense run later, without its selection; dictations and translations are kept.
+        guard !isCommand else { return }
+        TakeSpool.open()
+        spoolTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.phase == .listening else { return }
+                TakeSpool.append(self.recorder.samples(from: TakeSpool.written, to: self.recorder.sampleCount))
+            }
+        }
+    }
+
+    private func stopSpool() {
+        spoolTask?.cancel()
+        spoolTask = nil
+    }
+
+    /// A take the app didn't get to finish last time (it crashed or was force quit): write it now, copy it
+    /// and keep it in History. Not pasted, since you're somewhere else by now.
+    private func recoverLeftover() {
+        guard let (samples, date) = TakeSpool.leftover() else { return }
+        let seconds = Double(samples.count) / Clip.sampleRate
+        guard seconds >= 0.3, Clip.speechSeconds(samples) >= 0.15 else { return }
+        log.info("recovering an unfinished dictation of \(seconds, format: .fixed(precision: 1)) s")
+        Task { [weak self] in
+            // Give the connection and the models a moment to come up after launch.
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !self.phase.isBusy else { return }
+            self.writingNote = "your last dictation"
+            self.phase = .writing
+            self.job = Task { [weak self] in
+                await self?.process(samples: Clip.boost(samples), seconds: seconds, stoppedAt: .now, field: nil, app: nil,
+                                    recovered: date)
+            }
+        }
+    }
+
+    /// Quitting while you talk, or while it's being written: finish it first, so what you said isn't lost.
+    /// Gives up after 20 s; the take is still on disk then, for the next launch.
+    func finishBeforeQuit() async {
+        if phase == .listening { finish() }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while phase == .writing, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 
@@ -455,7 +536,8 @@ final class DictationController {
 
     private func process(samples: [Float], seconds: Double, stoppedAt: ContinuousClock.Instant,
                          field: FocusedField?, app: NSRunningApplication?,
-                         sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = []) async {
+                         sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = [],
+                         recovered: Date? = nil) async {
         let entries = Vocabulary.all()
         let translating = command == .translate
         defer { if translating, !phase.isBusy { command = nil } }
@@ -464,57 +546,32 @@ final class DictationController {
         guard !Task.isCancelled else { return }
 
         guard !Cleanup.isHallucination(transcript.text) else { show(.notice(.nothingHeard)); return }
-        // "…see you tomorrow, send": paste the rest, then press Return.
-        var heard = transcript.text
-        var send = false
-        if Prefs.spokenSend { (heard, send) = SpokenFormat.takeSend(heard) }
-        if send, heard.isEmpty {
+        let translate: ((String) async throws -> (text: String, language: String))? = translating ? { text in
+            let target = Groq.italianShare(text) >= 0.5 ? "English" : "Italian"
+            return (try await Commands.translate(text, to: target), target)
+        } : nil
+        let written: Dictate.Written
+        do {
+            let cl = signposter.beginInterval("cleanup")
+            defer { signposter.endInterval("cleanup", cl) }
+            written = try await Dictate.write(transcript.text, tone: Styles.tone(for: app?.bundleIdentifier),
+                                              appName: app?.localizedName, entries: entries,
+                                              online: connectivity.isOnline, translate: translate)
+        } catch is Dictate.EmptyTranslation {
+            show(.notice(.failed("Got nothing back, try again"))); return
+        } catch {
+            if !Task.isCancelled { show(.notice(.failed("Couldn't translate: \(error.localizedDescription)"))) }
+            return
+        }
+        let send = written.send
+        let translatedTo = written.translatedTo
+        // "…see you tomorrow, send" with nothing before it: just press Return.
+        if send, written.text.isEmpty {
             if field != nil { Paster.pressReturn() }
             show(.done(symbol: "return", title: "Sent", detail: nil))
             return
         }
-        let (lead, said) = SpokenFormat.leadingBreak(heard)
-        let raw = Vocabulary.applyReplacements(said, entries)
-        var text = raw
-        var translatedTo: String?
-        let snippets = Snippets.all()
-        let tone = Styles.tone(for: app?.bundleIdentifier)
-
-        // The tone sets how much gets fixed too: Formal also polishes grammar, Exact skips cleanup.
-        let style: CleanupStyle = tone == .formal ? .polished : .clean
-        if let whole = Snippets.whole(raw, snippets) {
-            // Just the trigger on its own: paste the snippet exactly as saved.
-            text = lead + whole.text
-            whole.uses += 1
-        } else {
-            var formatted = false
-            if tone != .exact, raw.split(whereSeparator: \.isWhitespace).count > 3 {
-                let cl = signposter.beginInterval("cleanup")
-                if let cleaned = await clean(raw, speech: engine, style: style, tone: tone, entries: entries, app: app) {
-                    text = cleaned.text
-                    formatted = cleaned.formatted
-                }
-                signposter.endInterval("cleanup", cl)
-            }
-            // "new line", "bullet", "comma"…: Groq already did them, so only a safety net after it.
-            text = formatted ? SpokenFormat.safetyNet(text) : SpokenFormat.apply(text)
-            if translating {
-                let target = Groq.italianShare(text) >= 0.5 ? "English" : "Italian"
-                do {
-                    let translated = try await Commands.translate(text, to: target)
-                    guard !translated.isEmpty else { show(.notice(.failed("Got nothing back, try again"))); return }
-                    text = translated
-                    translatedTo = target
-                } catch {
-                    if !Task.isCancelled { show(.notice(.failed("Couldn't translate: \(error.localizedDescription)"))) }
-                    return
-                }
-            }
-            text = tone.finish(text)
-            let expanded = Snippets.expand(text, snippets)
-            text = lead + expanded.text
-            for s in expanded.used { s.uses += 1 }
-        }
+        var text = written.text
         guard !Task.isCancelled else { return }
 
         if let c = field?.characterBeforeCursor, !c.isWhitespace, !"([{\"'“‘/`".contains(c),
@@ -536,11 +593,16 @@ final class DictationController {
         let pasted = text.trimmingCharacters(in: .whitespaces)
         let d = Dictation(text: pasted, raw: transcript.text, audioSeconds: seconds, latencyMs: latency,
                           appName: app?.localizedName, appBundleID: app?.bundleIdentifier,
-                          engine: engine, language: transcript.language ?? (engine == "apple" ? offlineLanguage : nil))
+                          engine: engine, language: transcript.language ?? (engine == "apple" ? Dictate.offlineLanguage : nil))
         Store.context.insert(d)
         try? Store.context.save()
 
-        if let translatedTo {
+        if let recovered {
+            d.date = recovered
+            try? Store.context.save()
+            show(.done(symbol: "arrow.counterclockwise", title: "Recovered your last dictation", detail: "copied, and in History"),
+                 for: 6)
+        } else if let translatedTo {
             show(.done(symbol: "globe", title: field == nil ? "Copied" : "Translated", detail: "in \(translatedTo)"))
         } else {
             show(field == nil ? .copied(words: d.words) : .pasted(words: d.words, latencyMs: latency, offline: engine == "apple"))
@@ -549,46 +611,6 @@ final class DictationController {
         if Prefs.learnFromCorrections, let field, !field.isSecure {
             watcher.watch(pasted: pasted, in: field)
         }
-    }
-
-    /// The chosen text service (or Groq) whenever it may be used (a key, online, text not kept on this Mac), even
-    /// when the speech came from the Mac:
-    /// a slow transcription says little about the cleanup model, and Apple's takes about a second a sentence
-    /// (11.5 s for a 36 s dictation on 27 Nov). The model on this Mac otherwise, or racing a slow Groq: Apple
-    /// Intelligence, or your own (Ollama and the like, see LocalText). nil pastes the text as heard. `formatted`
-    /// is true when a service or your own model did it, which also handles "new line" and the like; Apple's only punctuates.
-    private func clean(_ raw: String, speech engine: String, style: CleanupStyle, tone: Tone,
-                       entries: [VocabEntry], app: NSRunningApplication?) async -> (text: String, formatted: Bool)? {
-        // The chosen service (Groq, Claude, OpenAI…), or Groq when the chosen one has no key. Your own model is
-        // LocalText's job below.
-        let target = connectivity.isOnline ? Chat.chain(.fast).first { $0.service != .local } : nil
-        if let target {
-            let hints = entries.map(\.hint), appName = app?.localizedName
-            let messages = Groq.cleanupMessages(raw, style: style, tone: tone, vocabulary: hints, appName: appName)
-            let quick = target.service == .groq
-            let groq: @Sendable () async throws -> (text: String, formatted: Bool)? = {
-                let cleaned = try await target.send(messages, maxTokens: raw.count + 600, timeout: quick ? 6 : 10,
-                                                    what: "cleanup")
-                return Cleanup.accept(cleaned, raw: raw).map { ($0, true) }
-            }
-            let mac: @Sendable () async throws -> (text: String, formatted: Bool)? = {
-                await LocalText.cleanup(raw, style: style, tone: tone, vocabulary: hints, appName: appName)
-            }
-            LocalText.prewarm()
-            // Groq tidies a sentence in well under a second. If it hasn't after a little more, the Mac starts too,
-            // and if neither is done by the deadline the text goes in as Whisper wrote it, already punctuated.
-            // The paid services take a little longer than Groq (Claude Haiku, GPT-6 Luna: about a second more).
-            let backupAfter = quick ? 1.2 + Double(raw.count) / 2000 : 2 + Double(raw.count) / 1000
-            do {
-                return try await withDeadline(quick ? 2.5 + Double(raw.count) / 500 : 4 + Double(raw.count) / 300) {
-                    try await hedge(after: .seconds(backupAfter), groq, backup: mac)
-                }
-            } catch {
-                if !Task.isCancelled { log.error("cleanup slow or failed, pasting as heard: \(error.localizedDescription, privacy: .public)") }
-                return nil
-            }
-        }
-        return await LocalText.cleanup(raw, style: style, tone: tone, vocabulary: entries.map(\.hint), appName: app?.localizedName)
     }
 
     /// Speech to text: Groq when there's a key and a connection, the Mac otherwise. With a speech model
@@ -608,7 +630,7 @@ final class DictationController {
         let stt = signposter.beginInterval("transcribe")
         defer { signposter.endInterval("transcribe", stt) }
         do {
-            guard let cloud else { return try await transcribeOnDevice(samples, entries) }
+            guard let cloud else { return try await Dictate.onDevice(samples, entries) }
             let words = Vocabulary.promptWords(entries)
             let ask: @Sendable () async throws -> (Groq.Transcript, String) = { [weak self] in
                 guard let self else { throw CancellationError() }
@@ -620,18 +642,13 @@ final class DictationController {
                     if Task.isCancelled { return nil }
                     writingNote = "\(cloud.service.name) is slow, using this Mac"
                     LocalText.prewarm()
-                    return try await transcribeOnDevice(samples, entries)
+                    return try await Dictate.onDevice(samples, entries)
                 }
             }
             // Groq answers in about a second nearly every time (95% of dictations were done, cleanup included,
             // within 2.3 s). Still nothing after 1.5 s means it's probably stuck, so the Mac starts too.
             // The paid services take a little longer (AssemblyAI much longer: it uploads, then waits for the job).
-            let seconds = Double(samples.count) / Clip.sampleRate
-            let wait = switch cloud.service {
-            case .groq: 1.5 + seconds * 0.01
-            case .assemblyai: 5 + seconds * 0.05
-            default: 2.5 + seconds * 0.02
-            }
+            let wait = Dictate.backupAfter(cloud.service, seconds: Double(samples.count) / Clip.sampleRate)
             let result = try await hedge(after: .seconds(wait), ask) { [weak self] in
                 guard let self else { throw CancellationError() }
                 return try await self.onDeviceBackup(samples, cloud.service)
@@ -652,12 +669,12 @@ final class DictationController {
             if let joined = await joinParts(sent, samples: samples, cloud, words: words) {
                 transcript = joined
             } else if sent.isEmpty {
-                transcript = try await cloudTranscript(samples, cloud, words: words)
+                transcript = try await Dictate.cloudTranscript(samples, cloud, words: words)
             } else {
                 // A part sent while you talked failed. Usually a one-off (the next dictation is fine), so send the
                 // whole clip; the Mac is racing it anyway. Giving up on Groq here sent the cleanup to the Mac too.
                 log.error("an early part didn't come back, sending the whole clip")
-                transcript = try await cloudTranscript(samples, cloud, words: words)
+                transcript = try await Dictate.cloudTranscript(samples, cloud, words: words)
             }
             keyRejected = nil
             return transcript
@@ -672,34 +689,7 @@ final class DictationController {
     private func onDeviceBackup(_ samples: [Float], _ service: SpeechService) async throws -> (Groq.Transcript, String) {
         writingNote = "\(service.name) is slow, trying this Mac too"
         LocalText.prewarm()   // if the Mac wins, the cleanup is done here as well
-        return try await transcribeOnDevice(samples, Vocabulary.all())
-    }
-
-    private func cloudTranscript(_ samples: [Float], _ cloud: SpeechCloud, words: [String]) async throws -> Groq.Transcript {
-        let language = Prefs.language
-        let audio = await Task.detached { Groq.upload(samples) }.value
-        // Groq usually answers in under a second, even for a minute of audio. If nothing comes back
-        // for a few seconds it's having trouble, and the Mac's own engine will be quicker.
-        // With Parakeet ready the Mac is as quick and nearly as good, so give up on Groq sooner, but not
-        // so soon that an ordinary slow answer (3 s now and then) is thrown away: falling back costs more.
-        let seconds = Double(samples.count) / Clip.sampleRate
-        let parakeet = LocalModels.shared.state(.parakeet) == .ready
-        guard cloud.service == .groq else {
-            // The others are slower to answer, AssemblyAI most of all.
-            let slow = cloud.service == .assemblyai ? 2.0 : 1.0
-            let timeout = slow * (parakeet ? min(10, 5 + seconds * 0.1) : min(20, 8 + seconds * 0.2))
-            return try await CloudSpeech.transcribe(cloud.service, key: cloud.key, audio: audio.data, filename: audio.filename,
-                                                    words: words, language: language, timeout: timeout)
-        }
-        let key = cloud.key
-        let timeout = parakeet ? min(7, 4 + seconds * 0.05) : min(12, 5 + seconds * 0.1)
-        if language == "auto" {
-            return try await Groq.transcribeAuto(wav: audio.data, key: key, words: words, filename: audio.filename,
-                                                 timeout: timeout, grace: .milliseconds(500)).pick
-        }
-        return try await Groq.transcribe(wav: audio.data, key: key,
-                                         prompt: Groq.whisperPrompt(words: words, language: language),
-                                         language: language, filename: audio.filename, timeout: timeout)
+        return try await Dictate.onDevice(samples, Vocabulary.all())
     }
 
     /// The parts sent early plus the rest, as one transcript. nil if there were no parts or one failed,
@@ -709,7 +699,7 @@ final class DictationController {
         guard let last = sent.last else { return nil }
         let rest = Array(samples[min(last.end, samples.count)...])
         async let tail: Groq.Transcript? = Clip.speechSeconds(rest) >= 0.15
-            ? try? await cloudTranscript(rest, cloud, words: words)
+            ? try? await Dictate.cloudTranscript(rest, cloud, words: words)
             : Groq.Transcript(text: "", language: nil)
         var texts: [String] = []
         var languages: [String: Int] = [:]
@@ -814,32 +804,6 @@ final class DictationController {
         } catch {
             if !Task.isCancelled { show(.notice(.failed(error.localizedDescription))) }
         }
-    }
-
-    private var offlineLanguage: String {
-        let l = Prefs.language
-        return l == "auto" ? Prefs.offlineLanguage : l
-    }
-
-    /// The downloaded model if there is one, else Apple's engine. Returns the engine used, for History.
-    private func transcribeOnDevice(_ samples: [Float], _ entries: [VocabEntry]) async throws -> (Groq.Transcript, String) {
-        if let model = LocalModels.shared.active {
-            do {
-                let language = Prefs.language == "auto" ? nil : Prefs.language
-                let prompt = model == .whisper
-                    ? Groq.whisperPrompt(words: Vocabulary.promptWords(entries), language: Prefs.language) : nil
-                let t = try await LocalSpeech.shared.transcribe(Clip.boost(samples), model: model,
-                                                                language: language, prompt: prompt)
-                return (t, model.engine)
-            } catch {
-                if Task.isCancelled { throw error }
-                log.error("\(model.rawValue, privacy: .public) failed, using Apple: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-        let lang = offlineLanguage
-        let text = try await AppleTranscriber.transcribe(samples: samples, languageCode: lang,
-                                                         vocabulary: entries.map(\.word))
-        return (Groq.Transcript(text: text, language: lang), "apple")
     }
 
     // MARK: Learning

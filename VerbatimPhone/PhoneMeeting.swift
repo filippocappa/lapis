@@ -57,6 +57,9 @@ final class PhoneMeeting {
             phase = .failed("Verbatim can't hear the room. Allow the microphone in Settings → Apps → Verbatim.")
             return
         }
+        // The keyboard's mic would hear the room too: the meeting has it until it's over.
+        KeyboardMic.shared.close()
+        KeyLink.setBusy("Verbatim is taking notes on a meeting")
         // The event on now names the note and its people; asked once, the first time.
         if Prefs.meetingCalendar { _ = await MeetingCalendar.requestAccess() }
         if Prefs.meetingLocation { _ = await MeetingPlace.shared.requestAccess() }
@@ -65,6 +68,7 @@ final class PhoneMeeting {
             try recorder.start()
         } catch {
             recorder.stop()
+            KeyLink.setBusy(nil)
             log.error("couldn't start in person on iPhone: \(error.localizedDescription, privacy: .public)")
             phase = .failed("Couldn't start the microphone: \(error.localizedDescription)")
             return
@@ -133,6 +137,7 @@ final class PhoneMeeting {
         notes.liveTalkers = captions.talkers
         cut(final: true)
         recorder.stop()
+        KeyLink.setBusy(nil)
         self.recorder = nil
         self.notes = nil
         paused = false
@@ -213,6 +218,7 @@ final class PhoneMeeting {
         pending = []
         captions.stop()
         recorder?.stop()
+        KeyLink.setBusy(nil)
         recorder = nil
         // The note was being written as it went: thrown away too, or it stays in the list half done.
         notes?.discard()

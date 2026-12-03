@@ -123,7 +123,7 @@ private struct TopView: View {
         case let .dictation(phase):
             PillContent(phase: phase, levels: controller.levels, startedAt: controller.startedAt,
                         command: controller.command, note: controller.writingNote, onUndo: controller.undoLearned,
-                        compact: true)
+                        compact: true, escArmed: controller.escArmed)
         case let .meeting(m):
             MeetingContent(pill: m)
                 .font(.system(size: compact ? 12 : 13))

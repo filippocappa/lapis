@@ -48,6 +48,7 @@ and an iPhone app has the same notes and takes them in the room.
 - **Words as you talk** (off by default). Your words appear in a card on the pill while you speak, grey until they settle, already formatted.
 - **Format by voice.** Say "new line", "bullet", "comma" or "question mark" ("a capo", "virgola" in Italian). End with "send" and it presses Return too.
 - **Snippets.** Say "my email" and get your email.
+- **Nothing lost.** What you say is saved to disk as you talk: after a crash or a force quit, the next launch writes it out, copies it and puts it in History. Quitting while you talk finishes the dictation first, and it takes Esc twice to cancel one.
 - **iCloud sync.** History, the Dictionary and snippets sync through your private iCloud database, meetings through iCloud Drive, keys through iCloud Keychain. No server of ours sees them.
 - **Backup.** Meetings, history, Dictionary, snippets and settings in one zip, from Settings → General.
 - **History and Stats.** Every dictation with the app it went into and the engine that wrote it, plus words per minute, time saved and a few fun facts.
@@ -75,7 +76,7 @@ The screens use sample data. `make shots` makes them again.
 |---|---|
 | Start dictating | Double-tap right `⌘` |
 | Stop and paste | Tap right `⌘` |
-| Cancel | `Esc` |
+| Cancel | `Esc` twice |
 | Command | Double-tap right `⌥`, speak, tap right `⌥` |
 | Translate | Double-tap right `⇧`, speak, tap right `⇧` |
 | Take meeting notes | **Take Notes** on the call pill, or from the menu bar |
@@ -103,6 +104,7 @@ The iPhone app reads the same Verbatim folder in iCloud Drive, so every meeting 
 - **Meetings, History, Stats and Settings** tabs, with the same meeting page as the Mac: recap, transcript, names, the recording, Ask.
 - **Take notes in the room.** Record a meeting with the phone on the table. The words show up as they're said, a new line each time the voice changes, in Italian and English at once. The newest line is on the Lock Screen and in the Dynamic Island, with Stop. A recording cut off by closing the app comes back on the next launch, to be written or thrown away.
 - **Transcribe a recording** picked from Files, one or several at once.
+- **The Verbatim keyboard.** Talk in any app: the text is cleaned up as on the Mac and goes in where you're typing. Tap a wrong word to fix it, or switch to the letters. The first tap opens Verbatim to start the mic, which then stays ready in the background for five minutes. Turn it on from Settings → Keyboard.
 - **Ask** opens out of its button at the top into a bar at the bottom.
 - **Milestones** as cards that tilt with the phone.
 - **Face ID lock**, off unless you turn it on.
@@ -208,6 +210,7 @@ Meetings use a Core Audio process tap to hear only the call app, plus the mic. E
 | `Verbatim/Core/` | Dictation and meeting controllers, backup, permissions, the pre-meeting notice |
 | `Verbatim/Engine/` | Hotkeys, the mic, system audio tap, call detection, people on the call, screen reading, pasting, commands |
 | `VerbatimPhone/` | The iPhone app: tabs, recording in the room, iCloud files, Face ID lock |
+| `VerbatimKeys/` | The iPhone keyboard, and `KeyLink`, how it asks the app to listen |
 | `VerbatimLive/` | The iPhone's Lock Screen and Dynamic Island while recording |
 | `Verbatim/UI/Main/` | The main window pages |
 | `Verbatim/UI/Pill/` | The pill and the notch island |

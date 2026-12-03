@@ -27,6 +27,10 @@ struct SettingsTab: View {
                     NavigationLink { DictionaryView() } label: {
                         Item(symbol: "character.book.closed.fill", tint: .blue, title: "Dictionary", detail: "\(words.count) words")
                     }
+                    NavigationLink { KeyboardPage() } label: {
+                        Item(symbol: "keyboard.fill", tint: .gray, title: "Keyboard",
+                             detail: KeyboardMic.shared.state == .off ? nil : "Mic ready")
+                    }
                 } header: {
                     Text("Dictation")
                 } footer: {
@@ -82,6 +86,7 @@ struct SettingsTab: View {
                 case "snippets": SnippetsView()
                 case "sync": SyncPage(inCloud: inCloud)
                 case "services": ServicesPage()
+                case "keyboard": KeyboardPage()
                 default: DictionaryView()
                 }
             }
@@ -99,7 +104,7 @@ struct SettingsTab: View {
 }
 
 /// A row that opens a page: a coloured icon like the Settings app's, a title and what's in it.
-private struct Item: View {
+struct Item: View {
     let symbol: String
     let tint: Color
     let title: String
@@ -118,7 +123,7 @@ private struct Item: View {
 }
 
 /// The coloured square the Settings app puts in front of a row.
-private struct Icon: View {
+struct Icon: View {
     let symbol: String
     let tint: Color
 

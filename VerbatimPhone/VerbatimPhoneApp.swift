@@ -15,6 +15,7 @@ struct VerbatimPhoneApp: App {
         MeetingNotes.connectCloud()
         CloudFiles.shared.start()
         SyncedStyle.start()
+        KeyboardMic.shared.setUp()
         // A meeting's recording plays with the ring switch on silent, like any audio app.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
     }
@@ -29,6 +30,9 @@ struct VerbatimPhoneApp: App {
 
 struct RootView: View {
     @State private var tab = Self.firstTab
+    @State private var keyboard = KeyboardMic.shared
+    @State private var keyboardSetup = false
+    @Environment(\.scenePhase) private var scenePhase
 
     enum Tabs: String { case history, meetings, stats, settings }
 
@@ -48,8 +52,40 @@ struct RootView: View {
             Tab("Settings", systemImage: "gearshape", value: .settings) { SettingsTab() }
         }
         .lockable()
-        // A voice memo or a recording shared to Verbatim, or opened with it from Files.
+        #if DEBUG
+        // -keyboardPreview ready|words|fix|listening|off|letters|numbers|accents: the keyboard drawn at the bottom, for a screenshot.
+        .overlay(alignment: .bottom) {
+            if let page = UserDefaults.standard.string(forKey: "keyboardPreview") {
+                let model = KeyboardModel.preview(page)
+                KeyboardView(model: model)
+                    .frame(height: model.typing ? KeyboardViewController.lettersHeight : KeyboardViewController.voiceHeight)
+                    // The keyboard's own grey, not a material: a material dims what's drawn on it.
+                    .background(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 1) : UIColor(red: 0.82, green: 0.83, blue: 0.86, alpha: 1) }))
+            }
+        }
+        #endif
+        // Opened from the keyboard: listening, and how to get back to where you were typing.
+        .overlay {
+            if keyboard.showBack { KeyboardBounce(mic: keyboard).transition(.opacity) }
+        }
+        .sheet(isPresented: $keyboardSetup) {
+            NavigationStack { KeyboardPage() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { keyboard.showBack = false }
+        }
         .onOpenURL { url in
+            // verbatim://keyboard?start=1 from the keyboard's mic; ?setup=1 when it has no Full Access yet.
+            if url.scheme == "verbatim", url.host() == "keyboard" {
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                if query.contains(where: { $0.name == "setup" }) {
+                    keyboardSetup = true
+                } else {
+                    Task { await keyboard.open(start: query.contains { $0.name == "start" }) }
+                }
+                return
+            }
+            // A voice memo or a recording shared to Verbatim, or opened with it from Files.
             guard url.isFileURL else { return }
             tab = .meetings
             MeetingImport.shared.add([url])

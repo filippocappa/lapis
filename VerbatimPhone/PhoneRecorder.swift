@@ -28,10 +28,17 @@ nonisolated final class PhoneRecorder: LiveSource, @unchecked Sendable {
     private var observers: [NSObjectProtocol] = []
     private(set) var isRunning = false
 
-    func start() throws {
+    /// `alongside`: for the keyboard, which keeps the mic open for minutes: music and videos keep playing
+    /// (on AirPods too), and the phone's own mic hears you. A meeting takes the audio to itself.
+    func start(alongside: Bool = false) throws {
         let session = AVAudioSession.sharedInstance()
-        // The phone's own mic, which hears the room. Not AirPods: they'd only hear you.
-        try session.setCategory(.record, mode: .default)
+        if alongside {
+            try session.setCategory(.playAndRecord, mode: .default,
+                                    options: [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker])
+        } else {
+            // The phone's own mic, which hears the room. Not AirPods: they'd only hear you.
+            try session.setCategory(.record, mode: .default)
+        }
         try session.setActive(true)
         try open()
         isRunning = true

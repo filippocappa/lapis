@@ -156,4 +156,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Quit in the middle of a dictation: write what was said first, then quit.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let dictation = DictationController.shared
+        guard dictation.phase.isBusy else { return .terminateNow }
+        Task { @MainActor in
+            await dictation.finishBeforeQuit()
+            // Let the "pasted" pill show for a moment.
+            try? await Task.sleep(for: .milliseconds(600))
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 }

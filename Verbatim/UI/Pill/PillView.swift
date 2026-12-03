@@ -11,7 +11,7 @@ struct PillView: View {
             if controller.phase != .idle && place != "notch" {
                 PillContent(phase: controller.phase, levels: controller.levels, startedAt: controller.startedAt,
                             command: controller.command, note: controller.writingNote, onUndo: controller.undoLearned,
-                            live: controller.liveCard ? LiveText() : controller.live)
+                            live: controller.liveCard ? LiveText() : controller.live, escArmed: controller.escArmed)
                     .glassEffect(.regular, in: .capsule)
                     .glassEffectID("pill", in: glass)
                     .glassEffectTransition(.materialize)
@@ -35,6 +35,8 @@ struct PillContent: View {
     var live = LiveText()
     /// Smaller, for the notch.
     var compact = false
+    /// Esc was pressed once: say a second one cancels.
+    var escArmed = false
 
     private var tag: String? {
         switch command {
@@ -70,7 +72,12 @@ struct PillContent: View {
                         .shadow(color: .red.opacity(0.7), radius: 4)
                         .symbolEffect(.pulse, options: .repeating)
                     Waveform(levels: levels)
-                    if !live.isEmpty && !compact {
+                    if escArmed {
+                        Text("Esc again to cancel")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    } else if !live.isEmpty && !compact {
                         (Text(live.flatSettled) + Text(live.flatGuess).foregroundStyle(.secondary)
                             + Text(live.send ? "  ↵" : "").foregroundStyle(.secondary))
                             .font(.system(size: 13))
@@ -96,7 +103,9 @@ struct PillContent: View {
                 HStack(spacing: 9) {
                     ProgressView().controlSize(.small)
                     Text(command == .rewrite ? "Rewriting" : command == .action ? "Working" : command == .assistant ? "Thinking" : command == .translate ? "Translating" : "Writing")
-                    if let note {
+                    if escArmed {
+                        Text("Esc again to cancel").foregroundStyle(.secondary).fixedSize()
+                    } else if let note {
                         Text(note).foregroundStyle(.secondary).transition(.opacity)
                     }
                 }

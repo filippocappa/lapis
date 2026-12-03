@@ -63,11 +63,16 @@ targets:
       - path: Shared
       - path: Verbatim/Resources/AppIcon.icon
       - path: VerbatimLive/RecordingActivity.swift
+      - path: VerbatimKeys/KeyLink.swift
+      # Also in the app for -keyboardPreview (debug), which draws the keyboard for a screenshot.
+      - path: VerbatimKeys/KeyboardView.swift
+      - path: VerbatimKeys/KeyboardViewController.swift
     dependencies:
       - package: FluidAudio
       - package: ArgmaxOSS
         product: WhisperKit
       - target: VerbatimLive
+      - target: VerbatimKeys
     settings:
       base:
         PRODUCT_NAME: Verbatim
@@ -96,6 +101,27 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: VerbatimLive/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        TARGETED_DEVICE_FAMILY: "1"
+        DEVELOPMENT_TEAM: 6HCM796G2T
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+
+  # The Verbatim keyboard. It can't use the mic: the app listens for it (KeyLink).
+  VerbatimKeys:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: VerbatimKeys
+        excludes:
+          - "*.entitlements"
+    settings:
+      base:
+        PRODUCT_NAME: VerbatimKeys
+        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Verbatim.Keys
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: VerbatimKeys/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        CODE_SIGN_ENTITLEMENTS: VerbatimKeys/VerbatimKeys.entitlements
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: 6HCM796G2T
         CODE_SIGN_STYLE: Automatic
