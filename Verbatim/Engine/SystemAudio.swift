@@ -39,6 +39,10 @@ nonisolated final class SystemAudio: LiveSource, @unchecked Sendable {
     /// How many samples were dropped from the front, so indexes stay the same for the whole call.
     private var base = 0
     private var peak: Float = 0
+    /// When it started (uptime, ns): the tap only sends audio while something plays, so the silence before and
+    /// between is put back by the clock. Without it the call ran 3.5 s ahead of the mic (Dec 2026), and its
+    /// lines and the mic's no longer lined up.
+    private var startedAt: UInt64 = 0
 
     /// Guards the Core Audio objects below, which start/stop (main) and a rebuild (`control`) both touch.
     private let deviceLock = NSLock()
@@ -68,7 +72,7 @@ nonisolated final class SystemAudio: LiveSource, @unchecked Sendable {
     func start(prefixes: [String]) throws {
         deviceLock.lock(); defer { deviceLock.unlock() }
         guard !isRunning else { return }
-        lock.lock(); samples.removeAll(); base = 0; peak = 0; lock.unlock()
+        lock.lock(); samples.removeAll(); base = 0; peak = 0; startedAt = DispatchTime.now().uptimeNanoseconds; lock.unlock()
         self.prefixes = prefixes
         do { try build() } catch { teardown(); throw error }
         isRunning = true
@@ -204,14 +208,11 @@ nonisolated final class SystemAudio: LiveSource, @unchecked Sendable {
         let rate = aggregateID != kAudioObjectUnknown ? (Self.inputRate(aggregateID) ?? Self.nominalRate(aggregateID)) : nil
         guard output != builtOn?.output || rate != builtOn?.rate else { deviceLock.unlock(); return }
         let before = builtOn.map { "\($0.output) \(Int($0.rate)) Hz" } ?? "nothing"
-        let started = Date()
         teardown()
         var result: String
         do {
             try build()
-            // Keep the timeline: the time spent rebuilding is silence, not missing.
-            let gap = Int(Date().timeIntervalSince(started) * Clip.sampleRate)
-            lock.lock(); samples.append(contentsOf: repeatElement(0, count: gap)); lock.unlock()
+            // The time spent rebuilding comes back as silence with the next sound (see `receive`).
             result = "rebuilt call audio: \(before) → \(builtOn?.output ?? "?") \(Int(inputRate)) Hz"
         } catch {
             teardown()
@@ -268,12 +269,29 @@ nonisolated final class SystemAudio: LiveSource, @unchecked Sendable {
         for s in chunk { sum += s * s }
         let rms = sqrt(sum / Float(chunk.count))
         lock.lock()
+        // Nothing came while nothing played: that time is silence. A quarter of a second's leeway, since
+        // buffers arrive a little unevenly.
+        let due = Int(Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1e9 * Clip.sampleRate) - chunk.count
+        let missing = due - (base + samples.count)
+        var silence: (buffer: AVAudioPCMBuffer, at: Int)?
+        if missing > Int(Clip.sampleRate / 4) {
+            // The live captions and voices count on the audio being continuous: they get the silence too.
+            if let quiet = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: AVAudioFrameCount(missing)) {
+                quiet.frameLength = AVAudioFrameCount(missing)
+                if let q = quiet.floatChannelData?[0] { q.update(repeating: 0, count: missing) }
+                silence = (quiet, base + samples.count)
+            }
+            samples.append(contentsOf: repeatElement(0, count: missing))
+        }
         let position = base + samples.count
         samples.append(contentsOf: chunk)
         if rms > peak { peak = rms }
         let hearers = self.hearers.values
         lock.unlock()
-        for hear in hearers { hear(out, position) }
+        for hear in hearers {
+            if let silence { hear(silence.buffer, silence.at) }
+            hear(out, position)
+        }
     }
 
     // MARK: Core Audio lookups

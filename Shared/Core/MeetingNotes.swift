@@ -803,11 +803,14 @@ final class MeetingNotes {
         return lines.filter { line in
             guard !line.them else { return true }
             let mine = words(line.text)
-            guard mine.count >= 3 else { return true }
+            guard !mine.isEmpty else { return true }
             // Their words from a few seconds either side: one of their sentences may be split differently from ours.
-            let near = them.filter { $0.end > line.at - 12 && $0.at < line.end + 12 }
+            // One or two words ("Snow?", "Allora deciso.") only when they said all of them right then.
+            let short = mine.count < 3
+            let near = them.filter { short ? $0.end > line.at - 3 && $0.at < line.end + 3 : $0.end > line.at - 12 && $0.at < line.end + 12 }
                 .reduce(into: Set<String>()) { $0.formUnion(words($1.text)) }
-            return Double(mine.intersection(near).count) / Double(mine.count) <= 0.7
+            let shared = Double(mine.intersection(near).count) / Double(mine.count)
+            return short ? shared < 1 : shared <= 0.7
         }
         .sorted { $0.at < $1.at }
     }
@@ -864,6 +867,13 @@ final class MeetingNotes {
         md += "## Transcript\n\n"
         md += paragraphs.map { "**\(stamp($0.at)) \($0.label):** \($0.text)" }.joined(separator: "\n\n")
         md += "\n"
-        try? md.write(to: file, atomically: true, encoding: .utf8)
+        do {
+            try md.write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            Logger(subsystem: AppInfo.bundleID, category: "meetings").error("couldn't write the note: \(error.localizedDescription, privacy: .public)")
+        }
+        #if DEBUG
+        Logger(subsystem: AppInfo.bundleID, category: "meetings").notice("note written: \(self.lines.count) lines, \(md.utf8.count) bytes")
+        #endif
     }
 }

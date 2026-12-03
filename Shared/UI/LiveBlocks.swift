@@ -20,7 +20,15 @@ struct LiveBlocks: View {
 
     /// Your side of a call and theirs, in the order they were said.
     init(mine: [LiveCaptions.Block], theirs: [LiveCaptions.Block], font: Font = .title3) {
-        let you = mine.map { (at: $0.at, turn: Turn(who: "You", color: .blue, text: $0.text)) }
+        // Without headphones the mic also hears them: a block of yours whose words they just said is their echo.
+        func words(_ s: String) -> [String] { s.lowercased().components(separatedBy: .alphanumerics.inverted).filter { !$0.isEmpty } }
+        let you = mine.filter { block in
+            let w = words(block.text)
+            guard !w.isEmpty else { return false }
+            let near = Set(theirs.filter { $0.at > block.at - 8 && $0.at < block.at + 8 }.flatMap { words($0.text) })
+            return Double(w.filter(near.contains).count) / Double(w.count) < 0.6
+        }
+        .map { (at: $0.at, turn: Turn(who: "You", color: .blue, text: $0.text)) }
         let them = theirs.map { (at: $0.at, turn: Self.turn($0, unknown: "Them")) }
         turns = Array((you + them).sorted { $0.at < $1.at }.map(\.turn).suffix(30))
         self.font = font

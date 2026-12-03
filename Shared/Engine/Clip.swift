@@ -63,6 +63,58 @@ nonisolated enum Clip {
 
     /// The loudness (RMS) of `count` 20 ms frames, the first starting at `from`. With Accelerate: on a long
     /// piece the plain loop took over 40 ms, on the main thread while notes were being taken.
+    /// Without headphones the mic hears the call through the speakers, and that came out as "You" saying the
+    /// first words of nearly every sentence of theirs. Silences the mic where the call, at that moment, explains
+    /// it: the mic no louder than the call's own sound times how strongly the speakers reach the mic, plus 10 dB.
+    /// Your own voice is far louder in the mic than its echo, so it stays; with headphones the speakers don't
+    /// reach the mic at all and nothing is taken out.
+    /// `call` is the call's level every 20 ms from the start of the recording (from `levels`), `at` the first
+    /// sample of `mic` in the recording, `coupling` the speakers-to-mic level (dB) found in earlier pieces.
+    /// On a test call (Dec 2026, MacBook speakers) it took out all of the echo and kept 86% of you (the rest: the
+    /// edges of what you said right as they stopped).
+    static func withoutEcho(_ mic: [Float], at: Int, call: [Float], coupling known: Float?)
+        -> (audio: [Float], coupling: Float?, dropped: Double) {
+        let frame = Int(sampleRate * 0.02)
+        let count = mic.count / frame
+        guard count > 0, !call.isEmpty else { return (mic, known, 0) }
+        func dB(_ x: Float) -> Float { 20 * log10(max(x, 1e-6)) }
+        let micDB = levels(mic, from: 0, count: count).map(dB)
+        let first = at / frame
+        // The call is tapped about 0.1 s after the mic hears it from the speakers, and the room rings on a
+        // little: the loudest of the call from 0.3 s before to 0.4 s after.
+        let ref: [Float] = (0..<count).map { f in
+            let lo = max(0, first + f - 15), hi = min(call.count, first + f + 21)
+            return lo < hi ? dB(call[lo..<hi].max()!) : -120
+        }
+        // How loud the call comes through the mic: where the call is loud, the mic level against it. Against the
+        // loudest of the window the pauses between words read far lower, so not the middle but 3/5 up: lower
+        // (2/5) let a third of the echo through on a test call; 3/5 let 1% through and kept 92% of you.
+        let diffs = (0..<count).filter { ref[$0] > -35 }.map { micDB[$0] - ref[$0] }.sorted()
+        var coupling = known
+        if diffs.count >= 50 {
+            let found = diffs[diffs.count * 3 / 5]
+            coupling = known.map { $0 * 0.7 + found * 0.3 } ?? found
+        }
+        guard let c = coupling else { return (mic, nil, 0) }
+        var drop = (0..<count).map { ref[$0] > -50 && micDB[$0] < ref[$0] + c + 10 }
+        // Bits under 0.3 s left between the echo are echo too: Parakeet read them as nonsense ("Y a las").
+        var f = 0
+        while f < count {
+            guard !drop[f] else { f += 1; continue }
+            var end = f
+            while end < count, !drop[end] { end += 1 }
+            if end - f < 15, f > 0, end < count { for k in f..<end { drop[k] = true } }
+            f = end
+        }
+        var out = mic
+        var dropped = 0
+        for f in 0..<count where drop[f] {
+            for i in (f * frame)..<((f + 1) * frame) { out[i] = 0 }
+            dropped += 1
+        }
+        return (out, coupling, Double(dropped) * 0.02)
+    }
+
     static func levels(_ samples: [Float], from: Int, count: Int) -> [Float] {
         let frame = Int(sampleRate * 0.02)
         guard count > 0 else { return [] }

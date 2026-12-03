@@ -43,6 +43,12 @@ final class MeetingController {
     /// Where each side has been cut up to.
     @ObservationIgnored private var cutThem = 0
     @ObservationIgnored private var cutYou = 0
+    /// The call's level every 20 ms since the start, and how far into its samples that goes: to tell your voice
+    /// in the mic from the call coming out of the speakers.
+    @ObservationIgnored private var callLevels: [Float] = []
+    @ObservationIgnored private var callLevelsEnd = 0
+    /// How loud the speakers come through the mic, in dB against the call (learned piece by piece).
+    @ObservationIgnored private var echoCoupling: Float?
     /// The notes file being written, or the last one.
     private(set) var lastFile: URL?
     /// What's being said now, word by word: the mic (you, or the whole room in person), and the call's other
@@ -123,6 +129,7 @@ final class MeetingController {
         findPlace(notes)
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
+        callLevels = []; callLevelsEnd = 0; echoCoupling = nil
         callAudio = CallAudio()
         youAudio = Prefs.keepRecording ? CallAudio() : nil
         chunker = Task { [weak self] in
@@ -195,6 +202,7 @@ final class MeetingController {
         findPlace(notes)
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
+        callLevels = []; callLevelsEnd = 0; echoCoupling = nil
         callAudio = CallAudio()
         chunker = Task { [weak self] in
             while !Task.isCancelled {
@@ -334,6 +342,18 @@ final class MeetingController {
             if let p = Clip.pause(in: all, lookback: 10 * rate), p > 15 * rate { return (Array(all[..<p]), from + p) }
             return available >= 40 * rate ? (all, count) : nil
         }
+        if let them {
+            // Before the call's samples are freed: their level, to take its echo out of the mic.
+            let frame = Int(Clip.sampleRate * 0.02)
+            let count = (them.sampleCount - callLevelsEnd) / frame
+            if count > 0 {
+                // Samples already freed (a cut a few samples past the last level read) count as silence.
+                var read = them.samples(from: callLevelsEnd, to: callLevelsEnd + count * frame)
+                if read.count < count * frame { read = [Float](repeating: 0, count: count * frame - read.count) + read }
+                callLevels += Clip.levels(read, from: 0, count: count)
+                callLevelsEnd += count * frame
+            }
+        }
         if let them, let p = piece(them.sampleCount, cutThem, them.samples(from:to:)) {
             let at = Double(cutThem) / Double(rate)
             cutThem = p.end
@@ -348,7 +368,16 @@ final class MeetingController {
             // In a room the mic hears everyone, you included: all of it gets told apart by voice.
             let room = inPerson
             if room { callAudio?.append(p.samples) } else { youAudio?.append(p.samples) }
-            pending.append(Task { await notes.transcribe(p.samples, at: at, them: room) })
+            var samples = p.samples
+            if !room {
+                let clean = Clip.withoutEcho(samples, at: Int(at * Clip.sampleRate), call: callLevels, coupling: echoCoupling)
+                samples = clean.audio
+                echoCoupling = clean.coupling
+                if clean.dropped > 0 {
+                    log.notice("echo: \(String(format: "%.1f", clean.dropped), privacy: .public) s of the call taken out of the mic at \(Int(at), privacy: .public) s (speakers at \(clean.coupling.map { String(format: "%.0f", $0) } ?? "?", privacy: .public) dB)")
+                }
+            }
+            pending.append(Task { await notes.transcribe(samples, at: at, them: room) })
         }
     }
 
