@@ -195,6 +195,9 @@ struct MeetingDetail: View {
     /// The transcript line a recap point was clicked for: scrolled to, and lit for a moment.
     @State private var jump: Int?
     @State private var lit: Int?
+    /// While the notes are taken: the page keeps the newest line in view, like a chat. Scrolling up to read
+    /// stops it; scrolling back to the bottom starts it again.
+    @State private var following = true
     /// Writing the follow-up email, or adding to Reminders: the share button spins meanwhile.
     @State private var working = false
     /// The call's audio, when it was kept.
@@ -204,6 +207,12 @@ struct MeetingDetail: View {
     @State private var improving = false
     @State private var more = false
     @State private var actionsFrame: CGRect = .zero
+
+    /// The transcript's newest line, by its line in the file (each line's id on the page).
+    private var lastLine: Int? {
+        for b in blocks.reversed() { if case let .line(_, _, _, line) = b { return line } }
+        return nil
+    }
 
     private enum Block: Hashable {
         case section(String), heading(String), bullet(String), task(String, done: Bool, line: Int)
@@ -341,9 +350,27 @@ struct MeetingDetail: View {
                 .frame(maxWidth: .infinity)
                 .textSelection(.enabled)
             }
+            .onScrollPhaseChange { old, new, context in
+                // Only the person's own scrolling decides it, not the page moving itself to a new line.
+                guard new == .idle, old == .interacting || old == .decelerating else { return }
+                let g = context.geometry
+                following = g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 120
+            }
+            .onChange(of: lastLine) { _, line in
+                guard live, following, let line else { return }
+                withAnimation(.smooth(duration: 0.35)) { proxy.scrollTo(line, anchor: .bottom) }
+            }
+            .task(id: live) {
+                // Opened while the notes are being taken: start at the newest line.
+                guard live else { return }
+                following = true
+                try? await Task.sleep(for: .milliseconds(300))
+                if let line = lastLine { proxy.scrollTo(line, anchor: .bottom) }
+            }
             .onChange(of: jump) { _, line in
                 guard let line else { return }
                 jump = nil
+                following = false
                 proxy.scrollTo(line, anchor: .center)
                 lit = line
                 Task {
