@@ -767,11 +767,14 @@ final class MeetingNotes {
         return Self.dropEmptySections(recap)
     }
 
-    /// Models write "### Open questions" with nothing under it even when told to leave it out.
+    /// Models write "### Open questions" with nothing under it even when told to leave it out, or with only
+    /// "*None identified.*" under it, and a time they couldn't find as "(0:??)" (Groq, Dec 2026).
     static func dropEmptySections(_ markdown: String) -> String {
         var out: [Substring] = []
         var heading: Substring?
-        for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+        for raw in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+            var line = Substring(raw.replacing(/\s*[(\[](?:\d+:)?\?\?[^)\]]*[)\]]|\s*\((?i:last line)\)/, with: ""))
+            if line.wholeMatch(of: /(?i)[\s\-*_]*(none( identified)?|nessun[ao]?|n\/a)[\s.*_]*/) != nil { line = "" }
             if line.hasPrefix("#") {
                 heading = line
             } else if let h = heading, !line.trimmingCharacters(in: .whitespaces).isEmpty {
