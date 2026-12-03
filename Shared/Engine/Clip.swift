@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 
 /// A recording that hands its audio to listeners as it comes in: the Mac's mic and the call's other side,
@@ -23,14 +24,7 @@ nonisolated enum Clip {
         let frame = Int(sampleRate * 0.02)
         let start = Int(sampleRate * 0.15), end = samples.count - Int(sampleRate * 0.25)
         guard end - start >= frame else { return 0 }
-        var rms: [Float] = []
-        var i = start
-        while i + frame <= end {
-            var sum: Float = 0
-            for j in i..<(i + frame) { sum += samples[j] * samples[j] }
-            rms.append((sum / Float(frame)).squareRoot())
-            i += frame
-        }
+        let rms = levels(samples, from: start, count: (end - start) / frame)
         let floor = rms.sorted()[rms.count / 5]
         let threshold = max(floor * 4, 0.0012)
         return Double(rms.filter { $0 > threshold }.count) * 0.02
@@ -43,12 +37,7 @@ nonisolated enum Clip {
         let frame = Int(sampleRate * 0.02)
         let count = samples.count / frame
         guard count > 50 else { return nil }
-        var rms = [Float](repeating: 0, count: count)
-        for f in 0..<count {
-            var sum: Float = 0
-            for j in (f * frame)..<((f + 1) * frame) { sum += samples[j] * samples[j] }
-            rms[f] = (sum / Float(frame)).squareRoot()
-        }
+        let rms = levels(samples, from: 0, count: count)
         let threshold = max(rms.sorted()[count / 5] * 4, 0.0012)
         let first = max(0, count - lookback / frame)
         var f = count - 1, runEnd = -1
@@ -67,11 +56,19 @@ nonisolated enum Clip {
     /// Whisper mode: brings quiet speech up to a normal level before it's transcribed,
     /// so talking softly works. Loud recordings pass through untouched.
     static func boost(_ samples: [Float]) -> [Float] {
-        var peak: Float = 0
-        for s in samples { peak = max(peak, abs(s)) }
+        let peak = vDSP.maximumMagnitude(samples)
         guard peak > 0, peak < 0.25 else { return samples }
-        let gain = min(12, 0.5 / peak)
-        return samples.map { $0 * gain }
+        return vDSP.multiply(min(12, 0.5 / peak), samples)
+    }
+
+    /// The loudness (RMS) of `count` 20 ms frames, the first starting at `from`. With Accelerate: on a long
+    /// piece the plain loop took over 40 ms, on the main thread while notes were being taken.
+    static func levels(_ samples: [Float], from: Int, count: Int) -> [Float] {
+        let frame = Int(sampleRate * 0.02)
+        guard count > 0 else { return [] }
+        return samples.withUnsafeBufferPointer { all in
+            (0..<count).map { f in vDSP.rootMeanSquare(UnsafeBufferPointer(rebasing: all[(from + f * frame)..<(from + (f + 1) * frame)])) }
+        }
     }
 }
 
@@ -113,7 +110,7 @@ nonisolated enum WAV {
         u32(UInt32(sampleRate)); u32(UInt32(sampleRate * 2)); u16(2); u16(16)
         data.append(contentsOf: Array("data".utf8)); u32(byteCount)
         var pcm = [Int16](repeating: 0, count: samples.count)
-        for i in samples.indices { pcm[i] = Int16(max(-1, min(1, samples[i])) * 32767) }
+        vDSP.convertElements(of: vDSP.multiply(32767, vDSP.clip(samples, to: -1...1)), to: &pcm, rounding: .towardZero)
         pcm.withUnsafeBytes { data.append(contentsOf: $0) }
         return data
     }

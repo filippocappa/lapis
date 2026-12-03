@@ -130,7 +130,7 @@ final class LiveCaptions {
     /// 100 MB): until then the captions run without it, and it catches up on what it missed.
     private func startVoices(_ source: LiveSource) {
         guard self.voices == nil else { return }
-        let voices = LiveVoices { [weak self] in self?.rebuild() }
+        let voices = LiveVoices { [weak self] in self?.rebuildSoon() }
         self.voices = voices
         source.listen(name + ".voices", voices.listener)
     }
@@ -156,7 +156,8 @@ final class LiveCaptions {
         } else {
             volatile[language] = heard
         }
-        rebuild()
+        // A rough result comes several times a second: the turns are worked out again at most 5 times a second.
+        if result.isFinal { rebuild() } else { rebuildSoon() }
         if result.isFinal, let last = blocks.last(where: { !$0.text.isEmpty }) {
             onDone?(String(last.text.suffix(140)))
         }
@@ -164,7 +165,23 @@ final class LiveCaptions {
 
     /// Splits the words heard into turns, one for each voice, and for each turn keeps the language that heard
     /// it more surely.
+    @ObservationIgnored private var pending: Task<Void, Never>?
+
+    /// `rebuild` in a moment, once for everything that came in meanwhile. Each one goes through all the words
+    /// heard, on the main thread, so in a long meeting doing it for every bit made the page stutter.
+    private func rebuildSoon() {
+        guard pending == nil else { return }
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, let self else { return }
+            self.pending = nil
+            self.rebuild()
+        }
+    }
+
     private func rebuild() {
+        pending?.cancel()
+        pending = nil
         var all = (words + volatile.values.joined()).sorted { $0.start < $1.start }
         guard let first = all.first else { return }
         var starts = turns(from: first.start, words: all)
@@ -231,7 +248,15 @@ final class LiveCaptions {
             let t = starts[k].start
             var best: (score: Double, at: Double)?
             for list in languages {
-                for (a, b) in zip(list, list.dropFirst()) where a.end > t - 1.4 && a.end < t + 0.8 {
+                // The words are in order: only those around t, not the whole meeting for every turn (a word is
+                // never 10 s long, so one ending after t - 1.4 starts after t - 11.4).
+                var lo = 0, hi = list.count
+                while lo < hi { let mid = (lo + hi) / 2; if list[mid].start <= t - 11.4 { lo = mid + 1 } else { hi = mid } }
+                var stop = lo
+                while stop < list.count, list[stop].start < t + 0.8 { stop += 1 }
+                guard stop - lo >= 1 else { continue }
+                let near = list[lo..<min(stop + 1, list.count)]
+                for (a, b) in zip(near, near.dropFirst()) where a.end > t - 1.4 && a.end < t + 0.8 {
                     let at = (a.end + b.start) / 2
                     let stop = a.text.trimmingCharacters(in: .whitespaces).last.map { ".?!".contains($0) } ?? false
                     let score = max(0, b.start - a.end) + (stop ? 0.5 : 0) - abs(at - t) * 0.2

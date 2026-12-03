@@ -116,10 +116,12 @@ extension Font {
     }
 }
 
-/// Each person's colour on a meeting page: yours blue, a voice with no name ("Person 2", "Them") grey, and
-/// everyone else one of the palette's, in order of who spoke most, so the people in one meeting don't share one.
+/// Each person's colour on a meeting page: yours blue, "Them" grey, a numbered voice ("Voice 2", "Person 2")
+/// the palette's colour for its number, and a name the colour its voice had (`slots`, from the note), so the
+/// colours don't change when the names come. Anyone else takes one left over, in order of who spoke most.
 struct SpeakerColors {
     var order: [String] = []
+    var slots: [String: Int] = [:]
     static let palette: [Color] = [.orange, .purple, .teal, .pink, .green, .indigo, .brown, .mint, .red, .cyan]
 
     static func unnamed(_ name: String) -> Bool { name == "Them" || name.hasPrefix("Person ") || voice(name) != nil }
@@ -129,16 +131,25 @@ struct SpeakerColors {
         name.hasPrefix("Voice ") ? Int(name.dropFirst(6)) : nil
     }
 
+    /// The number in "Voice 2" or "Person 2".
+    static func number(_ name: String) -> Int? {
+        voice(name) ?? (name.hasPrefix("Person ") ? Int(name.dropFirst(7)) : nil)
+    }
+
     func color(_ name: String) -> Color {
         if name == "You" { return .blue }
-        if let n = Self.voice(name), n > 0 { return Self.palette[(n - 1) % Self.palette.count] }
+        if let n = Self.number(name) ?? slots[name], n > 0 { return Self.palette[(n - 1) % Self.palette.count] }
         if Self.unnamed(name) { return .gray }
-        let named = order.filter { $0 != "You" && !Self.unnamed($0) }
+        // The colours not already someone's.
+        let taken = Set(order.compactMap { Self.number($0) ?? slots[$0] }.map { ($0 - 1) % Self.palette.count })
+        let free = Self.palette.indices.filter { !taken.contains($0) }
+        let pool = free.isEmpty ? Array(Self.palette.indices) : free
+        let named = order.filter { $0 != "You" && !Self.unnamed($0) && slots[$0] == nil }
         // Someone who didn't speak (an action item's owner): the same colour every time.
         let i = named.firstIndex(of: name) ?? name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
         // More people than colours: the two who spoke most keep theirs to themselves.
-        let n = Self.palette.count
-        return Self.palette[i < n ? i : 2 + (i - n) % (n - 2)]
+        let n = pool.count
+        return Self.palette[pool[i < n ? i : n > 2 ? 2 + (i - n) % (n - 2) : i % n]]
     }
 }
 
@@ -349,7 +360,7 @@ struct MeetingDetail: View {
         .dropdown(isPresented: $improving, anchor: actionsFrame) { improvePanel }
         .dropdown(isPresented: $more, anchor: actionsFrame) { morePanel }
         #endif
-        .environment(\.speakerColors, SpeakerColors(order: shares.map(\.name)))
+        .environment(\.speakerColors, SpeakerColors(order: shares.map(\.name), slots: meeting.colors))
         .onChange(of: seek, initial: true) { _, time in
             guard let time else { return }
             seek = nil
@@ -642,7 +653,7 @@ struct MeetingDetail: View {
     /// A thin bar of who spoke how much, and the numbers under it.
     private var spoke: some View {
         let shares = shares
-        let colors = SpeakerColors(order: shares.map(\.name))
+        let colors = SpeakerColors(order: shares.map(\.name), slots: meeting.colors)
         var legend = AttributedString()
         for (i, s) in shares.enumerated() {
             var dot = AttributedString("● ")
@@ -854,7 +865,7 @@ struct MeetingDetail: View {
     }
 
     @ViewBuilder private func transcript(_ lines: [Block], keys: [Int: KeyPoint]) -> some View {
-        let colors = SpeakerColors(order: shares.map(\.name))
+        let colors = SpeakerColors(order: shares.map(\.name), slots: meeting.colors)
         let mentions = mentions(colors)
         Text("Transcript").font(.title3.weight(.semibold)).padding(.top, 30).padding(.bottom, 4)
         ForEach(Array(lines.enumerated()), id: \.offset) { i, b in
@@ -939,7 +950,14 @@ struct MeetingDetail: View {
         // In the transcript: only the speaker labels, "**1:23 Person 1:**".
         let transcript = parts[1].replacingOccurrences(of: "(\\*\\*[0-9:]+ )\(escaped)(:\\*\\*)", with: "$1\(NSRegularExpression.escapedTemplate(for: new))$2",
                                                        options: .regularExpression)
-        try? (recap + "\n## Transcript" + transcript).write(to: meeting.url, atomically: true, encoding: .utf8)
+        // The colour goes with the name. The meta line is put back as it was first: the recap's replace reaches it too.
+        let meta = #"<!-- verbatim[^\n]*-->"#
+        var head = recap
+        if let was = parts[0].range(of: meta, options: .regularExpression), let now = head.range(of: meta, options: .regularExpression) {
+            head.replaceSubrange(now, with: parts[0][was])
+        }
+        head = MeetingFile.recolor(head, from: old, to: new, number: SpeakerColors.number(old))
+        try? (head + "\n## Transcript" + transcript).write(to: meeting.url, atomically: true, encoding: .utf8)
         VoiceBook.renamed(old, to: new, in: meeting.url)
         changed()
     }

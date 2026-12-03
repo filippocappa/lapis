@@ -20,6 +20,9 @@ final class MeetingNotes {
         var voice: String?
         /// `speaker` is the live voice ("Voice 2"), until the whole recording is told apart at the end.
         var live = false
+        /// The colour this sentence's person has on the page: the live voice's number, then the number its
+        /// voice took at the end. Kept when the voice gets a name, so nobody changes colour on the way.
+        var slot: Int?
         var label: String { them ? speaker ?? "Them" : "You" }
     }
 
@@ -220,8 +223,17 @@ final class MeetingNotes {
     // MARK: Transcribing a piece
 
     /// One piece of one side. `at` is seconds from the start of the call.
+    /// How much of a piece is talk, and the piece made louder: away from the main thread, which draws the page.
+    @concurrent nonisolated private static func prepare(_ samples: [Float]) async -> (speech: Double, audio: [Float]) {
+        (Clip.speechSeconds(samples), Clip.boost(samples))
+    }
+
+    @concurrent nonisolated private static func upload(_ audio: [Float]) async -> (data: Data, filename: String) {
+        Groq.upload(audio)
+    }
+
     func transcribe(_ samples: [Float], at: Double, them: Bool) async {
-        let speech = Clip.speechSeconds(samples)
+        let (speech, audio) = await Self.prepare(samples)
         guard speech >= 0.8 else { return }
         #if DEBUG
         // -savePieces <folder>: each piece as heard, to replay with -testParakeet.
@@ -230,7 +242,6 @@ final class MeetingNotes {
             try? WAV.encode(samples).write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
         }
         #endif
-        let audio = Clip.boost(samples)
         var text: String?
         var segments: [Groq.Segment] = []
         let local = LocalModels.shared.active
@@ -254,7 +265,7 @@ final class MeetingNotes {
         }
         if text == nil, let cloud = SpeechService.cloud, !(Prefs.localOnly && local != nil) {
             let key = cloud.key
-            let up = Groq.upload(audio)
+            let up = await Self.upload(audio)
             // On a piece that's nearly silent, Whisper reads the prompt back, so only send it when there's real talk.
             var words: [String] = []
             if speech >= 3 {
@@ -311,6 +322,7 @@ final class MeetingNotes {
                 if them, let n = liveVoice?(line.at, line.end) {
                     line.speaker = "Voice \(n)"
                     line.live = true
+                    line.slot = n
                 }
                 return line
             }
@@ -454,15 +466,25 @@ final class MeetingNotes {
         if !checked.isEmpty {
             log.notice("\(groups.count) stretches outside the turns and \(unsure.count) short sentences checked: \(moved) moved to the voice they sound like")
         }
-        // Voices met in earlier meetings get their name; the rest are numbered in the order they first speak.
+        // Each voice takes the number of the live voice it was heard as most, so it keeps its colour from the
+        // Live panel; the rest get the lowest numbers free, in the order they first speak.
+        var heard: [(id: String, slot: Int, seconds: Double)] = []
+        for (i, id) in who { if let s = lines[i].slot { heard.append((id, s, lines[i].end - lines[i].at)) } }
+        let votes = Dictionary(grouping: heard) { "\($0.id) \($0.slot)" }.values
+            .map { (id: $0[0].id, slot: $0[0].slot, seconds: $0.reduce(0) { $0 + $1.seconds }) }
+        var number: [String: Int] = [:]
+        for v in votes.sorted(by: { $0.seconds > $1.seconds }) where number[v.id] == nil && !number.values.contains(v.slot) {
+            number[v.id] = v.slot
+        }
+        for i in who.keys.sorted(by: { lines[$0].at < lines[$1].at }) where number[who[i]!] == nil {
+            number[who[i]!] = (1...).first { !number.values.contains($0) }!
+        }
+        // Voices met in earlier meetings get their name; the rest are "Person" and their number.
         let known = VoiceBook.names(for: prints.filter { who.values.contains($0.key) })
         sureNames.formUnion(known.values)
         var names = known
-        var numbered = 0
-        for i in who.keys.sorted(by: { lines[$0].at < lines[$1].at }) where names[who[i]!] == nil {
-            numbered += 1
-            names[who[i]!] = "Person \(numbered)"
-        }
+        for id in Set(who.values) where names[id] == nil { names[id] = "Person \(number[id]!)" }
+        for i in lines.indices where lines[i].them { lines[i].slot = who[i].flatMap { number[$0] } }
         for (i, id) in who { lines[i].voice = id }
         #if DEBUG
         if let dir = UserDefaults.standard.string(forKey: "savePieces") {
@@ -825,11 +847,19 @@ final class MeetingNotes {
         }
     }
 
+    /// Each person's colour, by the number most of their sentences carry.
+    private var slots: [String: Int] {
+        var count: [String: [Int: Int]] = [:]
+        for l in lines where l.them && l.speaker != nil { if let s = l.slot { count[l.label, default: [:]][s, default: 0] += 1 } }
+        return count.compactMapValues { $0.max { $0.value < $1.value }?.key }
+    }
+
     private func write(recap: String?) {
         guard !discarded else { return }
         if let recap { recapText = recap }
         let when = started.formatted(date: .complete, time: .shortened)
-        var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "") -->\n\n\(when)\n\n"
+        let colors = MeetingFile.encode(colors: slots).map { " colors=\($0)" } ?? ""
+        var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "")\(colors) -->\n\n\(when)\n\n"
         md += "## Recap\n\n" + (recapText ?? "_Written when the call ends._") + "\n\n"
         md += "## Transcript\n\n"
         md += paragraphs.map { "**\(stamp($0.at)) \($0.label):** \($0.text)" }.joined(separator: "\n\n")

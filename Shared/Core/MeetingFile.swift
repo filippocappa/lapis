@@ -12,6 +12,9 @@ struct MeetingFile: Identifiable, Equatable {
     let length: String?
     /// Where it was, from the Calendar event.
     let location: String?
+    /// Each person's colour on the page (a number into `SpeakerColors.palette`, from 1): the colour their voice
+    /// had live, kept once it has a name.
+    let colors: [String: Int]
     /// The recap's first point, for the list.
     let gist: String?
     let actionItems: Int
@@ -20,6 +23,35 @@ struct MeetingFile: Identifiable, Equatable {
 
     /// The meta line keeps each field free of spaces.
     static func encode(_ s: String) -> String? { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }
+
+    /// "1-Elena_2-Marco%20Rossi". nil when there's nobody to colour.
+    static func encode(colors: [String: Int]) -> String? {
+        let parts = colors.sorted { $0.value < $1.value }.compactMap { name, n in encode(name).map { "\(n)-\($0)" } }
+        return parts.isEmpty ? nil : parts.joined(separator: "_")
+    }
+
+    static func decode(colors: String?) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for part in (colors ?? "").split(separator: "_") {
+            let kv = part.split(separator: "-", maxSplits: 1)
+            if kv.count == 2, let n = Int(kv[0]), let name = String(kv[1]).removingPercentEncoding { out[name] = n }
+        }
+        return out
+    }
+
+    /// The text with one person's colour moved to their new name. `number`: the colour of "Person 2" in a note
+    /// written before colours were kept.
+    static func recolor(_ text: String, from old: String, to new: String, number: Int? = nil) -> String {
+        guard let meta = text.range(of: #"<!-- verbatim[^\n]*-->"#, options: .regularExpression) else { return text }
+        let field = text[meta].range(of: #" colors=\S*"#, options: .regularExpression)
+        var colors = decode(colors: field.map { String(text[$0].dropFirst(8)) })
+        guard let n = colors.removeValue(forKey: old) ?? number else { return text }
+        if colors[new] == nil { colors[new] = n }
+        let now = encode(colors: colors).map { " colors=\($0)" } ?? ""
+        if let field { return text.replacingCharacters(in: field, with: now) }
+        let end = text.index(meta.upperBound, offsetBy: -4)
+        return text.replacingCharacters(in: end..<end, with: now)
+    }
 
     init?(url: URL) {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
@@ -39,6 +71,7 @@ struct MeetingFile: Identifiable, Equatable {
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? started
         let minutes = Int((field("length").flatMap(Double.init) ?? modified.timeIntervalSince(started)) / 60)
         location = field("location").flatMap { $0.removingPercentEncoding }
+        colors = Self.decode(colors: field("colors"))
         let recap = lines.drop { !$0.hasPrefix("## Recap") }.prefix { !$0.hasPrefix("## Transcript") }
         actionItems = recap.filter { $0.hasPrefix("- [ ] ") || $0.lowercased().hasPrefix("- [x] ") }.count
         let first = recap.first { ($0.hasPrefix("- ") && !$0.hasPrefix("- [")) || ($0.hasPrefix("_") && $0.hasSuffix("_")) }

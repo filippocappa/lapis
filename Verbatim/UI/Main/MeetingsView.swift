@@ -207,8 +207,10 @@ struct MeetingsView: View {
             asking = UserDefaults.standard.bool(forKey: "demoAsk")
             starting = UserDefaults.standard.bool(forKey: "demoStart")
             // -autoInPerson YES: notes in the room straight away, opened, to see the live words.
-            if UserDefaults.standard.bool(forKey: "autoInPerson"), !controller.isRecording {
-                controller.startInPerson()
+            // -autoCall YES: the same for a call (the other side from the Mac's sound, you from the mic).
+            let call = UserDefaults.standard.bool(forKey: "autoCall")
+            if call || UserDefaults.standard.bool(forKey: "autoInPerson"), !controller.isRecording {
+                if call { controller.start() } else { controller.startInPerson() }
                 reload()
                 open = controller.lastFile
                 // -stopAfter N: and stops after N seconds, to see the note written.

@@ -115,9 +115,26 @@ enum MeetingCalendar {
     ]
 
     /// Meetings on now or still to come, today and the next `days`: events with a call link or people invited.
+    /// The last answer, for a minute or until the Calendar changes: the Meetings page asks every 3 seconds, and
+    /// looking through every event's notes for a call link took 30–50 ms on the main thread each time.
+    private static var cached: (at: Date, days: Int, list: [Upcoming])?
+    private static var watching: NSObjectProtocol?
+
     static func upcoming(days: Int = 7) -> [Upcoming] {
         guard Prefs.meetingCalendar, allowed else { return [] }
         let now = Date()
+        if watching == nil {
+            watching = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { _ in
+                MainActor.assumeIsolated { cached = nil }
+            }
+        }
+        if let c = cached, c.days == days, now.timeIntervalSince(c.at) < 60 { return c.list.filter { $0.end > now } }
+        let list = fetchUpcoming(days: days, now: now)
+        cached = (now, days, list)
+        return list
+    }
+
+    private static func fetchUpcoming(days: Int, now: Date) -> [Upcoming] {
         let cal = Calendar.current
         guard let end = cal.date(byAdding: .day, value: days + 1, to: cal.startOfDay(for: now)) else { return [] }
         let events = store.events(matching: store.predicateForEvents(withStart: now, end: end, calendars: nil))
@@ -136,8 +153,10 @@ enum MeetingCalendar {
             }
     }
 
+    private static let linkFinder = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
     private static func callLink(_ e: EKEvent) -> (url: URL, service: String)? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        guard let detector = linkFinder else { return nil }
         for text in [e.url?.absoluteString, e.location, e.notes].compactMap({ $0 }) {
             for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let url = match.url, let host = url.host?.lowercased() else { continue }
