@@ -222,7 +222,7 @@ final class LiveCaptions {
                 spoken[slot] = b.key
             }
             guard let best else { continue }
-            let text = String(best.value.map(\.text).joined().drop { $0.isPunctuation || $0.isWhitespace })
+            let text = String(Self.joined(Self.mixed(heard[i], usual: best.key)).drop { $0.isPunctuation || $0.isWhitespace })
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             var voice: Int?
@@ -266,6 +266,74 @@ final class LiveCaptions {
             let low = starts[k - 1].start, high = k + 1 < starts.count ? starts[k + 1].start : .infinity
             if let best, best.at > low, best.at < high { starts[k].start = best.at }
         }
+    }
+
+    /// A turn's words, a stretch between pauses at a time, each stretch in the language that heard it more surely.
+    /// One language for the whole turn turned the start of every reply in the other language into nonsense when
+    /// the live voices hadn't yet told the two people apart ("Lauencleer è Elena" for "Loud and clear, Elena").
+    private static func mixed(_ heard: [String: [Word]], usual: String) -> [Word] {
+        // Stretches end at a pause or where either language heard a sentence end: Apple's words run into each
+        // other with no gap, even from one person to the next. A pause is a gap in every language's words at once.
+        let all = heard.values.joined().sorted { $0.start < $1.start }
+        var cuts: [(at: Double, language: String?)] = []
+        var end = -Double.infinity
+        for word in all {
+            if end > -.infinity, word.start - end >= 0.25 { cuts.append(((end + word.start) / 2, nil)) }
+            end = max(end, word.end)
+            if let last = word.text.trimmingCharacters(in: .whitespaces).last, ".?!".contains(last) { cuts.append((word.end, word.language)) }
+        }
+        // The two languages place the same sentence end up to half a second apart, so each keeps its own: with one
+        // cut for both, the first word after it in the earlier language ("Hi everyone") stayed with the sentence before.
+        var bounds: [[String: Double]] = []
+        var cluster: [(at: Double, language: String?)] = []
+        func close() {
+            guard let latest = cluster.map(\.at).max() else { return }
+            var at = Dictionary(uniqueKeysWithValues: heard.keys.map { ($0, cluster.first { $0.language == nil }?.at ?? latest) })
+            if !cluster.contains(where: { $0.language == nil }) {
+                for cut in cluster { if let language = cut.language { at[language] = cut.at } }
+            }
+            bounds.append(at)
+            cluster = []
+        }
+        for cut in cuts.sorted(by: { $0.at < $1.at }) {
+            if let first = cluster.first, cut.at - first.at >= 0.6 { close() }
+            cluster.append(cut)
+        }
+        close()
+        func plain(_ w: Word) -> String { w.text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        var out: [Word] = []
+        var from: [String: Double] = [:]
+        for to in bounds + [[:]] {
+            // By where a word starts: by its middle, a sentence's last word heard a little later in the other
+            // language fell into the next stretch and came out twice ("everyone. everyone.").
+            var stretch: [String: [Word]] = [:]
+            for (language, words) in heard {
+                let lo = from[language] ?? -.infinity, hi = to[language] ?? .infinity
+                stretch[language] = words.filter { $0.start >= lo && $0.start < hi }
+            }
+            var pick = stretch[usual] ?? []
+            let usualSure = sureness(pick)
+            for (language, words) in stretch where language != usual && !words.isEmpty && sureness(words) > usualSure + 0.05 {
+                pick = words
+            }
+            // A word both languages heard either side of the cut ("now? now.") once.
+            if let last = out.last, let first = pick.first, plain(first) == plain(last), first.start - last.end < 1 { pick.removeFirst() }
+            out += pick
+            from = to
+        }
+        return out
+    }
+
+    /// Words back into text, with a space where two languages' words meet.
+    private static func joined(_ words: [Word]) -> String {
+        var text = ""
+        for (i, word) in words.enumerated() {
+            if i > 0, word.language != words[i - 1].language, !(text.last?.isWhitespace ?? true), !(word.text.first?.isWhitespace ?? true) {
+                text += " "
+            }
+            text += word.text
+        }
+        return text
     }
 
     /// How surely a language heard a stretch: its words' average confidence, a little more for more words.
@@ -395,6 +463,13 @@ final class LiveCaptions {
     }
 
     #if DEBUG
+    /// Every word each language heard between two moments, with its time and confidence.
+    func dump(from: Double, to: Double) -> String {
+        words.filter { $0.start >= from && $0.start < to }.sorted { ($0.language, $0.start) < ($1.language, $1.start) }
+            .map { String(format: "%@ %6.2f-%6.2f %.2f %@", $0.language, $0.start, $0.end, $0.confidence, $0.text) }
+            .joined(separator: "\n")
+    }
+
     func demo(_ blocks: [Block]) {
         self.blocks = blocks
         on = true

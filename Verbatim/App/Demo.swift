@@ -7,6 +7,20 @@ import ScreenCaptureKit
 
 /// Debug-only helpers for screenshots: `-demoPhase listening` holds the pill in one state,
 /// `-demoData YES` fills the library with sample dictations, `-openMain YES` opens the main window.
+/// Audio from a file, handed to the live captions as if it came from a call.
+nonisolated final class FileLiveSource: LiveSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var hearers: [String: Clip.Listener] = [:]
+    func listen(_ name: String, _ listener: Clip.Listener?) { lock.withLock { hearers[name] = listener } }
+    func send(_ samples: [Float], at position: Int) {
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Clip.sampleRate, channels: 1, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        for hear in lock.withLock({ Array(hearers.values) }) { hear(buffer, position) }
+    }
+}
+
 enum Demo {
     @MainActor
     static func testMeeting(_ folder: URL) async {
@@ -126,6 +140,33 @@ enum Demo {
         }
         if let bundle = d.string(forKey: "testLearning") {
             Task { await testLearning(in: bundle, text: d.string(forKey: "learnText"), editByHand: !d.bool(forKey: "learnWait")); exit(0) }
+            return
+        }
+        // -testCaptions <file> [-speed 4]: plays the file into the live captions as a call's other side, faster
+        // than real time, and prints the blocks they end with: to try the live line without a call.
+        if let path = d.string(forKey: "testCaptions") {
+            Task {
+                let all = load16k(URL(fileURLWithPath: path))
+                let source = FileLiveSource()
+                let captions = LiveCaptions()
+                guard await captions.start(source, languages: ["it", "en"]) else { print("no captions"); exit(1) }
+                let speed = d.double(forKey: "speed") > 0 ? d.double(forKey: "speed") : 4
+                var at = 0
+                while at < all.count {
+                    source.send(Array(all[at..<min(at + 1600, all.count)]), at: at)
+                    at += 1600
+                    try? await Task.sleep(for: .seconds(0.1 / speed))
+                }
+                // A little silence, so the last words are final.
+                for _ in 0..<20 { source.send([Float](repeating: 0, count: 1600), at: at); at += 1600 }
+                try? await Task.sleep(for: .seconds(10))
+                for range in (d.string(forKey: "dump") ?? "").split(separator: ",") {
+                    let r = range.split(separator: "-").compactMap { Double($0) }
+                    if r.count == 2 { print(captions.dump(from: r[0], to: r[1])) }
+                }
+                for b in captions.blocks { print("\(String(format: "%6.1f", b.at)) \(b.voice.map { "voice \($0)" } ?? "nobody"): \(b.text)") }
+                exit(0)
+            }
             return
         }
         // -testMeeting <folder>: plays the audio files in it, in name order, as the other side of a call,
