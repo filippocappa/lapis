@@ -206,6 +206,7 @@ final class MeetingImport {
         let notes = MeetingNotes(title: m.title, bundleID: m.bundleID ?? "", service: m.service, started: m.started,
                                  people: names, length: length > 0 ? length : nil, location: m.location)
         notes.speakers = people
+        notes.typed = m.typed
         if samples.isEmpty {
             notes.load(old)
         } else {

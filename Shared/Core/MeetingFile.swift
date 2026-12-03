@@ -72,7 +72,7 @@ struct MeetingFile: Identifiable, Equatable {
         let minutes = Int((field("length").flatMap(Double.init) ?? modified.timeIntervalSince(started)) / 60)
         location = field("location").flatMap { $0.removingPercentEncoding }
         colors = Self.decode(colors: field("colors"))
-        let recap = lines.drop { !$0.hasPrefix("## Recap") }.prefix { !$0.hasPrefix("## Transcript") }
+        let recap = lines.drop { !$0.hasPrefix("## Recap") }.dropFirst().prefix { !$0.hasPrefix("## ") }
         actionItems = recap.filter { $0.hasPrefix("- [ ] ") || $0.lowercased().hasPrefix("- [x] ") }.count
         let first = recap.first { ($0.hasPrefix("- ") && !$0.hasPrefix("- [")) || ($0.hasPrefix("_") && $0.hasSuffix("_")) }
         gist = first.map { l in
@@ -88,6 +88,27 @@ struct MeetingFile: Identifiable, Equatable {
 }
 
 extension MeetingFile {
+    /// The section with what you typed during the meeting, under the recap.
+    static let typedHeading = "Your notes"
+
+    /// What you typed, ready for the file: a line that would read as a heading or a transcript line is escaped.
+    static func forFile(typed: String) -> String? {
+        let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        return t.components(separatedBy: "\n").map { l in
+            l.hasPrefix("#") || l.hasPrefix("**") || l.hasPrefix("<!--") ? "\\" + l : l
+        }.joined(separator: "\n")
+    }
+
+    /// What you typed during the meeting, as you typed it; empty without any.
+    var typed: String {
+        let lines = text.components(separatedBy: "\n")
+        guard let start = lines.firstIndex(of: "## \(Self.typedHeading)") else { return "" }
+        return lines[(start + 1)...].prefix { !$0.hasPrefix("## ") }
+            .map { $0.hasPrefix("\\") ? String($0.dropFirst()) : $0 }
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The notes file without the hidden line Verbatim keeps for itself.
     var markdown: String {
         text.replacingOccurrences(of: #"<!--.*-->\n\n"#, with: "", options: .regularExpression)

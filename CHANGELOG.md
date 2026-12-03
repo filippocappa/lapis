@@ -2,6 +2,12 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 4 December 2026, your notes in the recap, a floating panel
+
+- **Your notes, in the recap.** While a meeting is recorded, type what matters in the box at the bottom of its page (on the iPhone, Notes on the recording screen): "annuale 89€?", "Kowalczyk: max 20%". When it ends, each note is in the recap in the section it belongs to, filled in from the transcript with who said it, the numbers and the time, and names spelled as you typed them. A note the call never mentioned goes in as it is. The notes stay under the recap as "Your notes", are saved a second after you stop typing, and Improve keeps them.
+- **A floating panel** (Settings → Meetings → Floating panel, off unless you turn it on). While notes are taken, who's talking and their newest words sit in a small panel above every window, Zoom in full screen too. Click the pencil or press ⌥⌘N in any app to type a note without leaving the call; Esc goes back to it. Drag it anywhere and it stays there.
+- **Recaps in the meeting's language.** Groq wrote the recap of an Italian meeting in English; now it's told the language. A line like "Nessuna domanda aperta emersa" no longer stays under Open questions.
+
 ## 3 December 2026 (night), the iPhone keyboard, nothing lost on the Mac
 
 - **The Verbatim keyboard on the iPhone.** It opens on a voice page: a wide capsule to talk, ⌫ and return under the thumbs, and the last dictation word by word above it. Tap a wrong word to pick another ending or a spelling guess, or say it again; the arrow takes the whole dictation out. The letters are one button away, with accents on a long press and the space bar as a trackpad. A keyboard can't use the mic, so the first tap opens Verbatim, which keeps the mic ready in the background for five minutes after the last dictation; until then the keyboard starts and stops without leaving the app you're in, and music keeps playing. The text is cleaned up like on the Mac, with the same Dictionary, snippets and spoken formatting. Settings → Keyboard says how to turn it on. While a meeting is recorded, the meeting has the mic.

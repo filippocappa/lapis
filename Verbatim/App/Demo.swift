@@ -331,6 +331,25 @@ enum Demo {
             }
             return
         }
+        // -testRecap <note.md> [-testTyped "line|line"] -meetingsFolder <tmp>: the recap of that note written again,
+        // with those typed notes (or the note's own), printed down to the transcript; the copy is deleted.
+        if let path = d.string(forKey: "testRecap") {
+            Task {
+                guard let m = MeetingFile(url: URL(fileURLWithPath: path)) else { print("no note"); exit(1) }
+                let notes = MeetingNotes(title: m.title + " (recap test)", bundleID: m.bundleID ?? "", service: m.service,
+                                         started: m.started, location: m.location)
+                notes.load(MeetingImport.transcript(of: m.text))
+                notes.typed = d.string(forKey: "testTyped").map { $0.replacingOccurrences(of: "|", with: "\n") } ?? m.typed
+                let ok = await notes.finish()
+                let text = (try? String(contentsOf: notes.file, encoding: .utf8)) ?? ""
+                print("ok:", ok)
+                print(text.components(separatedBy: "## Transcript").first ?? "")
+                print("read back:", MeetingFile(url: notes.file)?.typed ?? "nil")
+                try? FileManager.default.removeItem(at: notes.file)
+                exit(0)
+            }
+            return
+        }
         // -testFollowUp <note.md>: the follow-up email for that note. -testBrief "Title|Name, Name": the
         // notification a Calendar meeting with that title and those people would get.
         if let path = d.string(forKey: "testFollowUp") {

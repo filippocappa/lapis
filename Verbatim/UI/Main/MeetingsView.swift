@@ -114,7 +114,12 @@ struct MeetingsView: View {
                 MeetingDetail(meeting: m, live: isLive(m), note: note(m), find: $find, seek: $seek, changed: reload, trash: { confirmDelete = m })
                     .id(m.url)
                     .safeAreaInset(edge: .bottom) {
-                        if controller.isRecording, controller.lastFile == m.url { LiveWords(controller: controller) }
+                        if controller.isRecording, controller.lastFile == m.url {
+                            VStack(spacing: 8) {
+                                TypedNotes(controller: controller)
+                                LiveWords(controller: controller)
+                            }
+                        }
                     }
             } else {
                 feed
@@ -421,37 +426,41 @@ private struct LaterRow: View {
 
 /// A past meeting in the list: what it was, when, and the recap's first point.
 
+/// Notes you type while the meeting is recorded, at the bottom of its page. They're kept under the recap, and the
+/// recap is built on them: a few words ("pricing: Q2?", "Luca sends deck") come back filled in from the transcript.
+private struct TypedNotes: View {
+    @Bindable var controller: MeetingController
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "pencil.line")
+                .foregroundStyle(focused ? Color.accentColor : .secondary)
+                .padding(.top, 1)
+            TypedNotesField(text: $controller.typed, focused: $focused)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: 1000)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .help("Notes for the recap. They're saved with the meeting as you type.")
+        .padding(.horizontal, 32)
+    }
+}
+
 /// What's being said now, word by word, at the bottom of the meeting being recorded: who's talking and their
 /// newest words, two lines at most. What was said before is in the transcript above, by voice too.
 private struct LiveWords: View {
     let controller: MeetingController
 
     var body: some View {
-        let mine = controller.mineLive, theirs = controller.theirsLive
-        if mine.on || theirs.on {
-            let now = theirs.on
-                ? LiveBlocks(mine: Array(mine.blocks.suffix(1)), theirs: Array(theirs.blocks.suffix(1))).turns.last
-                : LiveBlocks(Array(mine.blocks.suffix(1))).turns.last
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Circle().fill(.red).frame(width: 7, height: 7)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-                Text(now?.who ?? "Live")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(now?.who == nil ? Color.primary : now!.color)
-                    .fixedSize()
-                Text(now?.text ?? "Listening…")
-                    .foregroundStyle(now == nil ? .tertiary : .primary)
-                    .lineLimit(2)
-                    .truncationMode(.head)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentTransition(.identity)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: 1000)
-            .glassEffect(.regular, in: .rect(cornerRadius: 16))
-            .help("What's being said now. The transcript above fills in a few seconds later, and is the better one.")
-            .padding(.horizontal, 32)
-            .padding(.bottom, 16)
+        if controller.mineLive.on || controller.theirsLive.on {
+            LiveNowLine(controller: controller)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: 1000)
+                .glassEffect(.regular, in: .rect(cornerRadius: 16))
+                .help("What's being said now. The transcript above fills in a few seconds later, and is the better one.")
+                .padding(.horizontal, 32)
+                .padding(.bottom, 16)
         }
     }
 }

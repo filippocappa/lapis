@@ -13,7 +13,11 @@ final class MeetingController {
         case recording(MeetingWatcher.Call, started: Date)
     }
 
-    private(set) var state: State = .idle
+    private(set) var state: State = .idle {
+        didSet { if isRecording != (oldValue != .idle) { onRecordingChange?(isRecording) } }
+    }
+    /// Notes started or stopped: the floating panel shows or goes.
+    @ObservationIgnored var onRecordingChange: ((Bool) -> Void)?
     /// Seconds since notes started, ticking once a second for the menu bar.
     private(set) var elapsed = 0
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -51,6 +55,20 @@ final class MeetingController {
     @ObservationIgnored private var echoCoupling: Float?
     /// The notes file being written, or the last one.
     private(set) var lastFile: URL?
+    /// What you're typing on the meeting being recorded. Saved to the note a second after you stop typing, and
+    /// the recap is built on it.
+    var typed = "" {
+        didSet {
+            guard typed != oldValue else { return }
+            typedSave?.cancel()
+            typedSave = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                self.notes?.typed = self.typed
+            }
+        }
+    }
+    @ObservationIgnored private var typedSave: Task<Void, Never>?
     /// What's being said now, word by word: the mic (you, or the whole room in person), and the call's other
     /// side, each voice told apart. Only for the screen.
     let mineLive = LiveCaptions()
@@ -125,6 +143,7 @@ final class MeetingController {
                                  people: phone ? [] : MeetingCalendar.attendees(at: startDate),
                                  location: phone ? nil : MeetingCalendar.location(at: startDate))
         self.notes = notes
+        typed = ""
         notes.liveVoice = { [theirsLive] in theirsLive.voice(from: $0, to: $1) }
         findPlace(notes)
         lastFile = notes.file
@@ -198,6 +217,7 @@ final class MeetingController {
                                  people: MeetingCalendar.attendees(at: startDate),
                                  location: MeetingCalendar.location(at: startDate))
         self.notes = notes
+        typed = ""
         notes.liveVoice = { [mineLive] in mineLive.voice(from: $0, to: $1) }
         findPlace(notes)
         lastFile = notes.file
@@ -244,6 +264,9 @@ final class MeetingController {
         state = .idle
         log.notice("stopped taking notes")
         guard let notes else { DictationController.shared.showMeeting(.stopped); return nil }
+        typedSave?.cancel()
+        notes.typed = typed
+        typed = ""
         self.notes = nil
         let room = inPerson
         inPerson = false

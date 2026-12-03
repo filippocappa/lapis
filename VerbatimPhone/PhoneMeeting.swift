@@ -34,6 +34,19 @@ final class PhoneMeeting {
     private(set) var heard = 0
     /// A phone call has the mic.
     private(set) var paused = false
+    /// What you're typing on the meeting. Saved to the note a second after you stop typing; the recap is built on it.
+    var typed = "" {
+        didSet {
+            guard typed != oldValue else { return }
+            typedSave?.cancel()
+            typedSave = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                self.notes?.typed = self.typed
+            }
+        }
+    }
+    @ObservationIgnored private var typedSave: Task<Void, Never>?
     var isRecording: Bool { phase == .recording }
     var busy: Bool { if case .writing = phase { true } else { isRecording } }
 
@@ -81,6 +94,7 @@ final class PhoneMeeting {
         let notes = MeetingNotes(title: title, bundleID: "", service: MeetingNotes.inPersonService, started: now,
                                  people: MeetingCalendar.attendees(at: now), location: place)
         self.notes = notes
+        typed = ""
         notes.liveVoice = { [captions] in captions.voice(from: $0, to: $1) }
         if place == nil, Prefs.meetingLocation {
             Task {
@@ -131,6 +145,9 @@ final class PhoneMeeting {
     /// Stops listening and finishes the note: voices, names, recap. Keeps the app awake while it does.
     func stop() {
         guard isRecording, let recorder, let notes else { return }
+        typedSave?.cancel()
+        notes.typed = typed
+        typed = ""
         chunker?.cancel()
         meter?.cancel()
         captions.stop()

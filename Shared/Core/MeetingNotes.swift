@@ -170,6 +170,11 @@ final class MeetingNotes {
     private let length: Double?
     /// Where the meeting is, from the Calendar event ("Via Roma 1, Torino", "Room 4").
     private(set) var location: String?
+    /// What you typed during the meeting. Kept under the recap as "Your notes", and the recap is built on it:
+    /// what mattered to you, filled in from the transcript.
+    var typed = "" {
+        didSet { if typed != oldValue { write(recap: nil) } }
+    }
 
     init(title: String, bundleID: String, service: String?, started: Date, people: [String] = [], length: Double? = nil,
          location: String? = nil) {
@@ -652,7 +657,7 @@ final class MeetingNotes {
             do {
                 let started = Date()
                 let people = paragraphs.reduce(into: [String]()) { if !$0.contains($1.label) { $0.append($1.label) } }
-                write(recap: try await MacModel.recap(source, people: people))
+                write(recap: try await MacModel.recap(source, people: people, typed: typed))
                 log.notice("recap on this Mac in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
                 return true
             } catch {
@@ -746,11 +751,13 @@ final class MeetingNotes {
             source = notes.enumerated().map { "Part \($0.offset + 1):\n\($0.element)" }.joined(separator: "\n\n")
             try await Task.sleep(for: pause)
         }
+        // Told only "the meeting's language", Groq's recap model wrote an Italian meeting up in English (3 Dec 2026).
+        let language = Groq.italianShare(transcript) >= 0.5 ? "Italian, the meeting's language" : "the meeting's language"
         let recap = try await target.send([
             ["role": "system", "content": """
             You write the recap of a meeting from its transcript (or from notes on its parts). "You" is the person who \
             recorded it. Everyone else is "Them", or "Person 1", "Person 2" and so on when their voices were told apart; \
-            use those labels, or the names they were given, for who said or will do what. Write in the meeting's language, in Markdown, with exactly these \
+            use those labels, or the names they were given, for who said or will do what. Write in \(language), in Markdown, with exactly these \
             sections, leaving out any that would be empty:
             ### Summary
             3 to 6 bullet points.
@@ -760,11 +767,29 @@ final class MeetingNotes {
             ### Open questions
             End every bullet, action items too, with the time it comes from, as written in the transcript or the \
             notes, in brackets: "… sales were almost zero (8:17)". Pick the moment it is said, decided or assigned.
-            Be specific and short. Don't invent anything that isn't in the text. No preamble.
+            Be specific and short. Don't invent anything that isn't in the text. No preamble.\(Self.typedPrompt(typed))
             """],
             ["role": "user", "content": source],
         ], maxTokens: 2000, timeout: target.service == .groq ? 90 : 180, what: "recap")
         return Self.dropEmptySections(recap)
+    }
+
+    /// What the recap is told about the notes you typed, or nothing without any.
+    static func typedPrompt(_ typed: String) -> String {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return "" }
+        return """
+
+
+        "You" typed these notes during the meeting. They are what mattered to them: every point in them must be in \
+        the recap, in the section it belongs to, filled in from the transcript (who, what, numbers, the time). \
+        Spell names and terms as the notes do, but write each point in your own words like the rest: never copy a \
+        note in brackets or quotes. A note the transcript says nothing about goes in as a point of its own, with no \
+        time. Don't add a section for the notes or say they were typed.
+        <notes>
+        \(typed)
+        </notes>
+        """
     }
 
     /// Models write "### Open questions" with nothing under it even when told to leave it out, or with only
@@ -773,8 +798,8 @@ final class MeetingNotes {
         var out: [Substring] = []
         var heading: Substring?
         for raw in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
-            var line = Substring(raw.replacing(/\s*[(\[](?:\d+:)?\?\?[^)\]]*[)\]]|\s*\((?i:last line)\)/, with: ""))
-            if line.wholeMatch(of: /(?i)[\s\-*_]*(none( identified)?|nessun[ao]?|n\/a)[\s.*_]*/) != nil { line = "" }
+            var line = Substring(raw.replacing(/\s*[(\[](?:\d+:)?\?\?[^)\]]*[)\]]|\s*\((?i:last line|note|notes|your notes|from notes)\)/, with: ""))
+            if line.wholeMatch(of: /(?i)[\s\-*_]*(none( identified)?|nessun[ao]?|n\/a|(none|no|nessun[ao]?) [^,;:()]{0,60}(identified|raised|emers[aieo]|sollevat[aieo]|aperte?|open)( [^,;:()]{0,40})?)[\s.*_]*/) != nil { line = "" }
             if line.hasPrefix("#") {
                 heading = line
             } else if let h = heading, !line.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -867,6 +892,7 @@ final class MeetingNotes {
         let colors = MeetingFile.encode(colors: slots).map { " colors=\($0)" } ?? ""
         var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "")\(colors) -->\n\n\(when)\n\n"
         md += "## Recap\n\n" + (recapText ?? "_Written when the call ends._") + "\n\n"
+        if let typed = MeetingFile.forFile(typed: typed) { md += "## \(MeetingFile.typedHeading)\n\n" + typed + "\n\n" }
         md += "## Transcript\n\n"
         md += paragraphs.map { "**\(stamp($0.at)) \($0.label):** \($0.text)" }.joined(separator: "\n\n")
         md += "\n"

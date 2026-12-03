@@ -7,6 +7,7 @@ struct RecordingScreen: View {
     @Environment(\.dismiss) private var dismiss
     private var meeting = PhoneMeeting.shared
     @State private var confirmCancel = false
+    @State private var typing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +26,12 @@ struct RecordingScreen: View {
                     }
                     Spacer()
                     if meeting.isRecording {
+                        Button { typing = true } label: {
+                            Label(meeting.typed.isEmpty ? "Notes" : "Your notes", systemImage: "pencil.line")
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .buttonStyle(.glass)
+                        .accessibilityHint("Type what matters; the recap is built on it")
                         Button("Cancel") { confirmCancel = true }
                             .font(.subheadline.weight(.medium))
                             .buttonStyle(.glass)
@@ -51,6 +58,7 @@ struct RecordingScreen: View {
             }
         }
         .background { Backdrop(paused: meeting.paused, recording: meeting.isRecording) }
+        .sheet(isPresented: $typing) { TypedNotes(meeting: meeting) }
     }
 
     // MARK: Recording
@@ -330,5 +338,40 @@ struct RecordingBadge: View {
                 .labelStyle(.titleAndIcon)
                 .monospacedDigit()
         }
+    }
+}
+
+/// Notes typed while the meeting records: what mattered to you. The recap is built on them and they're kept
+/// under it, as "Your notes".
+private struct TypedNotes: View {
+    @Bindable var meeting: PhoneMeeting
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .topLeading) {
+                if meeting.typed.isEmpty {
+                    Text("Type what matters, a few words each. The recap fills in the rest from what was said.")
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5).padding(.top, 8)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $meeting.typed)
+                    .scrollContentBackground(.hidden)
+                    .focused($focused)
+                    .accessibilityLabel("Your notes")
+            }
+            .padding(.horizontal, 16)
+            .navigationTitle("Your notes")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") { dismiss() }
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

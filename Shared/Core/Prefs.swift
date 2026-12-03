@@ -30,6 +30,7 @@ enum Prefs {
         static let localModel = "localModel"            // LocalModel raw value
         static let meetingCalendar = "meetingCalendar"
         static let keepRecording = "keepRecording"      // keep the call's audio next to the notes, to play from a line
+        static let meetingFloat = "meetingFloat"        // the meeting being recorded in a panel above every window (Mac)
         static let meetingBrief = "meetingBrief"        // 5 minutes before a Calendar meeting, what was said last time
         static let meetingLocation = "meetingLocation"  // where this Mac is, when the Calendar event has no place  // read the attendees of the call from Calendar
         static let spokenSend = "spokenSend"            // "send" at the end of a dictation presses Return
@@ -77,6 +78,7 @@ enum Prefs {
             Key.meetingCalendar: false,
             Key.meetingBrief: true,
             Key.keepRecording: true,
+            Key.meetingFloat: false,
             Key.meetingLocation: false,
             Key.spokenSend: true,
             Key.meetingAutoStart: false,
@@ -106,6 +108,7 @@ enum Prefs {
     static var meetingCalendar: Bool { d.bool(forKey: Key.meetingCalendar) }
     static var meetingBrief: Bool { d.bool(forKey: Key.meetingBrief) }
     static var keepRecording: Bool { d.bool(forKey: Key.keepRecording) }
+    static var meetingFloat: Bool { d.bool(forKey: Key.meetingFloat) }
     static var meetingLocation: Bool { d.bool(forKey: Key.meetingLocation) }
     static var spokenSend: Bool { d.bool(forKey: Key.spokenSend) }
     static var meetingAutoStart: Bool { d.bool(forKey: Key.meetingAutoStart) }

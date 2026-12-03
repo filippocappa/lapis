@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notch: NotchPanel?
     private var answers: AnswerPanel?
     private var livePanel: LivePanel?
+    private var meetingFloat: MeetingFloatPanel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = DictationController.shared
@@ -116,6 +117,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             livePanel?.update(for: phase)
         }
         controller.onMeetingChange = { [weak notch] _ in notch?.refresh() }
+        let meetingFloat = MeetingFloatPanel()
+        self.meetingFloat = meetingFloat
+        MeetingController.shared.onRecordingChange = { [weak meetingFloat] on in meetingFloat?.update(recording: on) }
+        #if DEBUG
+        if let d = UserDefaults.standard.string(forKey: "demoFloat") { meetingFloat.demo(open: d == "open") }
+        #endif
         let answers = AnswerPanel()
         self.answers = answers
         controller.onAnswer = { [weak answers] question, answer in answers?.show(question: question, answer: answer) }

@@ -725,6 +725,7 @@ private struct MeetingSettings: View {
     @AppStorage(Prefs.Key.meetingLocation) private var place = false
     @AppStorage(Prefs.Key.meetingBrief) private var brief = true
     @AppStorage(Prefs.Key.keepRecording) private var keepRecording = true
+    @AppStorage(Prefs.Key.meetingFloat) private var float = false
     @State private var placeDenied = false
     @AppStorage(Prefs.Key.meetingOffer) private var offer = true
     @AppStorage(Prefs.Key.meetingAutoStart) private var autoStart = false
@@ -758,6 +759,17 @@ private struct MeetingSettings: View {
                                 detail: "Shows Take Notes on the pill when a call starts.") {
                         Switch(isOn: $offer)
                     }
+                }
+            }
+
+            SettingsGroup(title: "During a meeting") {
+                SettingsRow(symbol: "rectangle.on.rectangle", title: "Floating panel",
+                            detail: "Who's talking and their newest words, above every window. Click the pencil or press ⌥⌘N to type a note without leaving the call; Esc goes back to it. Drag it where you like.") {
+                    Switch(isOn: $float)
+                        .onChange(of: float) { _, on in
+                            let m = MeetingController.shared
+                            if m.isRecording { m.onRecordingChange?(on) }
+                        }
                 }
             }
 
