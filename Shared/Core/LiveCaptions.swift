@@ -205,6 +205,7 @@ final class LiveCaptions {
             if unsure.contains(word.start) { live.insert(t) }
         }
         var built: [Block] = []
+        var lastWord: Word?
         for (i, turn) in starts.enumerated() {
             var best = heard[i].max { a, b in
                 Self.sureness(a.value) < Self.sureness(b.value)
@@ -222,7 +223,9 @@ final class LiveCaptions {
                 spoken[slot] = b.key
             }
             guard let best else { continue }
-            let text = String(Self.joined(Self.mixed(heard[i], usual: best.key)).drop { $0.isPunctuation || $0.isWhitespace })
+            let picked = Self.mixed(heard[i], usual: best.key, after: lastWord)
+            if let word = picked.last { lastWord = word }
+            let text = String(Self.joined(picked).drop { $0.isPunctuation || $0.isWhitespace })
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             var voice: Int?
@@ -257,9 +260,12 @@ final class LiveCaptions {
                 guard stop - lo >= 1 else { continue }
                 let near = list[lo..<min(stop + 1, list.count)]
                 for (a, b) in zip(near, near.dropFirst()) where a.end > t - 1.4 && a.end < t + 0.8 {
-                    let at = (a.end + b.start) / 2
+                    // A pause only if no language heard anything there: English hears nothing of an Italian
+                    // "No Tom", and its gap put the cut after those words, in the turn before.
+                    let next = Self.firstStart(in: words, after: a.end, before: b.start)
+                    let at = (a.end + next) / 2
                     let stop = a.text.trimmingCharacters(in: .whitespaces).last.map { ".?!".contains($0) } ?? false
-                    let score = max(0, b.start - a.end) + (stop ? 0.5 : 0) - abs(at - t) * 0.2
+                    let score = max(0, next - a.end) + (stop ? 0.5 : 0) - abs(at - t) * 0.2
                     if score > 0.15, score > best?.score ?? 0 { best = (score, at) }
                 }
             }
@@ -268,10 +274,24 @@ final class LiveCaptions {
         }
     }
 
+    /// Where the first word of any language heard after `time` starts, `limit` if none starts before it; `time`
+    /// itself if a word is still being said then. `words` are in order of start.
+    private static func firstStart(in words: [Word], after time: Double, before limit: Double) -> Double {
+        var lo = 0, hi = words.count
+        while lo < hi { let mid = (lo + hi) / 2; if words[mid].start < time - 10 { lo = mid + 1 } else { hi = mid } }
+        var first = limit
+        for word in words[lo...] {
+            if word.start >= limit { break }
+            if word.start < time - 0.05, word.end > time + 0.05 { return time }
+            if word.start >= time - 0.05 { first = min(first, max(word.start, time)) }
+        }
+        return first
+    }
+
     /// A turn's words, a stretch between pauses at a time, each stretch in the language that heard it more surely.
     /// One language for the whole turn turned the start of every reply in the other language into nonsense when
     /// the live voices hadn't yet told the two people apart ("Lauencleer è Elena" for "Loud and clear, Elena").
-    private static func mixed(_ heard: [String: [Word]], usual: String) -> [Word] {
+    private static func mixed(_ heard: [String: [Word]], usual: String, after previous: Word? = nil) -> [Word] {
         // Stretches end at a pause or where either language heard a sentence end: Apple's words run into each
         // other with no gap, even from one person to the next. A pause is a gap in every language's words at once.
         let all = heard.values.joined().sorted { $0.start < $1.start }
@@ -296,7 +316,8 @@ final class LiveCaptions {
             cluster = []
         }
         for cut in cuts.sorted(by: { $0.at < $1.at }) {
-            if let first = cluster.first, cut.at - first.at >= 0.6 { close() }
+            // Two sentence ends in one language are two cuts, however close ("store. Got it.").
+            if let first = cluster.first, cut.at - first.at >= 0.6 || (cut.language != nil && cluster.contains { $0.language == cut.language }) { close() }
             cluster.append(cut)
         }
         close()
@@ -317,7 +338,8 @@ final class LiveCaptions {
                 pick = words
             }
             // A word both languages heard either side of the cut ("now? now.") once.
-            if let last = out.last, let first = pick.first, plain(first) == plain(last), first.start - last.end < 1 { pick.removeFirst() }
+            // Also across turns: the other language can hear a turn's last word ending after the cut.
+            if let last = out.last ?? previous, let first = pick.first, plain(first) == plain(last), first.start - last.end < 1 { pick.removeFirst() }
             out += pick
             from = to
         }
@@ -358,18 +380,22 @@ final class LiveCaptions {
         guard let voiced else { return turns }
         let early = end > -.infinity
         // Runs of the same voice, silence counting as whoever spoke before it.
-        var runs: [(start: Int, voice: Int8, length: Int)] = []
+        var runs: [(start: Int, voice: Int8, length: Int, afterPause: Bool)] = []
+        var quiet = 0
         for (i, v) in voiced.voices.enumerated() {
             if v < 0 || runs.last?.voice == v {
                 if !runs.isEmpty { runs[runs.count - 1].length += 1 }
             } else {
-                runs.append((i, v, 1))
+                runs.append((i, v, 1, quiet >= 2))
             }
+            quiet = v < 0 ? quiet + 1 : 0
         }
-        // Under half a second is a blip (a laugh, a "yes"), not a turn.
-        var kept: [(start: Int, voice: Int8, length: Int)] = []
+        // Under half a second is a blip (a laugh, a "yes"), not a turn. Nor is under a second straight on from
+        // someone else, with no pause: while it doesn't know a voice yet the model flips it between two others
+        // every half second ("That's / great. / What about / retention", four blocks for one sentence).
+        var kept: [(start: Int, voice: Int8, length: Int, afterPause: Bool)] = []
         for run in runs {
-            if run.length < 6, var last = kept.popLast() {
+            if run.length < 6 || (run.length < 12 && !run.afterPause), var last = kept.popLast() {
                 last.length += run.length
                 kept.append(last)
             } else if let last = kept.last, last.voice == run.voice {
@@ -467,7 +493,21 @@ final class LiveCaptions {
     func dump(from: Double, to: Double) -> String {
         words.filter { $0.start >= from && $0.start < to }.sorted { ($0.language, $0.start) < ($1.language, $1.start) }
             .map { String(format: "%@ %6.2f-%6.2f %.2f %@", $0.language, $0.start, $0.end, $0.confidence, $0.text) }
-            .joined(separator: "\n")
+            .joined(separator: "\n") + "\n" + voiceRuns(from: from, to: to)
+    }
+
+    /// The live voices' raw runs in a span: start, slot, length (frames of 0.08 s).
+    func voiceRuns(from: Double, to: Double) -> String {
+        guard let t = voices?.frames(from: from) else { return "no voices" }
+        var runs: [String] = []
+        var i = 0
+        while i < t.voices.count, t.start + Double(i) * LiveVoices.frame < to {
+            var j = i
+            while j < t.voices.count, t.voices[j] == t.voices[i] { j += 1 }
+            runs.append(String(format: "%.2f:%d×%d", t.start + Double(i) * LiveVoices.frame, t.voices[i], j - i))
+            i = j
+        }
+        return "voices " + runs.joined(separator: " ")
     }
 
     func demo(_ blocks: [Block]) {
