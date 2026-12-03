@@ -2,6 +2,16 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 3 December 2026, calls without headphones, steadier live lines
+
+- **Calls without headphones.** The mic hears the speakers, so the other side's words used to come back as "You" (56 "You" lines on a test call, 5 of them really yours). Now each piece of the mic is compared with the call audio at the same moment, and the speakers' echo is made silent before it's transcribed: on the test call all of the echo went and 86% of your voice stayed. With headphones nothing is taken out. The two sides also line up in time now: the call ran 3.5 s ahead of the mic.
+- **Live lines in the right language.** A reply in the other language no longer comes out as nonsense ("Lauencleer è Elena" is "Loud and clear, Elena" again): each piece between pauses is shown in the language that heard it more surely.
+- **Live lines break up less.** A sentence is no longer split across two voices every half second while the live voices are still learning someone ("That's / great. / What about / retention" is one block again). Short sentences right after another ("Got it.") are no longer lost.
+- **One colour per person.** "Voice 2" purple stays purple as "Person 2" and then as "Elena", and the colour follows a rename. Before, it went grey while names were found, then changed.
+- **Follows the newest line.** While notes are taken, the meeting page scrolls with each new line like a chat. Scroll up to read and it stops; scroll back to the bottom and it follows again.
+- **No stutter.** The meeting page no longer hitches while notes are taken: the audio work moved off the main thread, Calendar is read once a minute, and the live lines are worked out at most five times a second.
+- **Tidier recap.** No more "(0:??)" or "(last line)" where a time wasn't found, and no "Open questions" heading with only "None identified." under it.
+
 ## 2 December 2026 (evening), choose your services
 
 - **Speech goes to** Groq, OpenAI, ElevenLabs, Deepgram or AssemblyAI, or only the Mac. **Text goes to** Groq, Claude, OpenAI, Gemini, OpenRouter or Mistral, or only the Mac: cleanup, commands, recaps, names and follow-ups. Settings → Speech on the Mac, Settings → Services on the iPhone (the old "iCloud and keys" page, now with the keys you can type).
