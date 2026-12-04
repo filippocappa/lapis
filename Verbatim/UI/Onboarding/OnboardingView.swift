@@ -18,6 +18,8 @@ struct OnboardingView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
     @State private var step: Step = .languages
+    // Held here, not in the step: Continue depends on it, and Permissions.microphone isn't observable.
+    @State private var mic = Permissions.microphone
 
     var body: some View {
         HStack(spacing: 0) {
@@ -26,7 +28,7 @@ struct OnboardingView: View {
                 Group {
                     switch step {
                     case .languages: LanguagesStep()
-                    case .permissions: PermissionsStep()
+                    case .permissions: PermissionsStep(mic: $mic)
                     case .engine: EngineStep()
                     case .tryIt: TryItStep()
                     }
@@ -63,7 +65,7 @@ struct OnboardingView: View {
     }
 
     private var permissionsDone: Bool {
-        controller.accessibilityTrusted && Permissions.microphone == .allowed
+        controller.accessibilityTrusted && mic == .allowed
     }
 
     private var sidebar: some View {
@@ -164,7 +166,7 @@ private struct LanguagesStep: View {
 
 private struct PermissionsStep: View {
     @Environment(DictationController.self) private var controller
-    @State private var mic = Permissions.microphone
+    @Binding var mic: Permissions.State
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -226,7 +228,7 @@ private struct TryItStep: View {
     var body: some View {
         VStack(alignment: .leading) {
             StepHeader(step: 4, title: "Try it here",
-                       text: "Click in the box, double-tap the right ⌘, say a sentence, then tap it once.")
+                       text: "Click in the box, double-tap \(Shortcut.dictate.key.phrase), say a sentence, then tap it once.")
             TextEditor(text: $text)
                 .font(.body)
                 .scrollContentBackground(.hidden)
@@ -236,9 +238,9 @@ private struct TryItStep: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
                 .focused($focused)
             HStack(spacing: 8) {
-                KeyCaps(keys: ["⌘", "⌘"])
+                KeyCaps(keys: Shortcut.dictate.caps)
                 Text("start").foregroundStyle(.secondary)
-                KeyCaps(keys: ["⌘"]).padding(.leading, 8)
+                KeyCaps(keys: [Shortcut.dictate.key.cap]).padding(.leading, 8)
                 Text("paste").foregroundStyle(.secondary)
                 KeyCaps(keys: ["esc"]).padding(.leading, 8)
                 Text("cancel").foregroundStyle(.secondary)

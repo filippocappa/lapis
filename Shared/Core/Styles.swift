@@ -272,7 +272,7 @@ enum ToneExamples {
 /// kept in UserDefaults as before, and copied through iCloud's key-value store.
 nonisolated enum SyncedStyle {
     /// The tones, and which services hear and write (the keys themselves sync through iCloud Keychain).
-    static let keys = ["appTones", "toneRules", "toneExamples", "speechEngine", "textService"]
+    static let keys = ["appTones", "toneRules", "toneExamples", "speechEngine", "textService", "recapService"]
     /// Posted when the other device changed one.
     static let changed = Notification.Name("SyncedStyleChanged")
 

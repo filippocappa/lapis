@@ -59,6 +59,8 @@ enum Demo {
             }
             print("zoom speaker log: \(rows.count) changes, \(votes) seconds with a name")
         }
+        // -people N: how many talked, as Improve's "N people" says.
+        if UserDefaults.standard.integer(forKey: "people") > 0 { notes.speakers = UserDefaults.standard.integer(forKey: "people") }
         // A real call has 25 s before the first piece for this to load; here it has none.
         if LocalModels.shared.state(.parakeet) == .ready { await LocalSpeech.shared.listen(for: notes.knownNames) }
         // -fakeCaptions "Ann|Bob|Ann…": who says each file, as Meet's captions would show it: their captions
@@ -96,7 +98,7 @@ enum Demo {
                 for s in review?.speakers ?? [] { print("  \(s.label) is \(s.name)") }
             }
             print("=== LINES")
-            for l in notes.lines { print("\(Int(l.at))\t\(l.label)\t\(l.text)") }
+            for l in notes.lines { print(String(format: "%.2f\t%.2f\t%@\t%@", l.at, l.end, l.label, l.text)) }
             try? FileManager.default.removeItem(at: notes.file)
             return
         }
@@ -386,19 +388,116 @@ enum Demo {
             }
             return
         }
+        // -testOpenRouter <model> -testFile <audio>: that file through OpenRouter's speech to text (MAI, Voxtral, Scribe…),
+        // with the OpenRouter key from Settings; prints the text and what it cost.
+        if let model = d.string(forKey: "testOpenRouter") {
+            Task {
+                guard let key = TextService.openrouter.key else { print("no key"); exit(1) }
+                guard let path = d.string(forKey: "testFile"), let samples = try? load(path) else { print("no -testFile"); exit(1) }
+                let up = Groq.upload(samples)
+                var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/audio/transcriptions")!)
+                req.httpMethod = "POST"
+                req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.timeoutInterval = 180
+                var body: [String: Any] = ["model": model,
+                                           "input_audio": ["data": up.data.base64EncodedString(),
+                                                           "format": (up.filename as NSString).pathExtension]]
+                if let language = d.string(forKey: "testLanguage") { body["language"] = language }
+                req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+                let started = Date()
+                do {
+                    let (data, resp) = try await URLSession.shared.data(for: req)
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    struct R: Decodable { struct U: Decodable { let cost: Double? }; let text: String?; let usage: U? }
+                    guard code == 200, let r = try? JSONDecoder().decode(R.self, from: data), let text = r.text else {
+                        print("failed \(code):", String(decoding: data.prefix(300), as: UTF8.self))
+                        exit(1)
+                    }
+                    print("\(model), \(String(format: "%.1f", Date().timeIntervalSince(started))) s, cost \(r.usage?.cost ?? -1)")
+                    print(text)
+                } catch { print("failed:", error.localizedDescription) }
+                exit(0)
+            }
+            return
+        }
+        // -testSetSynced key=value: sets one of the choices that sync through iCloud (speechEngine, textService) and
+        // sends it up, as picking it in Settings does.
+        if let pair = d.string(forKey: "testSetSynced") {
+            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2, SyncedStyle.keys.contains(kv[0]) else { print("not a synced key"); exit(1) }
+            UserDefaults.standard.set(kv[1], forKey: kv[0])
+            SyncedStyle.push(kv[0])
+            NSUbiquitousKeyValueStore.default.synchronize()
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                print(kv[0], "=", UserDefaults.standard.string(forKey: kv[0]) ?? "", "in iCloud:", NSUbiquitousKeyValueStore.default.string(forKey: kv[0]) ?? "nil")
+                exit(0)
+            }
+            return
+        }
+        // -testGroqModels YES: the models Groq offers this key, with their context window.
+        if d.bool(forKey: "testGroqModels") {
+            Task {
+                guard let key = Keychain.groqKey else { print("no key"); exit(1) }
+                var req = URLRequest(url: Groq.base.appendingPathComponent("models"))
+                req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+                struct R: Decodable { struct M: Decodable { let id: String; let owned_by: String?; let context_window: Int?; let created: Int? }; let data: [M] }
+                if let (data, _) = try? await URLSession.shared.data(for: req), let r = try? JSONDecoder().decode(R.self, from: data) {
+                    for m in r.data.sorted(by: { ($0.created ?? 0) > ($1.created ?? 0) }) {
+                        print(m.id, m.owned_by ?? "", m.context_window ?? 0,
+                              Date(timeIntervalSince1970: TimeInterval(m.created ?? 0)).formatted(date: .numeric, time: .omitted))
+                    }
+                } else { print("failed") }
+                exit(0)
+            }
+            return
+        }
+        // -testVision <image> [-visionService openrouter]: asks the service's main model what's in the picture, the way
+        // the assistant sends the screen.
+        if let path = d.string(forKey: "testVision") {
+            Task {
+                let service = TextService(rawValue: d.string(forKey: "visionService") ?? "") ?? TextService.chosen
+                guard let target = Chat.target(service, .main), let image = NSImage(contentsOfFile: path),
+                      let tiff = image.tiffRepresentation, let jpeg = NSBitmapImageRep(data: tiff)?.representation(using: .jpeg, properties: [:])
+                else { print("no key or no image"); exit(1) }
+                let started = Date()
+                do {
+                    let text = try await target.send([["role": "user", "content": "What's in this picture? One sentence."]],
+                                                     maxTokens: 400, timeout: 60, images: [jpeg], what: "test vision")
+                    print("\(target.model), \(String(format: "%.1f", Date().timeIntervalSince(started))) s:", text)
+                } catch { print("failed:", error.localizedDescription) }
+                exit(0)
+            }
+            return
+        }
+        // -testRouting YES: which service and model each job goes to, with the settings as they are.
+        if d.bool(forKey: "testRouting") {
+            let show = { (t: [Chat.Target]) in t.map { "\($0.service.rawValue):\($0.model)" }.joined(separator: " → ") }
+            print("cleanup:", show(Chat.chain(.fast)))
+            print("recaps:", show(Chat.chain(.main)))
+            print("claude path:", Chat.claude.map { $0.model } ?? "no")
+            exit(0)
+        }
         if let name = d.string(forKey: "testChat") {
             Task {
                 guard let service = TextService(rawValue: name), service != .local else { print("no such service"); exit(1) }
                 guard let key = ProcessInfo.processInfo.environment["VERBATIM_TEST_KEY"] ?? service.key else { print("no key"); exit(1) }
                 let fast = Chat.Target(service: service, key: key, model: service.model(.fast), size: .fast)
                 let main = Chat.Target(service: service, key: key, model: service.model(.main), size: .main)
-                let raw = "um so i pushed the branch e poi mandami il link della pr su slack no wait su teams"
+                // -testRaw "a|b": these instead of the one sentence; -onlyCleanup YES skips the names.
+                let raws = d.string(forKey: "testRaw")?.split(separator: "|").map(String.init)
+                    ?? ["um so i pushed the branch e poi mandami il link della pr su slack no wait su teams"]
                 var started = Date()
-                do {
-                    let c = try await fast.send(Groq.cleanupMessages(raw, style: .clean, vocabulary: [], appName: "Slack"),
-                                                maxTokens: raw.count + 600, timeout: 30, what: "test cleanup")
-                    print("cleanup (\(fast.model), \(String(format: "%.1f", Date().timeIntervalSince(started))) s):", c)
-                } catch { print("cleanup failed:", error.localizedDescription) }
+                for raw in raws {
+                    started = Date()
+                    do {
+                        let c = try await fast.send(Groq.cleanupMessages(raw, style: .clean, vocabulary: [], appName: "Slack"),
+                                                    maxTokens: raw.count + 600, timeout: 30, what: "test cleanup")
+                        print("cleanup (\(fast.model), \(String(format: "%.1f", Date().timeIntervalSince(started))) s):", c)
+                    } catch { print("cleanup failed:", error.localizedDescription) }
+                }
+                if d.bool(forKey: "onlyCleanup") { exit(0) }
                 let transcript = """
                 [0:01] Person 1: Ciao Luca, hai visto i numeri di Acme Corp?
                 [0:04] Person 2: Sì, li ho visti stamattina. Sara mi ha mandato il file di Aikme.
@@ -407,6 +506,16 @@ enum Demo {
                 let (prompt, schema) = Claude.reviewPrompt(transcript: transcript, title: "Numeri Acme", names: ["Acme Corp"],
                                                            labels: ["Person 1", "Person 2"], people: ["Luca Rossi"], inRoom: false, recorder: nil)
                 started = Date()
+                if service == .claude {
+                    // Claude's own way, as after a call.
+                    do {
+                        let r = try await Claude.review(transcript: transcript, title: "Numeri Acme", names: ["Acme Corp"],
+                                                        labels: ["Person 1", "Person 2"], people: ["Luca Rossi"], key: key, model: main.model)
+                        print("names via Claude.review (\(main.model), \(String(format: "%.1f", Date().timeIntervalSince(started))) s):",
+                              r.speakers.map { "\($0.label) = \($0.shown)" }, r.fixes.map { "\($0.heard) → \($0.correct)" })
+                    } catch { print("names failed:", error.localizedDescription) }
+                    exit(0)
+                }
                 do {
                     let text = try await main.send([["role": "user", "content": prompt]], maxTokens: 4000, timeout: 120, schema: schema, what: "test names")
                     let r = try Claude.decodeReview(text, labels: ["Person 1", "Person 2"])
@@ -673,6 +782,11 @@ enum Demo {
                 exit(0)
             }
             return
+        }
+        if d.bool(forKey: "testUpcoming") {
+            print(MeetingCalendar.explain())
+            print("\nshown on Meetings:", MeetingCalendar.upcoming(days: 7).map(\.title))
+            exit(0)
         }
         // -testBriefMe "cosa ho domani|brief me": how each is understood, and the brief it gets.
         if let phrases = d.string(forKey: "testBriefMe") {
@@ -1129,6 +1243,15 @@ enum Demo {
             window.orderFront(nil)
             // -shotWait 20: longer, for something that takes a while to show (an answer from Claude).
             try? await Task.sleep(for: .seconds(max(2.5, UserDefaults.standard.double(forKey: "shotWait"))))
+            // -shotScroll 600: that far down the page, for what's below the window.
+            if d.double(forKey: "shotScroll") > 0, let content = window.contentView {
+                func scrollViews(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(scrollViews) }
+                for sv in scrollViews(content) where sv.documentView != nil {
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: d.double(forKey: "shotScroll")))
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 guard let w = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {

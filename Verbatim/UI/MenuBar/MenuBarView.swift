@@ -235,6 +235,10 @@ private struct MeetingRow: View {
 /// "Ready" with a green dot, plus which engine is in use.
 struct EngineStatus: View {
     @Environment(DictationController.self) private var controller
+    // Read so it redraws when the service or its model changes in Settings.
+    @AppStorage(Prefs.Key.speechEngine) private var engine = "groq"
+    @AppStorage("speechModel") private var groqModel = ""
+    @AppStorage("speechModel.openrouter") private var openRouterModel = ""
 
     var body: some View {
         HStack(spacing: 6) {
@@ -260,7 +264,9 @@ struct EngineStatus: View {
         }
         if !controller.connectivity.isOnline || !hasKey { return "Ready, on this Mac" }
         if let service = controller.keyRejected { return "Ready, \(service) key rejected" }
-        return "Ready, \(SpeechService.cloud?.service.name ?? "Groq") cloud"
+        let _ = (engine, groqModel, openRouterModel)
+        guard let service = SpeechService.cloud?.service else { return "Ready" }
+        return "Ready, " + (service.modelName.map { "\($0) on \(service.name)" } ?? service.name)
     }
 }
 

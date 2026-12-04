@@ -112,15 +112,13 @@ final class DictationController {
 
     static let levelCount = 22
 
-    @ObservationIgnored private let hotkey = ModifierTapMonitor(.command)
-    @ObservationIgnored private let commandKey = ModifierTapMonitor(.option)
-    @ObservationIgnored private var lastOptionTap: TimeInterval = 0
-    @ObservationIgnored private let translateKey = ModifierTapMonitor(.shift)
-    @ObservationIgnored private var lastShiftTap: TimeInterval = 0
+    /// One per shortcut that isn't off, on the key Settings → Shortcuts gives it.
+    @ObservationIgnored private var monitors: [Shortcut: ModifierTapMonitor] = [:]
+    @ObservationIgnored private var monitoredKeys: [Shortcut: ShortcutKey]?
+    @ObservationIgnored private var lastTaps: [Shortcut: TimeInterval] = [:]
     @ObservationIgnored private var selection: Task<String?, Never>?
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored private let watcher = CorrectionWatcher()
-    @ObservationIgnored private var lastTap: TimeInterval = 0
     @ObservationIgnored private var field: FocusedField?
     @ObservationIgnored private var targetApp: NSRunningApplication?
     @ObservationIgnored private var job: Task<Void, Never>?
@@ -141,13 +139,7 @@ final class DictationController {
     // MARK: Lifecycle
 
     func start() {
-        hotkey.onTap = { [weak self] t in self?.handleTap(t) }
-        hotkey.onEscape = { [weak self] in self?.escape() }
-        hotkey.start()
-        commandKey.onTap = { [weak self] t in self?.handleOptionTap(t) }
-        commandKey.start()
-        translateKey.onTap = { [weak self] t in self?.handleShiftTap(t) }
-        translateKey.start()
+        applyShortcuts()
 
         recorder.onLevel = { [weak self] level in self?.push(level) }
 
@@ -162,6 +154,7 @@ final class DictationController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 AppleTranscriber.prepare(Dictate.offlineLanguage)
+                self.applyShortcuts()
             }
         }
     }
@@ -175,9 +168,7 @@ final class DictationController {
                 self.trustPoll?.invalidate()
                 self.trustPoll = nil
                 self.accessibilityTrusted = true
-                self.hotkey.start()
-                self.commandKey.start()
-                self.translateKey.start()
+                self.monitors.values.forEach { $0.start() }
             }
         }
     }
@@ -189,48 +180,44 @@ final class DictationController {
 
     // MARK: Hotkey
 
-    private func handleTap(_ t: TimeInterval) {
-        guard t >= 0 else { lastTap = 0; return }
-        if phase == .listening {
-            finish()
-            lastTap = 0
-            return
-        }
-        if lastTap > 0, t - lastTap < 0.4 {
-            lastTap = 0
-            begin()
-        } else {
-            lastTap = t
-        }
-    }
-
-    private func handleOptionTap(_ t: TimeInterval) {
-        guard t >= 0 else { lastOptionTap = 0; return }
-        if phase == .listening {
-            finish()
-            lastOptionTap = 0
-            return
-        }
-        if lastOptionTap > 0, t - lastOptionTap < 0.4 {
-            lastOptionTap = 0
-            begin(command: true)
-        } else {
-            lastOptionTap = t
+    /// Listens for the keys Settings → Shortcuts names, again whenever they change.
+    private func applyShortcuts() {
+        let keys = Dictionary(uniqueKeysWithValues: Shortcut.allCases.map { ($0, $0.key) })
+        guard keys != monitoredKeys else { return }
+        monitoredKeys = keys
+        monitors.values.forEach { $0.stop() }
+        monitors = [:]
+        lastTaps = [:]
+        var used: Set<ShortcutKey> = []
+        for s in Shortcut.allCases {
+            guard let key = keys[s], key != .off, used.insert(key).inserted else { continue }
+            let m = ModifierTapMonitor(key)
+            m.onTap = { [weak self] t in self?.handleTap(s, t) }
+            // Esc is heard by one of them; the others would only say it again.
+            if monitors.isEmpty { m.onEscape = { [weak self] in self?.escape() } }
+            m.start()
+            monitors[s] = m
         }
     }
 
-    private func handleShiftTap(_ t: TimeInterval) {
-        guard t >= 0 else { lastShiftTap = 0; return }
+    /// A tap of a shortcut's key: twice quickly starts it, once more while listening stops. -1 is a key used
+    /// for something else, which breaks a double tap in the making.
+    private func handleTap(_ s: Shortcut, _ t: TimeInterval) {
+        guard t >= 0 else { lastTaps[s] = 0; return }
         if phase == .listening {
             finish()
-            lastShiftTap = 0
+            lastTaps[s] = 0
             return
         }
-        if lastShiftTap > 0, t - lastShiftTap < 0.4 {
-            lastShiftTap = 0
-            begin(translate: true)
+        if let last = lastTaps[s], last > 0, t - last < 0.4 {
+            lastTaps[s] = 0
+            switch s {
+            case .dictate: begin()
+            case .command: begin(command: true)
+            case .translate: begin(translate: true)
+            }
         } else {
-            lastShiftTap = t
+            lastTaps[s] = t
         }
     }
 
@@ -262,7 +249,7 @@ final class DictationController {
         case .authorized: break
         case .notDetermined:
             Task {
-                if await AVCaptureDevice.requestAccess(for: .audio) { begin(command: isCommand) } else { show(.notice(.micDenied)) }
+                if await AVCaptureDevice.requestAccess(for: .audio) { begin(command: isCommand, translate: translate) } else { show(.notice(.micDenied)) }
             }
             return
         default:
@@ -378,7 +365,8 @@ final class DictationController {
         // The pause must be in the last 4 s and leave a little room before "now", in case it's a word starting.
         guard let at = Clip.pause(in: Array(pending.dropLast(rate / 5)), lookback: rate * 4) else { return }
         let part = Array(pending[..<at])
-        guard Clip.speechSeconds(part) >= 0.5 else { parts.append((start + at, nil)); return }
+        let partSpeech = Clip.speechSeconds(part)
+        guard partSpeech >= 0.5 else { parts.append((start + at, nil)); return }
         let words = Vocabulary.promptWords(Vocabulary.all())
         let task = Task<Groq.Transcript?, Never> { [weak self] in
             guard let self else { return nil }
@@ -387,7 +375,7 @@ final class DictationController {
                 if !Task.isCancelled { self.log.error("early part failed: \(error.localizedDescription, privacy: .public)") }
                 t = nil
             }
-            return t.flatMap { Cleanup.isHallucination($0.text) ? Groq.Transcript(text: "", language: $0.language) : $0 }
+            return t.flatMap { Cleanup.isHallucination($0.text, speech: partSpeech) ? Groq.Transcript(text: "", language: $0.language) : $0 }
         }
         parts.append((start + at, task))
         log.info("sent part ending at \(Double(start + at) / Double(rate), format: .fixed(precision: 1)) s")
@@ -477,8 +465,9 @@ final class DictationController {
             }
         } else {
             job = Task { [weak self] in
-                await self?.process(samples: audio, seconds: seconds, stoppedAt: stoppedAt, field: field, app: app, sent: sent)
-                if !Task.isCancelled { TakeSpool.discard() }
+                // The take stays on disk unless it was pasted or copied: a failed transcription can be recovered.
+                if await self?.process(samples: audio, seconds: seconds, stoppedAt: stoppedAt, field: field, app: app,
+                                       sent: sent) == true { TakeSpool.discard() }
             }
         }
     }
@@ -509,17 +498,23 @@ final class DictationController {
     private func recoverLeftover() {
         guard let (samples, date) = TakeSpool.leftover() else { return }
         let seconds = Double(samples.count) / Clip.sampleRate
-        guard seconds >= 0.3, Clip.speechSeconds(samples) >= 0.15 else { return }
+        // Nothing said, or tried for two days without luck: there's nothing worth keeping.
+        guard seconds >= 0.3, Clip.speechSeconds(samples) >= 0.15, date > .now.addingTimeInterval(-2 * 86_400) else {
+            TakeSpool.discardRecovered()
+            return
+        }
         log.info("recovering an unfinished dictation of \(seconds, format: .fixed(precision: 1)) s")
         Task { [weak self] in
             // Give the connection and the models a moment to come up after launch.
             try? await Task.sleep(for: .seconds(2))
-            guard let self, !self.phase.isBusy else { return }
+            // If you're already dictating, wait your turn: the take stays on disk until it's in History.
+            while let self, self.phase.isBusy { try? await Task.sleep(for: .seconds(2)) }
+            guard let self else { return }
             self.writingNote = "your last dictation"
             self.phase = .writing
             self.job = Task { [weak self] in
-                await self?.process(samples: Clip.boost(samples), seconds: seconds, stoppedAt: .now, field: nil, app: nil,
-                                    recovered: date)
+                if await self?.process(samples: Clip.boost(samples), seconds: seconds, stoppedAt: .now, field: nil, app: nil,
+                                       recovered: date) == true { TakeSpool.discardRecovered() }
             }
         }
     }
@@ -536,18 +531,21 @@ final class DictationController {
 
     // MARK: Pipeline
 
+    /// True once the text has been pasted or copied (and is in History), so the take on disk can go.
+    @discardableResult
     private func process(samples: [Float], seconds: Double, stoppedAt: ContinuousClock.Instant,
                          field: FocusedField?, app: NSRunningApplication?,
                          sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = [],
-                         recovered: Date? = nil) async {
+                         recovered: Date? = nil) async -> Bool {
         let entries = Vocabulary.all()
         let translating = command == .translate
         defer { if translating, !phase.isBusy { command = nil } }
-        guard let (transcript, engine) = await transcribe(samples, entries, sent: sent) else { return }
+        guard let (transcript, engine) = await transcribe(samples, entries, sent: sent) else { return false }
         let sttMs = stoppedAt.duration(to: .now).ms
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
 
-        guard !Cleanup.isHallucination(transcript.text) else { show(.notice(.nothingHeard)); return }
+        // Nothing heard is an answer too: there's nothing on disk worth trying again.
+        guard !Cleanup.isHallucination(transcript.text, speech: Clip.speechSeconds(samples)) else { show(.notice(.nothingHeard)); return true }
         let translate: ((String) async throws -> (text: String, language: String))? = translating ? { text in
             let target = Groq.italianShare(text) >= 0.5 ? "English" : "Italian"
             return (try await Commands.translate(text, to: target), target)
@@ -560,21 +558,24 @@ final class DictationController {
                                               appName: app?.localizedName, entries: entries,
                                               online: connectivity.isOnline, translate: translate)
         } catch is Dictate.EmptyTranslation {
-            show(.notice(.failed("Got nothing back, try again"))); return
+            // A cancelled job must not touch the pill: a new dictation may be listening by now.
+            if !Task.isCancelled { show(.notice(.failed("Got nothing back, try again"))) }
+            return false
         } catch {
             if !Task.isCancelled { show(.notice(.failed("Couldn't translate: \(error.localizedDescription)"))) }
-            return
+            return false
         }
         let send = written.send
         let translatedTo = written.translatedTo
         // "…see you tomorrow, send" with nothing before it: just press Return.
         if send, written.text.isEmpty {
+            guard !Task.isCancelled else { return false }
             if field != nil { Paster.pressReturn() }
             show(.done(symbol: "return", title: "Sent", detail: nil))
-            return
+            return true
         }
         var text = written.text
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
 
         if let c = field?.characterBeforeCursor, !c.isWhitespace, !"([{\"'“‘/`".contains(c),
            let first = text.first, !",.;:!?\n".contains(first) {
@@ -586,7 +587,7 @@ final class DictationController {
             Paster.paste(text, keep: Prefs.keepOnClipboard)
             if send {
                 // After the paste has landed, or some apps send the message before the text is in.
-                Task { try? await Task.sleep(for: .milliseconds(150)); Paster.pressReturn() }
+                Task { try? await Task.sleep(for: .milliseconds(150)); if !Task.isCancelled { Paster.pressReturn() } }
             }
         }
         let latency = stoppedAt.duration(to: .now).ms
@@ -613,6 +614,7 @@ final class DictationController {
         if Prefs.learnFromCorrections, let field, !field.isSecure {
             watcher.watch(pasted: pasted, in: field)
         }
+        return true
     }
 
     /// Speech to text: Groq when there's a key and a connection, the Mac otherwise. With a speech model
@@ -727,7 +729,7 @@ final class DictationController {
         let screen = selection == nil ? Task { await ScreenContext.capture(app: app, field: field) } : nil
         let entries = Vocabulary.all()
         guard let (transcript, _) = await transcribe(samples, entries), !Task.isCancelled else { return }
-        guard !Cleanup.isHallucination(transcript.text) else { show(.notice(.nothingHeard)); return }
+        guard !Cleanup.isHallucination(transcript.text, speech: Clip.speechSeconds(samples)) else { show(.notice(.nothingHeard)); return }
         let said = Vocabulary.applyReplacements(transcript.text, entries)
         log.info("command: \(said, privacy: .private)")
 

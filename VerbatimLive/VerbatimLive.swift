@@ -59,8 +59,8 @@ private struct Clock: View {
     let context: ActivityViewContext<RecordingAttributes>
 
     var body: some View {
-        if context.state.writing != nil {
-            Image(systemName: "ellipsis")
+        if context.state.writing != nil || context.isStale {
+            Image(systemName: context.isStale ? "stop.circle" : "ellipsis")
         } else {
             Text(timerInterval: context.attributes.started...Date.distantFuture, countsDown: false)
                 .monospacedDigit()
@@ -93,6 +93,12 @@ private struct Bottom: View {
     var body: some View {
         if let step = context.state.writing {
             Label(step, systemImage: "doc.text")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else if context.isStale {
+            // The app stopped saying it's listening: it was ended.
+            Label("Stopped", systemImage: "stop.circle")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -2,7 +2,7 @@ import Foundation
 
 /// The dictation being recorded, written to disk once a second while you talk, so a crash or a force quit
 /// loses at most the last second: on the next launch it's transcribed and put on the clipboard and in History.
-/// Raw 16 kHz mono Float32, deleted as soon as the take is pasted or cancelled.
+/// Raw 16 kHz mono Float32, deleted once the take is pasted or cancelled.
 enum TakeSpool {
     static let url = URL.applicationSupportDirectory
         .appending(path: AppInfo.bundleID, directoryHint: .isDirectory)
@@ -40,13 +40,30 @@ enum TakeSpool {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// What a take that never finished left behind, if anything; the file is removed either way.
+    /// Where a take waits while it's being recovered, so a new dictation can't overwrite it.
+    private static let recoveredURL = url.deletingLastPathComponent().appending(path: "Recovering dictation.f32")
+
+    /// What a take that never finished left behind, if anything. It's kept (moved aside) until
+    /// `discardRecovered()`, so a crash while recovering doesn't lose it either.
     /// The date is when it was last written to.
     static func leftover() -> (samples: [Float], date: Date)? {
-        defer { try? FileManager.default.removeItem(at: url) }
-        guard let data = try? Data(contentsOf: url), data.count >= MemoryLayout<Float>.size else { return nil }
-        let date = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .now
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) {
+            // A newer unfinished take wins over an older one still waiting.
+            try? fm.removeItem(at: recoveredURL)
+            try? fm.moveItem(at: url, to: recoveredURL)
+        }
+        guard let data = try? Data(contentsOf: recoveredURL), data.count >= MemoryLayout<Float>.size else {
+            try? fm.removeItem(at: recoveredURL)
+            return nil
+        }
+        let date = (try? fm.attributesOfItem(atPath: recoveredURL.path)[.modificationDate] as? Date) ?? .now
         let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         return (samples, date)
+    }
+
+    /// The recovered take is saved in History.
+    static func discardRecovered() {
+        try? FileManager.default.removeItem(at: recoveredURL)
     }
 }

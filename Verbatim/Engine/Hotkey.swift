@@ -1,21 +1,23 @@
 import AppKit
 
-/// Detects a "clean" tap of the right-hand copy of one modifier key (right ⌘ for dictation, right ⌥ for
-/// commands, right ⇧ for translating): pressed and released quickly with no other key, click or modifier in between.
-/// The left keys are left alone, so normal shortcuts like ⌘C never count.
+/// Detects a "clean" tap of one key (the right ⌘ for dictation, the right ⌥ for commands, the right ⇧ for
+/// translating, unless Settings → Shortcuts says otherwise): pressed and released quickly with no other key, click
+/// or modifier in between. For ⌘ ⌥ ⇧ ⌃ only the right-hand copy counts, so normal shortcuts like ⌘C never do.
 /// The controller decides what a tap means (double tap to start, single tap to stop).
 @MainActor
 final class ModifierTapMonitor {
     let modifier: NSEvent.ModifierFlags
-    /// The device bits macOS sets for each side (NX_DEVICER/LCMDKEYMASK, NX_DEVICER/LALTKEYMASK, NX_DEVICER/LSHIFTKEYMASK).
+    /// The device bits macOS sets for each side (NX_DEVICER/LCMDKEYMASK, …ALTKEYMASK, …SHIFTKEYMASK, …CTLKEYMASK).
+    /// fn has one key, and its flag is both.
     private let right: UInt
     private let left: UInt
-    init(_ modifier: NSEvent.ModifierFlags) {
-        self.modifier = modifier
-        switch modifier {
-        case .option: (right, left) = (0x40, 0x20)
-        case .shift: (right, left) = (0x04, 0x02)
-        default: (right, left) = (0x10, 0x08)
+    init(_ key: ShortcutKey) {
+        switch key {
+        case .rightOption: (modifier, right, left) = (.option, 0x40, 0x20)
+        case .rightShift: (modifier, right, left) = (.shift, 0x04, 0x02)
+        case .rightControl: (modifier, right, left) = (.control, 0x2000, 0x01)
+        case .fn: (modifier, right, left) = (.function, NSEvent.ModifierFlags.function.rawValue, 0)
+        default: (modifier, right, left) = (.command, 0x10, 0x08)
         }
     }
 
@@ -50,7 +52,7 @@ final class ModifierTapMonitor {
         let cmd = raw & right != 0
         // The left copy of the same key counts as "another key", like Shift would.
         let others = !mods.intersection([.shift, .option, .control, .command]).subtracting(modifier).isEmpty
-            || raw & left != 0
+            || (left != 0 && raw & left != 0)
 
         if cmd, downAt == nil {
             downAt = e.timestamp

@@ -60,6 +60,8 @@ final class PhoneMeeting {
     @ObservationIgnored private var chunker: Task<Void, Never>?
     @ObservationIgnored private var meter: Task<Void, Never>?
     @ObservationIgnored private var activity: Activity<RecordingAttributes>?
+    /// What the Live Activity shows now, to say it again with a later stale date.
+    @ObservationIgnored private var lastState = RecordingAttributes.ContentState()
     @ObservationIgnored private let log = Logger(subsystem: AppInfo.bundleID, category: "meetings")
 
     private init() {}
@@ -131,9 +133,15 @@ final class PhoneMeeting {
             }
         }
         meter = Task { [weak self] in
+            var tick = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, self.isRecording, let r = self.recorder else { return }
+                tick += 1
+                // Still here: the keyboard stops believing "busy" if this stops (the app was ended), and the
+                // Lock Screen card goes stale instead of saying "Listening" for ever.
+                if tick % 40 == 0 { KeyLink.refreshBusy() }
+                if tick % 240 == 0 { self.updateActivity(self.lastState) }
                 if self.paused == r.listening {
                     self.paused = !r.listening
                     self.updateActivity(.init(paused: self.paused))
@@ -252,10 +260,14 @@ final class PhoneMeeting {
 
     // MARK: Live Activity
 
+    /// Two minutes ahead; the meter pushes it on every minute while recording.
+    private static var staleDate: Date { Date().addingTimeInterval(120) }
+
     private func showActivity(title: String, started: Date) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         activity = try? Activity.request(attributes: RecordingAttributes(title: title, started: started),
-                                         content: .init(state: .init(), staleDate: nil))
+                                         content: .init(state: .init(), staleDate: Self.staleDate))
+        lastState = .init()
     }
 
     /// The newest thing said, on the Lock Screen and in the Dynamic Island, at most every few seconds.
@@ -269,7 +281,10 @@ final class PhoneMeeting {
         // Activity isn't Sendable, but its methods are safe from any thread.
         guard let activity else { return }
         nonisolated(unsafe) let a = activity
-        Task { await a.update(.init(state: state, staleDate: nil)) }
+        lastState = state
+        // While writing the notes the app is busy and awake, and it may take a while: no stale date then.
+        let stale = state.writing == nil ? Self.staleDate : nil
+        Task { await a.update(.init(state: state, staleDate: stale)) }
     }
 
     private func endActivity() {

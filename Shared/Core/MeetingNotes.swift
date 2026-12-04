@@ -167,7 +167,7 @@ final class MeetingNotes {
     /// The `service` of a meeting in a room, heard only through the mic.
     static let inPersonService = "in-person"
     /// How long the recording is; for a call it's worked out from when the notes were last written.
-    private let length: Double?
+    private(set) var length: Double?
     /// Where the meeting is, from the Calendar event ("Via Roma 1, Torino", "Room 4").
     private(set) var location: String?
     /// What you typed during the meeting. Kept under the recap as "Your notes", and the recap is built on it:
@@ -177,7 +177,8 @@ final class MeetingNotes {
     }
 
     init(title: String, bundleID: String, service: String?, started: Date, people: [String] = [], length: Double? = nil,
-         location: String? = nil) {
+         location: String? = nil, replacing: URL? = nil, hold: Bool = false) {
+        held = hold
         self.title = title
         self.length = length
         self.location = location
@@ -192,8 +193,17 @@ final class MeetingNotes {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stamp = started.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits)",
                                                 timeZone: .current, calendar: .current))
-        let safe = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        file = folder.appendingPathComponent("\(stamp) \(safe).md")
+        // A long title would make the name too long for the file system. Another note with the same name (same
+        // title in the same minute) isn't overwritten: this one gets " 2", " 3"… `replacing` is the note this one
+        // is the new version of (Improve), which keeps its name.
+        let safe = String(title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").prefix(100))
+        var path = folder.appendingPathComponent("\(stamp) \(safe).md")
+        var n = 2
+        while FileManager.default.fileExists(atPath: path.path), path.standardizedFileURL != replacing?.standardizedFileURL {
+            path = folder.appendingPathComponent("\(stamp) \(safe) \(n).md")
+            n += 1
+        }
+        file = path
         write(recap: nil)
         if LocalModels.shared.state(.parakeet) == .ready {
             Task { [names] in await LocalSpeech.shared.listen(for: names) }
@@ -315,9 +325,9 @@ final class MeetingNotes {
             let lang = language.map { $0 == "it" ? "it-IT" : "en-US" } ?? (Prefs.language == "auto" ? Prefs.offlineLanguage : Prefs.language)
             text = try? await AppleTranscriber.transcribe(samples: audio, languageCode: lang, vocabulary: [])
         }
-        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, !Cleanup.isHallucination(t) else { return }
+        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, !Cleanup.isHallucination(t, speech: speech) else { return }
         let length = Double(samples.count) / Clip.sampleRate
-        let timed = segments.filter { !$0.text.isEmpty && !Cleanup.isHallucination($0.text) }
+        let timed = segments.filter { !$0.text.isEmpty && !Cleanup.isHallucination($0.text, speech: speech) }
         if timed.isEmpty {
             lines.append(Line(at: at, end: at + length, them: them, text: t))
         } else {
@@ -451,6 +461,47 @@ final class MeetingNotes {
                 }
             }
         }
+        // Every sentence of a second or more, sorted by its own print into as many voices as the turns have:
+        // it tells apart someone who only answers in short bits from a voice like theirs, which the turns
+        // can't (see Spectral). Shorter sentences are too short to print well and keep the checks below.
+        let voices = Set(turns.map(\.speaker)).count
+        var long = lines.indices.filter { lines[$0].them && lines[$0].end - lines[$0].at >= 1 }
+        #if DEBUG
+        // -noSentencePrints YES: only the turns, as before Dec 2026, to compare.
+        if UserDefaults.standard.bool(forKey: "noSentencePrints") { long = [] }
+        #endif
+        if voices > 1, long.count >= 2 * voices + 2,
+           let found = await Voices.shared.prints(of: long.map { lines[$0].at..<lines[$0].end }, in: file),
+           let group = Spectral.groups(found, count: voices) {
+            // Each group keeps the name of the turns' voice most of its time went to, one to one.
+            var time: [Int: [String: Double]] = [:]
+            for (n, i) in long.enumerated() {
+                if let v = who[i] { time[group[n], default: [:]][v, default: 0] += lines[i].end - lines[i].at }
+            }
+            var id: [Int: String] = [:]
+            let pairs = time.flatMap { g, byVoice in byVoice.map { (group: g, voice: $0.key, seconds: $0.value) } }
+            for p in pairs.sorted(by: { $0.seconds > $1.seconds }) where id[p.group] == nil && !id.values.contains(p.voice) {
+                id[p.group] = p.voice
+            }
+            for g in Set(group) where id[g] == nil {
+                id[g] = (1...).lazy.map { "S\($0)" }.first { name in !id.values.contains(name) && prints[name] == nil }!
+            }
+            var changed = 0
+            for (n, i) in long.enumerated() {
+                if who[i] != id[group[n]] { changed += 1 }
+                who[i] = id[group[n]]
+            }
+            // The voice's print is now the middle of its sentences' prints: closer to it than the turns' one.
+            for (g, name) in id {
+                let mine = zip(group, found).filter { $0.0 == g }.map { Spectral.unit($0.1) }
+                guard let first = mine.first else { continue }
+                prints[name] = mine.dropFirst().reduce(first) { zip($0, $1).map(+) }
+            }
+            let sorted = Set(long)
+            missed.removeAll { sorted.contains($0) }
+            unsure.removeAll { sorted.contains($0) }
+            log.notice("\(long.count) sentences sorted into \(voices) voices by their own print: \(changed) changed voice")
+        }
         // The sentences the turns missed sound like someone: that voice, rather than the one nearest in time.
         // Missed sentences right after one another are one stretch, a longer bit of voice to go on.
         var groups: [[Int]] = []
@@ -561,16 +612,19 @@ final class MeetingNotes {
     /// presses Record, not when the call does).
     func shift(by seconds: Double) {
         guard seconds != 0 else { return }
+        // Everything else on the line (its colour included) stays.
         lines = lines.map { Line(at: $0.at + seconds, end: $0.end + seconds, them: $0.them, text: $0.text,
-                                 speaker: $0.speaker, voice: $0.voice) }
+                                 speaker: $0.speaker, voice: $0.voice, live: $0.live, slot: $0.slot) }
         write(recap: nil)
     }
 
     /// A transcript read back from a note, to put names on it and write its recap again.
-    func load(_ old: [(at: Double, speaker: String, text: String)]) {
+    /// `colors`: each person's colour in the old note, kept so nobody changes colour.
+    func load(_ old: [(at: Double, speaker: String, text: String)], colors: [String: Int] = [:]) {
         lines = old.enumerated().map { i, l in
-            Line(at: l.at, end: i + 1 < old.count ? old[i + 1].at : l.at + 10, them: l.speaker != "You", text: l.text,
-                 speaker: l.speaker == "You" || l.speaker == "Them" ? nil : l.speaker, voice: nil)
+            let named = l.speaker == "You" || l.speaker == "Them" ? nil : l.speaker
+            return Line(at: l.at, end: i + 1 < old.count ? old[i + 1].at : l.at + 10, them: l.speaker != "You", text: l.text,
+                        speaker: named, voice: nil, slot: named.flatMap { colors[$0] })
         }
         write(recap: nil)
     }
@@ -624,6 +678,7 @@ final class MeetingNotes {
     /// Writes the recap on top of the transcript, with the chosen service, then Groq, then your own model, then
     /// Apple Intelligence on this device.
     func finish() async -> Bool {
+        held = false
         let transcript = plainTranscript()
         guard !transcript.isEmpty else { write(recap: "_Nothing was said, or the call couldn't be heard._"); return false }
         // A few words aren't a meeting; a recap of them reads like nonsense.
@@ -674,7 +729,7 @@ final class MeetingNotes {
 
     /// Claude reads the whole transcript, fixes misheard names and says who "Person 1", "Person 2"… are:
     /// sure when the transcript makes it clear, a guess ("Luca?", to confirm) from a clue like "come ha detto
-    /// Luca". Before the recap is written. Without a Claude key, the chosen service's main model does it the same
+    /// Luca". Before the recap is written. The chosen service's main model does it (Claude its own way), the same
     /// way (or Groq's). With "On this device" for text, or if it fails, the transcript stays as it was.
     @discardableResult
     func review() async -> Claude.Review? {
@@ -693,7 +748,7 @@ final class MeetingNotes {
             let review: Claude.Review
             if let claude = Chat.claude {
                 review = try await Claude.review(transcript: transcript, title: title, names: knownNames, labels: labels,
-                                                 people: people, inRoom: inRoom, recorder: recorder, key: claude.key)
+                                                 people: people, inRoom: inRoom, recorder: recorder, key: claude.key, model: claude.model)
             } else if let target = Chat.chain(.main).first(where: { $0.service != .local }) {
                 let (prompt, schema) = Claude.reviewPrompt(transcript: transcript, title: title, names: knownNames,
                                                            labels: labels, people: people, inRoom: inRoom, recorder: recorder)
@@ -869,6 +924,15 @@ final class MeetingNotes {
     private var recapText: String?
     /// Thrown away: nothing more is written, even by a piece still being transcribed.
     private var discarded = false
+    /// Nothing is written until `finish`: an Improve that's cancelled or fails leaves the old note as it was.
+    private var held = false
+
+    /// The call is over: its length is fixed in the header, so editing the note later doesn't stretch it.
+    func end() {
+        guard length == nil else { return }
+        length = Date().timeIntervalSince(started)
+        write(recap: nil)
+    }
 
     /// Throws the note away, file and all. Pieces still in flight won't bring it back.
     func discard() {
@@ -886,7 +950,7 @@ final class MeetingNotes {
     }
 
     private func write(recap: String?) {
-        guard !discarded else { return }
+        guard !discarded, !held else { return }
         if let recap { recapText = recap }
         let when = started.formatted(date: .complete, time: .shortened)
         let colors = MeetingFile.encode(colors: slots).map { " colors=\($0)" } ?? ""

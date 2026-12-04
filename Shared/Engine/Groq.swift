@@ -32,7 +32,11 @@ nonisolated enum Groq {
     static let base = URL(string: "https://api.groq.com/openai/v1")!
     static let speechModel = "whisper-large-v3-turbo"
     /// The Whisper model asked for: a hidden `speechModel` default can swap it.
-    static var speechModelInUse: String { UserDefaults.standard.string(forKey: "speechModel") ?? speechModel }
+    /// The one picked in Settings; empty (Settings' "turbo") or never set is the default.
+    static var speechModelInUse: String {
+        let m = (UserDefaults.standard.string(forKey: "speechModel") ?? "").trimmingCharacters(in: .whitespaces)
+        return m.isEmpty ? speechModel : m
+    }
 
     /// One shared session so the TLS connection stays warm between dictations.
     static var session: URLSession { current.withLock { $0 } }
@@ -426,18 +430,25 @@ nonisolated enum Cleanup {
 
     static let polishedRule = "- Also make it read well: fix grammar, split run-on sentences and tighten repetition, while keeping the speaker's voice and every point they made."
 
-    /// Whisper invents these on silence or near-silence, especially in Italian.
-    static let hallucinations: [String] = [
-        "thank you.", "thanks for watching!", "thank you for watching.", "you", "bye.",
+    /// Whisper invents these on silence or near-silence, especially in Italian. Subtitle credits are never speech.
+    static let creditHallucinations: [String] = [
+        "thanks for watching!", "thank you for watching.", "grazie per la visione.",
         "sottotitoli creati dalla comunità amara.org", "sottotitoli a cura di qtss",
-        "grazie a tutti.", "grazie per la visione.", "grazie.", "ciao a tutti.",
         "sottotitoli e revisione a cura di qtss",
     ]
+    /// Ordinary phrases that are also what people really say: only a hallucination when there was barely any speech.
+    static let shortHallucinations: [String] = [
+        "thank you.", "you", "bye.", "grazie a tutti.", "grazie.", "ciao a tutti.",
+    ]
 
-    static func isHallucination(_ text: String) -> Bool {
+    /// `speech` is Clip.speechSeconds of the audio the text came from. Left out, the short phrases count as
+    /// hallucinations (the old behaviour); a real "Grazie." has a little more than a click's worth of voice.
+    static func isHallucination(_ text: String, speech: Double = 0) -> Bool {
         let t = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         if t.isEmpty { return true }
-        return hallucinations.contains { $0.trimmingCharacters(in: .punctuationCharacters) == t } || t.contains("amara.org") || t.contains("qtss")
+        func matches(_ list: [String]) -> Bool { list.contains { $0.trimmingCharacters(in: .punctuationCharacters) == t } }
+        if matches(creditHallucinations) || t.contains("amara.org") || t.contains("qtss") || t.hasPrefix("sottotitoli") { return true }
+        return speech < 0.4 && matches(shortHallucinations)
     }
 
     /// Strips wrappers some models add, and rejects outputs that clearly aren't a cleanup

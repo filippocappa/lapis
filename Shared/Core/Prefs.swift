@@ -26,7 +26,9 @@ enum Prefs {
         static let meetingOffer = "meetingOffer"        // offer to take notes when a call starts
         static let pillPlace = "pillPlace"              // "pill" (bottom, calls at the top) or "notch"
         static let speechEngine = "speechEngine"        // a SpeechService: "groq", "openai"… (local model as backup) or "local" (never sends audio)
-        static let textService = "textService"          // a TextService: who cleans up text and writes recaps
+        static let migratedTextService = "migratedTextService" // the one-time "Only this Mac" move below has been looked at
+        static let textService = "textService"          // a TextService: who cleans up text and does commands (and recaps, unless:)
+        static let recapService = "recapService"        // a TextService for recaps, names, follow-ups, Ask and ⌥⌥; empty is the same as textService
         static let localModel = "localModel"            // LocalModel raw value
         static let meetingCalendar = "meetingCalendar"
         static let keepRecording = "keepRecording"      // keep the call's audio next to the notes, to play from a line
@@ -53,8 +55,12 @@ enum Prefs {
     static func registerDefaults() {
         // Before Dec 2026 "Only this Mac" kept the text here too: keep it that way for whoever chose it then.
         // Before registering, so an unset choice reads as nil.
-        if d.object(forKey: Key.textService) == nil, d.string(forKey: Key.speechEngine) == "local" {
-            d.set("local", forKey: Key.textService)
+        // Once only: the default is never written, so an unset choice would otherwise match on every launch.
+        if !d.bool(forKey: Key.migratedTextService) {
+            if d.object(forKey: Key.textService) == nil, d.string(forKey: Key.speechEngine) == "local" {
+                d.set("local", forKey: Key.textService)
+            }
+            d.set(true, forKey: Key.migratedTextService)
         }
         let preferredItalian = Locale.preferredLanguages.first?.hasPrefix("it") == true
         UserDefaults.standard.register(defaults: [

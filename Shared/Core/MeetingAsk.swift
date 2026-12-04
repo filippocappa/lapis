@@ -49,7 +49,7 @@ enum MeetingAsk {
             throw Failure(errorDescription: "Asking sends your meetings to a service, so it's off while text stays on this device.")
         }
         guard let target = Chat.claude ?? Chat.chosen(.main).flatMap({ $0.service.readsLong ? $0 : nil }) else {
-            throw Failure(errorDescription: "Asking needs a Claude key, or a service that reads long texts (OpenAI, Gemini, OpenRouter, Mistral). Add one in Settings.")
+            throw Failure(errorDescription: "Asking needs a service that reads long texts: Claude, OpenAI, Gemini, OpenRouter or Mistral, in Settings → Services.")
         }
         guard !meetings.isEmpty else { throw Failure(errorDescription: "There are no meetings yet.") }
 

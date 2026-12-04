@@ -158,13 +158,29 @@ enum MacModel {
         }
     }
 
-    /// Splits at line ends into pieces of at most `size` characters.
+    /// Splits at line ends into pieces of at most `size` characters. A single line longer than that
+    /// (a transcript with no line breaks) is cut at word boundaries, or anywhere if it has no spaces,
+    /// so halving always makes progress.
     private static func parts(_ text: String, size: Int) -> [String] {
         var out: [String] = []
         var current = ""
+        func add(_ piece: String) {
+            if !current.isEmpty, current.count + piece.count > size { out.append(current); current = "" }
+            current += piece + "\n"
+        }
         for line in text.split(separator: "\n") {
-            if !current.isEmpty, current.count + line.count > size { out.append(current); current = "" }
-            current += line + "\n"
+            guard line.count > size else { add(String(line)); continue }
+            var chunk = ""
+            for word in line.split(separator: " ", omittingEmptySubsequences: true) {
+                var word = Substring(word)
+                while word.count > size {
+                    if !chunk.isEmpty { add(chunk); chunk = "" }
+                    add(String(word.prefix(size))); word = word.dropFirst(size)
+                }
+                if !chunk.isEmpty, chunk.count + word.count + 1 > size { add(chunk); chunk = "" }
+                chunk += (chunk.isEmpty ? "" : " ") + word
+            }
+            if !chunk.isEmpty { add(chunk) }
         }
         if !current.isEmpty { out.append(current) }
         return out

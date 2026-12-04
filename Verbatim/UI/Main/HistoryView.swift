@@ -150,6 +150,10 @@ private struct HistoryRow: View {
                     Text(item.appName ?? "Unknown app")
                     Text("·").foregroundStyle(.tertiary)
                     Text("\(item.words) words")
+                    if let wpm = item.wordsPerMinute {
+                        Text("·").foregroundStyle(.tertiary)
+                        Text("\(wpm) wpm")
+                    }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -167,6 +171,7 @@ private struct HistoryRow: View {
 private struct HistoryInspector: View {
     let item: Dictation?
     let onDelete: (Dictation) -> Void
+    @AppStorage(Prefs.Key.typingWPM) private var typing = 40
 
     var body: some View {
         if let item {
@@ -189,6 +194,9 @@ private struct HistoryInspector: View {
                         row("Language", Format.languageName(item.language))
                         row("Words", "\(item.words)")
                         row("Speaking", Format.duration(item.audioSeconds))
+                        if let wpm = item.wordsPerMinute {
+                            row("Speed", "\(wpm) words a minute" + (typing > 0 && wpm > typing ? ", \(String(format: "%.1f", Double(wpm) / Double(typing)))× your typing" : ""))
+                        }
                         row("Ready in", Format.seconds(item.latencyMs))
                         row("Engine", EngineName.of(item.engine, device: "this Mac"))
                     }
@@ -215,3 +223,13 @@ private struct HistoryInspector: View {
     }
 }
 
+
+extension Dictation {
+    /// How fast you talked, in words a minute. nil for a take too short to say (a few words in a second or two
+    /// gives 300 and more) or one with no audio length.
+    var wordsPerMinute: Int? {
+        guard audioSeconds >= 3, words >= 3 else { return nil }
+        let wpm = Int((Double(words) / audioSeconds * 60).rounded())
+        return wpm < 320 ? wpm : nil
+    }
+}

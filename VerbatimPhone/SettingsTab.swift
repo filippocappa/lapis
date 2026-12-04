@@ -157,14 +157,16 @@ private struct SyncPage: View {
 }
 
 /// Who hears and who writes: the service for transcription, the one for cleanup and recaps, their keys and
-/// models, and Claude for names. The same choices as on the Mac, kept in step through iCloud.
+/// models. The same choices as on the Mac, kept in step through iCloud.
 private struct ServicesPage: View {
     @AppStorage(Prefs.Key.speechEngine) private var speechChoice = "groq"
     @AppStorage(Prefs.Key.textService) private var textChoice = "groq"
+    @AppStorage(Prefs.Key.recapService) private var recapChoice = ""
     private var models = LocalModels.shared
 
     private var speech: SpeechService { SpeechService(rawValue: speechChoice) ?? .groq }
     private var text: TextService { TextService(rawValue: textChoice) ?? .groq }
+    private var recap: TextService { TextService(rawValue: recapChoice).flatMap { $0 == .local ? nil : $0 } ?? text }
 
     var body: some View {
         Form {
@@ -196,18 +198,26 @@ private struct ServicesPage: View {
                     ServiceKeyField(text).id(text.rawValue)
                 }
             } header: {
-                Text("Cleanup and recaps")
+                Text("Cleanup and commands")
             } footer: {
                 Text(textFooter)
             }
 
-            if text != .claude, text != .local {
+            if text != .local {
                 Section {
-                    ServiceKeyField(TextService.claude)
+                    Picker("Service", selection: $recapChoice) {
+                        Text("Same as cleanup").tag("")
+                        ForEach(TextService.allCases.filter { $0 != .local }) { Text($0.name).tag($0.rawValue) }
+                    }
+                    .onChange(of: recapChoice) { SyncedStyle.push(Prefs.Key.recapService) }
+                    if recap != text, recap.account != speech.account, recap.account != text.account {
+                        ServiceKeyField(recap).id(recap.rawValue)
+                    }
                 } header: {
-                    Text("Claude, for names and Ask")
+                    Text("Recaps, names and Ask")
                 } footer: {
-                    Text("Optional. After a meeting Claude puts names on the voices and fixes misheard names, and it answers questions about your meetings. About $0.10 for an hour of call.")
+                    Text(recap == text ? "The same service as cleanup. Pick another to use its key here, say Claude on your Anthropic credit."
+                         : recap.key == nil ? "Until \(recap.name) has a key, \(text.name) does these." : "When \(recap.name) fails, \(text.name) takes over.")
                 }
             }
 
@@ -225,9 +235,9 @@ private struct ServicesPage: View {
                         }
                         .id(text.modelKey(.fast))
                         LabeledContent("Recaps") {
-                            ModelField(key: text.modelKey(.main), placeholder: text.defaultModel(.main))
+                            ModelField(key: recap.modelKey(.main), placeholder: recap.defaultModel(.main))
                         }
-                        .id(text.modelKey(.main))
+                        .id(recap.modelKey(.main))
                     }
                 } header: {
                     Text("Models")
@@ -256,7 +266,7 @@ private struct ServicesPage: View {
     }
 
     private var textFooter: String {
-        if text == .local { return "Apple Intelligence on this iPhone. Nothing leaves it: no Claude for names, no Ask." }
+        if text == .local { return "Apple Intelligence on this iPhone. Nothing leaves it: no names fixed after a call, no Ask." }
         let fallback = text != .groq && text.key == nil ? " Until it has a key, Groq is used." : ""
         return "\(text.blurb) When it fails, Groq takes over.\(fallback)"
     }

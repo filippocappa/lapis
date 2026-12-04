@@ -253,6 +253,7 @@ final class KeyboardModel {
         if state != .listening, was == .listening { levels = Array(repeating: 0, count: levels.count) }
         guard let result = KeyLink.result, result.id != inserted else { return }
         inserted = result.id
+        defer { KeyLink.clearResult() }
         // Only into the field you were dictating into: a result that comes when the keyboard has been away and
         // back waits in the bar instead.
         if let awaiting, result.at >= awaiting.timeIntervalSinceReferenceDate - 1 {

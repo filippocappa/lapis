@@ -26,6 +26,8 @@ settings:
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     SWIFT_UPCOMING_FEATURE_INFER_ISOLATED_CONFORMANCES: YES
     DEAD_CODE_STRIPPING: YES
+    # Accelerate's current LAPACK (dsyevd_ for Spectral in Voices.swift); without it only the deprecated one is there.
+    OTHER_SWIFT_FLAGS: $(inherited) -Xcc -DACCELERATE_NEW_LAPACK
 
 targets:
   Verbatim:

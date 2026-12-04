@@ -25,7 +25,7 @@ enum MeetingCalendar {
         let predicate = store.predicateForEvents(withStart: date.addingTimeInterval(-3 * 3600),
                                                  end: date.addingTimeInterval(600), calendars: nil)
         let events = store.events(matching: predicate).filter {
-            !$0.isAllDay && (!people || $0.hasAttendees) && $0.startDate <= date.addingTimeInterval(600) && $0.endDate > date
+            !$0.isAllDay && (!people || !others($0).isEmpty) && $0.startDate <= date.addingTimeInterval(600) && $0.endDate > date
         }
         return events.min(by: { abs($0.startDate.timeIntervalSince(date)) < abs($1.startDate.timeIntervalSince(date)) })
     }
@@ -84,6 +84,8 @@ enum MeetingCalendar {
         var out: [(name: String?, email: String?)] = []
         for p in (e.attendees ?? []) + [e.organizer].compactMap({ $0 }) where !p.isCurrentUser {
             let mail = p.url.absoluteString.hasPrefix("mailto:") ? String(p.url.absoluteString.dropFirst(7)).removingPercentEncoding : nil
+            // Not a person: Gmail's flights and bookings ("unknownorganizer@calendar.google.com"), shared calendars.
+            if let mail, mail.hasPrefix("unknownorganizer@") || mail.hasSuffix(".calendar.google.com") || mail.hasPrefix("noreply") || mail.hasPrefix("no-reply") { continue }
             let name = p.name?.trimmingCharacters(in: .whitespaces)
             let n = name?.isEmpty == false && name?.contains("@") == false ? name : nil
             if out.contains(where: { ($0.email != nil && $0.email == mail) || ($0.name != nil && $0.name == n) }) { continue }
@@ -106,6 +108,8 @@ enum MeetingCalendar {
         var location: String? = nil
         /// The other people invited: names, or addresses when there's no name.
         var people: [String] = []
+        /// On all day (a birthday, a trip). Only the brief lists these.
+        var allDay = false
     }
 
     /// Hosts of call links, and the service each one is.
@@ -117,7 +121,7 @@ enum MeetingCalendar {
     /// Meetings on now or still to come, today and the next `days`: events with a call link or people invited.
     /// The last answer, for a minute or until the Calendar changes: the Meetings page asks every 3 seconds, and
     /// looking through every event's notes for a call link took 30–50 ms on the main thread each time.
-    private static var cached: (at: Date, days: Int, list: [Upcoming])?
+    private static var cached: [Int: (at: Date, list: [Upcoming])] = [:]
     private static var watching: NSObjectProtocol?
 
     static func upcoming(days: Int = 7) -> [Upcoming] {
@@ -125,33 +129,56 @@ enum MeetingCalendar {
         let now = Date()
         if watching == nil {
             watching = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { _ in
-                MainActor.assumeIsolated { cached = nil }
+                MainActor.assumeIsolated { cached = [:] }
             }
         }
-        if let c = cached, c.days == days, now.timeIntervalSince(c.at) < 60 { return c.list.filter { $0.end > now } }
+        // One entry per `days`: the 30 s check (0) and the Meetings page (7) would otherwise evict each other.
+        if let c = cached[days], now.timeIntervalSince(c.at) < 60 { return c.list.filter { $0.end > now } }
         let list = fetchUpcoming(days: days, now: now)
-        cached = (now, days, list)
+        cached[days] = (now, list)
         return list
     }
 
-    private static func fetchUpcoming(days: Int, now: Date) -> [Upcoming] {
+    /// Everything on in the next `days`, for the brief: also events with nobody invited and no call link
+    /// ("Dentist 15:00"), and all-day ones. Not cached: it runs once per question.
+    static func agenda(days: Int = 7) -> [Upcoming] {
+        guard Prefs.meetingCalendar, allowed else { return [] }
+        let now = Date()
+        return fetchUpcoming(days: days, now: now, everything: true)
+    }
+
+    private static func fetchUpcoming(days: Int, now: Date, everything: Bool = false) -> [Upcoming] {
         let cal = Calendar.current
         guard let end = cal.date(byAdding: .day, value: days + 1, to: cal.startOfDay(for: now)) else { return [] }
         let events = store.events(matching: store.predicateForEvents(withStart: now, end: end, calendars: nil))
         return events
-            .filter { !$0.isAllDay && $0.endDate > now }
+            .filter { (everything || !$0.isAllDay) && $0.endDate > now }
             .sorted { $0.startDate < $1.startDate }
             .compactMap { e in
                 let call = callLink(e)
-                guard call != nil || e.hasAttendees else { return nil }
+                guard everything || call != nil || !others(e).isEmpty else { return nil }
                 let title = e.title?.trimmingCharacters(in: .whitespaces)
                 return Upcoming(id: "\(e.eventIdentifier ?? "") \(e.startDate.timeIntervalSince1970)",
                                 title: title?.isEmpty == false ? title! : "Meeting",
                                 start: e.startDate, end: e.endDate, link: call?.url, service: call?.service,
                                 location: place(e),
-                                people: others(e).compactMap { $0.name ?? $0.email })
+                                people: others(e).compactMap { $0.name ?? $0.email }, allDay: e.isAllDay)
             }
     }
+
+    #if DEBUG
+    /// -testUpcoming: each event of the next week and why it counts as a meeting or not.
+    static func explain(days: Int = 7) -> String {
+        let cal = Calendar.current
+        let now = Date()
+        guard allowed, let end = cal.date(byAdding: .day, value: days + 1, to: cal.startOfDay(for: now)) else { return "no access" }
+        return store.events(matching: store.predicateForEvents(withStart: now, end: end, calendars: nil)).map { e in
+            let who = (e.attendees ?? []).map { "\($0.name ?? "?") <\($0.url.absoluteString)> me=\($0.isCurrentUser)" }
+            let org = e.organizer.map { "\($0.name ?? "?") <\($0.url.absoluteString)> me=\($0.isCurrentUser)" } ?? "-"
+            return "\(e.title ?? "") | allDay=\(e.isAllDay) cal=\(e.calendar.title) link=\(callLink(e)?.service ?? "-") others=\(others(e).count)\n   organizer: \(org)\n   attendees: \(who)"
+        }.joined(separator: "\n")
+    }
+    #endif
 
     private static let linkFinder = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 

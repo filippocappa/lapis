@@ -19,7 +19,7 @@ struct StatsView: View {
     #if os(macOS)
     static let margin: CGFloat = 28
     static let wide = true
-    static let emptyText = "Your numbers show up here after the first dictation. Double-tap the right ⌘ in any app and talk."
+    static var emptyText: String { "Your numbers show up here after the first dictation. Double-tap \(Shortcut.dictate.key.phrase) in any app and talk." }
     #else
     static let margin: CGFloat = 16
     static let wide = false

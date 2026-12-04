@@ -91,7 +91,23 @@ enum DockPolicy {
             let want: NSApplication.ActivationPolicy = hasWindow ? .regular : .accessory
             guard NSApp.activationPolicy() != want else { return }
             NSApp.setActivationPolicy(want)
-            if want == .regular { NSApp.activate() }
+            if want == .regular { bringToFront() }
+        }
+    }
+
+    /// An app that turns regular while it's already in front goes to the end of ⌘Tab, as if it were the last one
+    /// used. Handing the front to the Dock for a moment and taking it back puts it first, where it belongs.
+    private static func bringToFront() {
+        guard NSApp.isActive,
+              let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+            NSApp.activate()
+            return
+        }
+        dock.activate()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            _ = NSRunningApplication.current.activate(from: dock, options: [])
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         }
     }
 }
@@ -161,7 +177,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // even when the app was started from a process that turned that off (a Terminal, a test run).
         setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
         // Find the folder, and again when the iCloud account changes.
+        #if DEBUG
+        // A screenshot or test run shares the real app's settings: it mustn't pull iCloud's copy over them.
+        let trial = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("-test") || $0.hasPrefix("-shot") || $0.hasPrefix("-demo") }
+        if !trial { SyncedStyle.start() }
+        #else
         SyncedStyle.start()
+        #endif
         MeetingNotes.shareMyName()
         MeetingNotes.connectCloud()
         NotificationCenter.default.addObserver(forName: .NSUbiquityIdentityDidChange, object: nil, queue: .main) { _ in
@@ -189,21 +211,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        WindowRouter.show(WindowID.main)
+        // A click on the Dock icon with Settings (or any window) already open brings those back as they were,
+        // Settings still in front; the main window only opens when there's none.
+        let open = NSApp.windows.filter { $0.isVisible && !($0 is NSPanel) && $0.styleMask.contains(.titled) && $0.level == .normal }
+        if open.isEmpty {
+            WindowRouter.show(WindowID.main)
+        } else {
+            NSApp.activate()
+        }
         return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// Quit in the middle of a dictation: write what was said first, then quit.
+    /// Set once the quit has been answered, so the timeout and the finished notes don't both answer.
+    private var quitAnswered = false
+
+    private func answerQuit(_ sender: NSApplication) {
+        guard !quitAnswered else { return }
+        quitAnswered = true
+        sender.reply(toApplicationShouldTerminate: true)
+    }
+
+    /// Quit in the middle of a dictation or a meeting: write what was said first, then quit. A meeting being
+    /// recorded is stopped and its notes written (up to 90 s), or they'd stay "Written when the call ends".
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let dictation = DictationController.shared
-        guard dictation.phase.isBusy else { return .terminateNow }
+        let meeting = MeetingController.shared
+        let dictating = dictation.phase.isBusy
+        let working = meeting.isRecording || meeting.finishing != nil
+        guard dictating || working else { return .terminateNow }
+        quitAnswered = false
         Task { @MainActor in
-            await dictation.finishBeforeQuit()
-            // Let the "pasted" pill show for a moment.
-            try? await Task.sleep(for: .milliseconds(600))
-            sender.reply(toApplicationShouldTerminate: true)
+            if dictating {
+                await dictation.finishBeforeQuit()
+                // Let the "pasted" pill show for a moment.
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+            if working {
+                let timeout = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(90))
+                    if !Task.isCancelled { answerQuit(sender) }
+                }
+                await meeting.finishBeforeQuit()
+                timeout.cancel()
+            }
+            answerQuit(sender)
         }
         return .terminateLater
     }

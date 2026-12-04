@@ -400,7 +400,7 @@ struct MeetingDetail: View {
             if let r = recording, NotePlayer.shared.url == r { PlayerBar().padding(.horizontal, Self.margin).padding(.bottom, 14) }
         }
         .onDisappear { if NotePlayer.shared.url == recording { NotePlayer.shared.stop() } }
-        .task(id: meeting.url) {
+        .task(id: [meeting.url.path, live ? "live" : "done"]) {
             #if os(iOS)
             // On the iPhone the recording is downloaded when the meeting opens.
             if !live { recording = await CloudFiles.shared.recording(for: meeting.started) }
@@ -1016,8 +1016,8 @@ struct MeetingDetail: View {
 
     /// Puts the place in the note's header, where the list and the next launch read it. Empty takes it out.
     private func setLocation(_ place: String) {
-        var lines = meeting.text.components(separatedBy: "\n")
-        guard let i = lines.firstIndex(where: { $0.hasPrefix("<!-- verbatim ") }) else { return }
+        guard let i = meeting.text.components(separatedBy: "\n").firstIndex(where: { $0.hasPrefix("<!-- verbatim ") }),
+              var lines = current(i) else { return }
         var head = lines[i].replacingOccurrences(of: " location=[^ ]*", with: "", options: .regularExpression)
         let place = place.trimmingCharacters(in: .whitespaces)
         if !place.isEmpty, let encoded = MeetingFile.encode(place) {
@@ -1030,9 +1030,19 @@ struct MeetingDetail: View {
 
     // MARK: Editing one line
 
+    /// The file's lines as they are now, when line `i` is still the one the page shows. The page's text can be a few
+    /// seconds old, and a line number from it would hit the wrong line if the file moved since. nil (and the page
+    /// refreshed) when it did, and while the notes are being taken or written.
+    private func current(_ i: Int) -> [String]? {
+        guard !live else { return nil }
+        let shown = meeting.text.components(separatedBy: "\n")
+        let now = (try? String(contentsOf: meeting.url, encoding: .utf8))?.components(separatedBy: "\n")
+        guard let now, now.indices.contains(i), shown.indices.contains(i), now[i] == shown[i] else { changed(); return nil }
+        return now
+    }
+
     private func setLine(_ i: Int, text: String) {
-        var lines = meeting.text.components(separatedBy: "\n")
-        guard lines.indices.contains(i), let end = lines[i].range(of: ":**") else { return }
+        guard var lines = current(i), let end = lines[i].range(of: ":**") else { return }
         let t = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return removeLine(i) }
         lines[i] = String(lines[i][..<end.upperBound]) + " " + t
@@ -1041,15 +1051,13 @@ struct MeetingDetail: View {
 
     /// One line was said by someone else. The voice book isn't taught from a single line.
     private func setSpeaker(_ i: Int, time: String, to name: String) {
-        var lines = meeting.text.components(separatedBy: "\n")
-        guard lines.indices.contains(i), let end = lines[i].range(of: ":**") else { return }
+        guard var lines = current(i), let end = lines[i].range(of: ":**") else { return }
         lines[i] = "**\(time) \(name):**" + lines[i][end.upperBound...]
         save(lines)
     }
 
     private func removeLine(_ i: Int) {
-        var lines = meeting.text.components(separatedBy: "\n")
-        guard lines.indices.contains(i) else { return }
+        guard var lines = current(i) else { return }
         lines.remove(at: i)
         // And the blank line that separated it.
         if lines.indices.contains(i), lines[i].trimmingCharacters(in: .whitespaces).isEmpty { lines.remove(at: i) }
@@ -1064,8 +1072,7 @@ struct MeetingDetail: View {
 
     /// Ticks an action item in the file itself.
     private func toggle(_ line: Int) {
-        var lines = meeting.text.components(separatedBy: "\n")
-        guard line < lines.count else { return }
+        guard var lines = current(line) else { return }
         if lines[line].contains("- [ ] ") { lines[line] = lines[line].replacingOccurrences(of: "- [ ] ", with: "- [x] ") }
         else { lines[line] = lines[line].replacingOccurrences(of: "- [x] ", with: "- [ ] ").replacingOccurrences(of: "- [X] ", with: "- [ ] ") }
         try? lines.joined(separator: "\n").write(to: meeting.url, atomically: true, encoding: .utf8)

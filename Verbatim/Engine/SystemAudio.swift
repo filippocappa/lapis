@@ -61,6 +61,10 @@ nonisolated final class SystemAudio: LiveSource, @unchecked Sendable {
     private(set) var inputRate: Double = 0
     /// Called on a background queue after the tap was rebuilt for new speakers or a new rate, for logs.
     var onRebuild: (@Sendable (String) -> Void)?
+    /// Called on a background queue when the call audio couldn't be rebuilt, so the other side is silent for now.
+    var onLost: (@Sendable (String) -> Void)?
+    /// Failed rebuilds in a row, for the retry delay. Behind `deviceLock`.
+    private var failures = 0
 
     deinit { stop() }
 
@@ -206,20 +210,35 @@ nonisolated final class SystemAudio: LiveSource, @unchecked Sendable {
         guard isRunning else { deviceLock.unlock(); return }
         let output = Self.defaultOutput().flatMap { Self.string($0, kAudioDevicePropertyDeviceUID) }
         let rate = aggregateID != kAudioObjectUnknown ? (Self.inputRate(aggregateID) ?? Self.nominalRate(aggregateID)) : nil
-        guard output != builtOn?.output || rate != builtOn?.rate else { deviceLock.unlock(); return }
+        // Also rebuilds when the last try failed (`builtOn` is nil then): that's the retry.
+        guard builtOn == nil || output != builtOn?.output || rate != builtOn?.rate else { deviceLock.unlock(); return }
         let before = builtOn.map { "\($0.output) \(Int($0.rate)) Hz" } ?? "nothing"
         teardown()
         var result: String
+        var failed: String?
         do {
             try build()
+            failures = 0
             // The time spent rebuilding comes back as silence with the next sound (see `receive`).
             result = "rebuilt call audio: \(before) → \(builtOn?.output ?? "?") \(Int(inputRate)) Hz"
         } catch {
             teardown()
             result = "couldn't rebuild call audio: \(error.localizedDescription)"
+            failed = error.localizedDescription
+            // Nothing else would wake this up: try again after 1 s, 2 s, 5 s, then every 5 s.
+            let delay = [1.0, 2, 5][min(failures, 2)]
+            failures += 1
+            lock.lock()
+            if !rebuildScheduled {
+                rebuildScheduled = true
+                control.asyncAfter(deadline: .now() + delay) { [weak self] in self?.rebuildIfNeeded() }
+            }
+            lock.unlock()
         }
+        let first = failed != nil && failures == 1
         deviceLock.unlock()
         onRebuild?(result)
+        if first, let failed { onLost?(failed) }
     }
 
     // MARK: Reading

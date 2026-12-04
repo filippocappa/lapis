@@ -10,7 +10,12 @@ nonisolated final class AudioRecorder: LiveSource, @unchecked Sendable {
     /// Called on the main actor ~30 times a second with a 0...1 loudness value.
     var onLevel: (@MainActor @Sendable (Float) -> Void)?
 
+    /// Called on a background queue when the mic couldn't be reopened after a device change, so the recording has a hole.
+    var onLost: (@Sendable (String) -> Void)?
+
     private var unit: AudioUnit?
+    /// When the mic went missing, so the hole is filled with silence once it's back. Behind `unitLock`.
+    private var lostSince: Date?
     private var renderBuffer: AVAudioPCMBuffer?
     private let lock = NSLock()
     private var samples: [Float] = []
@@ -134,12 +139,45 @@ nonisolated final class AudioRecorder: LiveSource, @unchecked Sendable {
     }
 
     /// Closes and opens again, padding the gap with silence. Call with `unitLock` held.
+    /// If `deviceID` won't open (AirPods gone, device busy), tries the mic it was on, then the system default,
+    /// a couple of times each, so the mic side doesn't go silent. If nothing opens, `onLost` says so and it keeps retrying.
     private func reopen(_ deviceID: AudioDeviceID) throws {
-        let started = Date()
+        let started = lostSince ?? Date()
+        let previous = currentDevice
         close()
-        try open(deviceID)
-        let gap = Int(Date().timeIntervalSince(started) * Self.sampleRate)
-        lock.lock(); samples.append(contentsOf: repeatElement(0, count: gap)); lock.unlock()
+        var candidates = [deviceID]
+        if previous != 0, !candidates.contains(previous) { candidates.append(previous) }
+        if let d = Microphone.systemDefault()?.id, !candidates.contains(d) { candidates.append(d) }
+        var lastError: Error?
+        for candidate in candidates {
+            for attempt in 0..<2 {
+                if attempt > 0 { Thread.sleep(forTimeInterval: 0.15) }
+                do {
+                    try open(candidate)
+                    lostSince = nil
+                    let gap = Int(Date().timeIntervalSince(started) * Self.sampleRate)
+                    lock.lock(); samples.append(contentsOf: repeatElement(0, count: gap)); lock.unlock()
+                    return
+                } catch { lastError = error }
+            }
+        }
+        // The unit is gone but the recording goes on: report it and try again later.
+        lostSince = started
+        onLost?(lastError?.localizedDescription ?? "Couldn't open the microphone")
+        retryLater(after: 3)
+        throw lastError ?? NSError(domain: "Verbatim", code: 2, userInfo: [NSLocalizedDescriptionKey: "Couldn't open the microphone"])
+    }
+
+    /// While the unit is missing, tries the system default every few seconds.
+    private func retryLater(after seconds: Double) {
+        control.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self else { return }
+            self.unitLock.lock(); defer { self.unitLock.unlock() }
+            guard self.isRunning, self.unit == nil else { return }
+            guard let id = Microphone.systemDefault()?.id else { return self.retryLater(after: 5) }
+            // `reopen` schedules the next try itself when this one fails.
+            try? self.reopen(id)
+        }
     }
 
     /// On `listenQueue`, which never waits on `unitLock`: `close()` removes this listener while holding it.
@@ -152,7 +190,7 @@ nonisolated final class AudioRecorder: LiveSource, @unchecked Sendable {
             var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
             AudioUnitGetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &format, &size)
             guard format.mSampleRate > 0, format.mSampleRate != self.openRate else { return }
-            try? self.reopen(self.currentDevice)
+            try? self.reopen(self.currentDevice)  // failure is reported through `onLost`
         }
     }
 

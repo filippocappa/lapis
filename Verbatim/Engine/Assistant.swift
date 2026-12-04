@@ -37,24 +37,25 @@ enum Assistant {
         prompt += "\n\nWhat they said: \(said)"
 
         let text: String
-        if let key = Chat.claude?.key {
+        if let claude = Chat.claude {
             let schema: [String: Any] = [
                 "type": "object",
                 "properties": ["mode": ["type": "string", "enum": ["write", "answer"]], "text": ["type": "string"]],
                 "required": ["mode", "text"],
                 "additionalProperties": false,
             ]
-            text = try await Claude.send(prompt, system: system, images: screen.image.map { [$0] } ?? [], key: key,
+            text = try await Claude.send(prompt, system: system, images: screen.image.map { [$0] } ?? [], key: claude.key, model: claude.model,
                                          effort: "low", schema: schema, maxTokens: 6000, timeout: 60, what: "assistant")
-        } else if let target = Commands.targets.first {
-            // Without Claude it can't see the screenshot, only the window's text.
+        } else if let target = Chat.chain(.main).first(where: { $0.seesImages }) ?? Commands.targets.first {
+            // The recap model, which sees the screenshot too; Groq only reads the window's text.
             let messages = [
                 ["role": "system", "content": system + "\n\nReply with one JSON object: {\"mode\": \"write\" or \"answer\", \"text\": \"...\"}"],
                 ["role": "user", "content": prompt],
             ]
-            text = try await target.send(messages, maxTokens: 3000, timeout: 20, json: true, what: "assistant")
+            text = try await target.send(messages, maxTokens: 3000, timeout: target.seesImages ? 40 : 20, json: true,
+                                         images: target.seesImages ? (screen.image.map { [$0] } ?? []) : [], what: "assistant")
         } else {
-            throw Claude.Failure(message: "The assistant needs a key for Claude, Groq or another service")
+            throw Claude.Failure(message: "The assistant needs a key for a service, in Settings → Services")
         }
         var reply = try JSONDecoder().decode(Reply.self, from: Data(text.utf8))
         if reply.writes, !canWrite { reply = Reply(mode: "answer", text: reply.text) }

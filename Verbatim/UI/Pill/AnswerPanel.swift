@@ -242,8 +242,11 @@ private struct EventRow: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.red)
                 }
+                // An all-day event says so here, with no end: smaller, over two lines if it needs them.
                 Text(event.start)
-                    .font(.callout.weight(.semibold).monospacedDigit())
+                    .font(event.end.isEmpty ? .caption.weight(.semibold) : .callout.weight(.semibold).monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(event.end)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.tertiary)

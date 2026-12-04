@@ -147,6 +147,8 @@ final class MeetingWatcher {
     private static func webCall(_ app: App) -> (name: String, domain: String)? {
         for running in NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID) {
             let element = AXUIElementCreateApplication(running.processIdentifier)
+            // A busy browser can stall Accessibility calls for seconds: give up quickly.
+            AXUIElementSetMessagingTimeout(element, 0.3)
             var windows: CFTypeRef?
             guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windows) == .success,
                   let list = windows as? [AXUIElement] else { continue }

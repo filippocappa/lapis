@@ -61,7 +61,7 @@ extension MeetingBrief {
             var out = [subtitle.isEmpty ? title : "\(title), \(subtitle)"]
             if let note { out.append(note) }
             for e in events {
-                var line = "\(e.day.map { $0 + " " } ?? "")\(e.start)–\(e.end) \(e.title)"
+                var line = "\(e.day.map { $0 + " " } ?? "")\(e.end.isEmpty ? e.start : "\(e.start)–\(e.end)") \(e.title)"
                 if let d = e.detail { line += " (\(d))" }
                 if let l = e.last { line += "\n\(l)" }
                 out.append(line)
@@ -151,10 +151,11 @@ extension MeetingBrief {
     /// title or people match it.
     static func meetings(when: String, about: String) -> [MeetingCalendar.Upcoming] {
         let cal = Calendar.current
-        var list = MeetingCalendar.upcoming(days: 7)
+        var list = MeetingCalendar.agenda(days: 7)
         if !about.isEmpty { list = list.filter { matches($0.title, about) || $0.people.contains { matches($0, about) } } }
         switch when {
-        case "next": return Array(list.prefix(1))
+        // A timed event over an all-day one.
+        case "next": return Array((list.first { !$0.allDay }.map { [$0] } ?? list).prefix(1))
         case "tomorrow":
             let tomorrow = cal.date(byAdding: .day, value: 1, to: Date())!
             return Array(list.filter { cal.isDate($0.start, inSameDayAs: tomorrow) }.prefix(8))
@@ -222,7 +223,8 @@ extension MeetingBrief {
         var out = "Now: \(Date().formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute()))\n"
         for (i, c) in coming.enumerated() {
             let e = c.event
-            out += "\nEvent \(i + 1): \(e.title), \(e.start.formatted(.dateTime.weekday().day().month().hour().minute()))"
+            let stamp = e.allDay ? Date.FormatStyle().weekday().day().month() : Date.FormatStyle().weekday().day().month().hour().minute()
+            out += "\nEvent \(i + 1): \(e.title), \(e.start.formatted(stamp))\(e.allDay ? " (all day)" : "")"
             let people = people(e)
             if !people.isEmpty { out += ", with \(people.prefix(8).joined(separator: ", "))" }
             out += "\n"
@@ -314,10 +316,12 @@ extension MeetingBrief {
         let events = coming.enumerated().map { i, c in
             let e = c.event
             let people = people(e)
+            let allDay = e.allDay
             let with = people.isEmpty ? nil : (people.count > 3 ? people.prefix(3).joined(separator: ", ") + " +\(people.count - 3)" : people.joined(separator: ", "))
             let detail = [e.location ?? e.service, with].compactMap { $0 }.joined(separator: " · ")
             return Card.Event(id: i, day: day.map { cal.isDate(e.start, inSameDayAs: $0) } == true ? nil : e.start.formatted(short),
-                              start: e.start.formatted(time), end: e.end.formatted(time), title: e.title,
+                              start: allDay ? (italian ? "Tutto il giorno" : "All day") : e.start.formatted(time),
+                              end: allDay ? "" : e.end.formatted(time), title: e.title,
                               detail: detail.isEmpty ? nil : detail, last: c.last.flatMap { brief($0) })
         }
         // What that meeting was about; what's open from it is listed under the card.

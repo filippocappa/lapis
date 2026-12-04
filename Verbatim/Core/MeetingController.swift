@@ -55,6 +55,10 @@ final class MeetingController {
     @ObservationIgnored private var echoCoupling: Float?
     /// The notes file being written, or the last one.
     private(set) var lastFile: URL?
+    /// The note whose voices, names and recap are still being written after Stop. The page keeps it read-only
+    /// until then: an edit made now would be written over when the notes are saved.
+    private(set) var finishing: URL?
+    @ObservationIgnored private var finishTask: Task<Void, Never>?
     /// What you're typing on the meeting being recorded. Saved to the note a second after you stop typing, and
     /// the recap is built on it.
     var typed = "" {
@@ -130,6 +134,9 @@ final class MeetingController {
         self.you = you
         let log = self.log
         them.onRebuild = { log.notice("\($0, privacy: .public)") }
+        // A speaker or mic change that couldn't be followed leaves one side silent: say so.
+        them.onLost = { _ in Task { @MainActor in DictationController.shared.showMeeting(.failed("Lost the call audio, trying again")) } }
+        you.onLost = { _ in Task { @MainActor in DictationController.shared.showMeeting(.failed("Lost the microphone, trying again")) } }
         log.notice("mic: \(Microphone.device(id: you.deviceID)?.name ?? "?", privacy: .public), call audio at \(Int(them.inputRate)) Hz")
         driftReported = []
         let startDate = Date()
@@ -267,6 +274,8 @@ final class MeetingController {
         typedSave?.cancel()
         notes.typed = typed
         typed = ""
+        // A call has no length in its header: fix it now, so later edits don't stretch it.
+        notes.end()
         self.notes = nil
         let room = inPerson
         inPerson = false
@@ -278,7 +287,9 @@ final class MeetingController {
         youAudio = nil
         let started = notes.startedAt
         DictationController.shared.showMeeting(.writingNotes)
-        return Task {
+        finishing = notes.file
+        let task = Task {
+            defer { self.finishing = nil }
             for t in waiting { await t.value }
             let theirs = audio?.close()
             if let theirs { await notes.tellVoicesApart(theirs) }
@@ -296,6 +307,14 @@ final class MeetingController {
             self.log.notice("notes written: \(ok)")
             DictationController.shared.showMeeting(.saved(notes.file))
         }
+        finishTask = task
+        return task
+    }
+
+    /// Quitting: stops the meeting if it's recording, then waits until its notes are written.
+    func finishBeforeQuit() async {
+        let task = isRecording ? stop() : finishTask
+        await task?.value
     }
 
     /// The live captions: in a room the mic's voices are told apart; on a call yours is just you, and theirs

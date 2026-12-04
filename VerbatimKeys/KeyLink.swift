@@ -27,7 +27,7 @@ nonisolated enum KeyLink {
     private enum Key {
         static let state = "keys.state", alive = "keys.alive", warmUntil = "keys.warmUntil", level = "keys.level"
         static let result = "keys.result", note = "keys.note", busy = "keys.busy"
-        static let edit = "keys.edit", editByVoice = "keys.editByVoice"
+        static let edit = "keys.edit", editByVoice = "keys.editByVoice", busyAt = "keys.busyAt"
     }
 
     // MARK: The app writes
@@ -54,7 +54,25 @@ nonisolated enum KeyLink {
     }
 
     /// Something else has the mic (a meeting being recorded): what to say instead of listening.
-    static func setBusy(_ why: String?) { defaults.set(why, forKey: Key.busy) }
+    /// The meeting says it again every few seconds (`refreshBusy`), so if iOS ends the app the keyboard stops believing it.
+    static func setBusy(_ why: String?) {
+        defaults.set(why, forKey: Key.busy)
+        defaults.set(why == nil ? 0 : Date().timeIntervalSinceReferenceDate, forKey: Key.busyAt)
+    }
+
+    /// Says the meeting is still being recorded.
+    static func refreshBusy() {
+        guard defaults.string(forKey: Key.busy) != nil else { return }
+        defaults.set(Date().timeIntervalSinceReferenceDate, forKey: Key.busyAt)
+    }
+
+    /// Drops the text of the last result once it's been put in (or dropped): dictations aren't kept in the
+    /// shared defaults. The id stays so the keyboard doesn't take the same result twice.
+    static func clearResult() {
+        guard var d = defaults.dictionary(forKey: Key.result), (d["text"] as? String)?.isEmpty == false else { return }
+        d["text"] = ""
+        defaults.set(d, forKey: Key.result)
+    }
 
     static func deliver(_ text: String, send: Bool) {
         let r = Result(id: UUID().uuidString, text: text, send: send, at: Date().timeIntervalSinceReferenceDate)
@@ -87,7 +105,12 @@ nonisolated enum KeyLink {
 
     static var level: Float { defaults.float(forKey: Key.level) }
     static var note: String? { defaults.string(forKey: Key.note) }
-    static var busy: String? { defaults.string(forKey: Key.busy) }
+    /// nil when the meeting hasn't said it's still going for half a minute: the app was ended.
+    static var busy: String? {
+        let at = defaults.double(forKey: Key.busyAt)
+        guard Date().timeIntervalSinceReferenceDate - at < 30 else { return nil }
+        return defaults.string(forKey: Key.busy)
+    }
 
     static var result: Result? {
         guard let d = defaults.dictionary(forKey: Key.result), let id = d["id"] as? String,

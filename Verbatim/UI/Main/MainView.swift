@@ -88,11 +88,22 @@ struct MainView: View {
 }
 
 private struct SidebarFooter: View {
-    private let keys: [(key: String, what: String, help: String)] = [
-        ("⌘", "Dictate", "Press the right ⌘ twice and speak; once more to paste"),
-        ("⌥", "Command", "Press the right ⌥ twice and say what to do with the selection, or ask about the screen"),
-        ("⇧", "Translate", "Press the right ⇧ twice and speak: it's pasted in the other language"),
-    ]
+    @AppStorage(Shortcut.dictate.prefKey) private var dictateKey = Shortcut.dictate.standard.rawValue
+    @AppStorage(Shortcut.command.prefKey) private var commandKey = Shortcut.command.standard.rawValue
+    @AppStorage(Shortcut.translate.prefKey) private var translateKey = Shortcut.translate.standard.rawValue
+
+    /// The shortcuts that are on (the stored keys above are only read so this redraws when they change).
+    private var keys: [(key: String, what: String, help: String)] {
+        _ = (dictateKey, commandKey, translateKey)
+        let help: [Shortcut: String] = [
+            .dictate: "twice and speak; once more to paste",
+            .command: "twice and say what to do with the selection, or ask about the screen",
+            .translate: "twice and speak: it's pasted in the other language",
+        ]
+        return Shortcut.allCases.filter { $0.key != .off }.map { s in
+            (s.key.cap, s.title, "Press \(s.key.phrase) \(help[s] ?? "")")
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -202,13 +202,17 @@ final class MeetingImport {
         let names = old.map(\.speaker).reduce(into: [String]()) { out, s in
             if s != "You", s != "Them", !SpeakerColors.unnamed(s), !s.hasSuffix("?"), !out.contains(s) { out.append(s) }
         }
-        let length = max(m.seconds ?? 0, Double(samples.count) / rate)
+        // A call's header has no length (older notes): its last line says about how long it was. Not the file's
+        // time, which any edit moves.
+        let length = max(m.seconds ?? old.last.map { $0.at + 10 } ?? 0, Double(samples.count) / rate)
+        // Nothing is written until the new note is ready (`hold`), and it keeps the old note's file name.
         let notes = MeetingNotes(title: m.title, bundleID: m.bundleID ?? "", service: m.service, started: m.started,
-                                 people: names, length: length > 0 ? length : nil, location: m.location)
+                                 people: names, length: length > 0 ? length : nil, location: m.location,
+                                 replacing: m.url, hold: true)
         notes.speakers = people
         notes.typed = m.typed
         if samples.isEmpty {
-            notes.load(old)
+            notes.load(old, colors: m.colors)
         } else {
             log.notice("improving a meeting from a recording: \(samples.count / Int(rate)) s, \(names.count) names kept")
             let paced = Self.groqPaced

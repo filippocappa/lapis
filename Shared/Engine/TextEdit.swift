@@ -27,22 +27,20 @@ enum TextEdit {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Who answers, in order: the chosen service, then Groq, then Claude's Haiku (it costs a little per request).
+    /// Who answers, in order: the chosen service, then Groq.
     /// With "On this device" for text only Groq: nothing on the device does commands.
     static var targets: [Chat.Target] {
         if TextService.staysHere { return Chat.target(.groq, .fast).map { [$0] } ?? [] }
-        var out = Chat.chain(.fast).filter { $0.service != .local }
-        if !out.contains(where: { $0.service == .claude }), let claude = Chat.target(.claude, .fast) { out.append(claude) }
-        return out
+        return Chat.chain(.fast).filter { $0.service != .local }
     }
 
     /// Why it can't run right now ("needs a key…"), or nil when it can.
     static var unavailable: String? {
         if !targets.isEmpty { return nil }
         if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) {
-            return ServiceError.resting(until: until).message + (Keychain.claudeKey == nil ? ". A Claude key in Settings would take over." : "")
+            return ServiceError.resting(until: until).message
         }
-        return "needs a key for Groq, Claude or another service in Settings"
+        return "needs a key for a service, in Settings → Services"
     }
 
     /// Each of `targets` in turn until one answers. `schema` asks for JSON: Claude's structured output, the
@@ -52,7 +50,7 @@ enum TextEdit {
         let targets = targets
         if targets.isEmpty {
             if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) { throw ServiceError.resting(until: until) }
-            throw Claude.Failure(message: "This needs a key for Groq, Claude or another service")
+            throw Claude.Failure(message: "This needs a key for a service, in Settings → Services")
         }
         return try await Chat.ask(targets, messages, maxTokens: maxTokens, timeout: timeout, schema: schema, what: what)
     }

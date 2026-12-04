@@ -9,7 +9,7 @@ import Foundation
 import WhisperKit
 import os
 
-/// Speech models that run on this Mac, downloaded from Settings → Speech.
+/// Speech models that run on this Mac, downloaded from Settings → Services.
 enum LocalModel: String, CaseIterable, Identifiable, Sendable {
     case parakeet
     case whisper

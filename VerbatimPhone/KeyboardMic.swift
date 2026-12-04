@@ -22,6 +22,8 @@ final class KeyboardMic {
     @ObservationIgnored private var from = 0
     @ObservationIgnored private var heart: Task<Void, Never>?
     @ObservationIgnored private var job: Task<Void, Never>?
+    /// Which `finish()` is the current one; a cancelled one mustn't touch the state when it ends.
+    @ObservationIgnored private var generation = 0
     @ObservationIgnored private var startedAt = Date()
     /// The keyboard's last dictation, when what's being said is how to change it (the keyboard's wand).
     @ObservationIgnored private var editing: String?
@@ -41,6 +43,9 @@ final class KeyboardMic {
         // Whatever an earlier run of the app left there isn't true any more.
         KeyLink.setBusy(nil)
         KeyLink.set(.off)
+        // Nor are the words of an earlier dictation, or an edit the keyboard never got to ask for.
+        KeyLink.clearResult()
+        KeyLink.edit = nil
         #if DEBUG
         // -keyboardAfter N: listens as if the keyboard's mic was tapped, and stops after N seconds, for
         // checking the app's side from the Mac.
@@ -96,6 +101,7 @@ final class KeyboardMic {
     func close() {
         guard recorder != nil else { return }
         job?.cancel()
+        generation += 1
         heart?.cancel()
         heart = nil
         recorder?.stop()
@@ -135,13 +141,17 @@ final class KeyboardMic {
         KeyLink.set(.writing)
         let editing = editing
         self.editing = nil
+        // Only the newest job may put the mic back to ready: a cancelled one finishing late would otherwise
+        // overwrite a dictation started since.
+        generation += 1
+        let mine = generation
         job = Task { [weak self] in
             if let editing {
                 await self?.change(editing, by: samples, seconds: seconds)
             } else {
                 await self?.write(samples, seconds: seconds, stoppedAt: stoppedAt)
             }
-            guard let self, self.recorder != nil else { return }
+            guard let self, self.recorder != nil, self.generation == mine, self.state == .writing else { return }
             self.state = .ready
             self.keepWarm()
             KeyLink.set(.ready)
@@ -151,6 +161,7 @@ final class KeyboardMic {
     func cancel() {
         guard state == .listening || state == .writing, recorder != nil else { return }
         job?.cancel()
+        generation += 1
         editing = nil
         state = .ready
         showBack = false
@@ -209,7 +220,7 @@ final class KeyboardMic {
             let (heard, engine) = try await Dictate.transcribe(Clip.boost(samples), Vocabulary.all(), online: true)
             guard !Task.isCancelled else { return }
             let instruction = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !instruction.isEmpty, !Cleanup.isHallucination(instruction) else {
+            guard !instruction.isEmpty, !Cleanup.isHallucination(instruction, speech: Clip.speechSeconds(samples)) else {
                 KeyLink.setNote("Didn't hear anything")
                 return
             }
@@ -238,7 +249,7 @@ final class KeyboardMic {
         do {
             let (transcript, engine) = try await Dictate.transcribe(Clip.boost(samples), entries, online: online)
             guard !Task.isCancelled else { return }
-            guard !Cleanup.isHallucination(transcript.text) else {
+            guard !Cleanup.isHallucination(transcript.text, speech: Clip.speechSeconds(samples)) else {
                 KeyLink.setNote("Didn't hear anything")
                 return
             }

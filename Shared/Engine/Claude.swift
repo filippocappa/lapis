@@ -43,10 +43,10 @@ enum Claude {
     /// `inRoom`: recorded in a room, so the person recording is one of the labels rather than "You";
     /// `recorder` is their name, when it's known.
     static func review(transcript: String, title: String, names: [String], labels: [String], people: [String],
-                       inRoom: Bool = false, recorder: String? = nil, key: String) async throws -> Review {
+                       inRoom: Bool = false, recorder: String? = nil, key: String, model: String = model) async throws -> Review {
         let (prompt, schema) = reviewPrompt(transcript: transcript, title: title, names: names, labels: labels,
                                             people: people, inRoom: inRoom, recorder: recorder)
-        let text = try await send(prompt, key: key, effort: "medium", schema: schema, maxTokens: 16000, what: "names")
+        let text = try await send(prompt, key: key, model: model, effort: "medium", schema: schema, maxTokens: 16000, what: "names")
         return try decodeReview(text, labels: labels)
     }
 

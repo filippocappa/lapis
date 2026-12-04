@@ -52,8 +52,8 @@ enum MeetingFollowUp {
         """
         let prompt = "Meeting: \(m.title), \(when(m.started)).\n\n\(notes)"
         let text: String
-        if let key = Chat.claude?.key {
-            text = try await Claude.send(prompt, system: system, key: key, effort: "low", maxTokens: 2000, what: "follow-up")
+        if let claude = Chat.claude {
+            text = try await Claude.send(prompt, system: system, key: claude.key, model: claude.model, effort: "low", maxTokens: 2000, what: "follow-up")
         } else if let target = Chat.chain(.main).first(where: { $0.service != .local }) {
             text = try await target.send([["role": "system", "content": system], ["role": "user", "content": prompt]],
                                          maxTokens: 2000, timeout: target.service == .groq ? 60 : 120, what: "follow-up")

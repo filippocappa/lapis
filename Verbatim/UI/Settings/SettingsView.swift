@@ -1,18 +1,29 @@
 import ServiceManagement
 import SwiftUI
 
-/// The ⌘, window: a sidebar like the main window's, with the pages on the right.
+/// The ⌘, window: a sidebar like the main window's, with the pages on the right. General is the app itself,
+/// Shortcuts the keys, Dictation and Meetings how each behaves, Services every key and model in one place.
 struct SettingsView: View {
     enum Section: String, CaseIterable, Identifiable {
-        case general, speech, meetings, permissions
+        case general, shortcuts, dictation, meetings, services
         var id: String { rawValue }
         var title: String { rawValue.capitalized }
         var symbol: String {
             switch self {
             case .general: "gearshape"
-            case .speech: "waveform"
+            case .shortcuts: "keyboard"
+            case .dictation: "mic"
             case .meetings: "video"
-            case .permissions: "lock.shield"
+            case .services: "cloud"
+            }
+        }
+
+        /// Also the pages' old names, for `-settingsTab`.
+        nonisolated init?(named name: String) {
+            switch name {
+            case "speech": self = .services
+            case "permissions": self = .general
+            default: self.init(rawValue: name)
             }
         }
     }
@@ -23,7 +34,7 @@ struct SettingsView: View {
     #else
     static let height = 540.0
     #endif
-    @State private var section = UserDefaults.standard.string(forKey: "settingsTab").flatMap(Section.init(rawValue:)) ?? .general
+    @State private var section = UserDefaults.standard.string(forKey: "settingsTab").flatMap { Section(named: $0) } ?? .general
 
     var body: some View {
         NavigationSplitView {
@@ -38,9 +49,10 @@ struct SettingsView: View {
             Group {
                 switch section {
                 case .general: GeneralSettings()
-                case .speech: SpeechSettings()
+                case .shortcuts: ShortcutsSettings()
+                case .dictation: DictationSettings()
                 case .meetings: MeetingSettings()
-                case .permissions: PermissionSettings()
+                case .services: ServicesSettings()
                 }
             }
             .navigationTitle(section.title)
@@ -132,11 +144,7 @@ private struct Switch: View {
 // MARK: - General
 
 private struct GeneralSettings: View {
-    @AppStorage(Prefs.Key.sounds) private var sounds = true
     @AppStorage(Prefs.Key.pillPlace) private var place = "pill"
-    @AppStorage(Prefs.Key.keepOnClipboard) private var keepOnClipboard = true
-    @AppStorage(Prefs.Key.learnFromCorrections) private var learn = true
-    @AppStorage(Prefs.Key.spokenSend) private var spokenSend = true
     @AppStorage(Prefs.Key.typingWPM) private var typingWPM = 40
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var backupStatus: String?
@@ -157,44 +165,12 @@ private struct GeneralSettings: View {
                     .foregroundStyle(.tertiary)
             }
 
-            SettingsGroup(title: "Shortcuts") {
-                SettingsRow(symbol: "mic", title: "Dictate", detail: "Double-tap the right ⌘ to start, tap it once to stop and paste.") {
-                    KeyCaps(keys: ["⌘", "⌘"])
-                }
-                SettingsRow(symbol: "command", title: "Command", detail: "Double-tap the right ⌥. Rewrite the selection, open and search, or ask about what's on screen.") {
-                    KeyCaps(keys: ["⌥", "⌥"])
-                }
-                SettingsRow(symbol: "globe", title: "Translate", detail: "Double-tap the right ⇧. Say it in Italian, it's pasted in English, and the other way round.") {
-                    KeyCaps(keys: ["⇧", "⇧"])
-                }
-                SettingsRow(symbol: "xmark", title: "Throw it away", detail: "While recording or writing.") {
-                    KeyCaps(keys: ["esc"])
-                }
-            }
-
             VStack(alignment: .leading, spacing: 8) {
                 Text("Where it shows").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 4)
                 PlacePicker(place: $place)
             }
 
-            SettingsGroup(title: "While you dictate",
-                          footer: "Say “new line”, “new paragraph”, “bullet”, “comma” or “question mark” to format as you talk. In Italian too: “a capo”, “punto elenco”, “virgola”.") {
-                SettingsRow(symbol: "speaker.wave.2", title: "Sounds", detail: "A short sound when it starts and stops.") {
-                    Switch(isOn: $sounds)
-                }
-                SettingsRow(symbol: "doc.on.clipboard", title: "Keep it on the clipboard",
-                            detail: "So ⌘V pastes it again. When off, your previous clipboard comes back.") {
-                    Switch(isOn: $keepOnClipboard)
-                }
-                SettingsRow(symbol: "character.book.closed", title: "Learn from my fixes",
-                            detail: "Correct a name right after pasting and it goes in your Dictionary.") {
-                    Switch(isOn: $learn)
-                }
-                SettingsRow(symbol: "return", title: "Say “send” to send",
-                            detail: "End with “send” or “invia” and it presses Return after pasting.") {
-                    Switch(isOn: $spokenSend)
-                }
-            }
+            PermissionsGroup()
 
             SettingsGroup(title: "Mac", footer: "Your typing speed is used for “time saved” and “faster than typing”.") {
                 SettingsRow(symbol: "power", title: "Open at login") {
@@ -262,19 +238,76 @@ extension GeneralSettings {
     }
 }
 
-// MARK: - Speech
+// MARK: - Shortcuts
 
-private struct SpeechSettings: View {
+/// Which key starts what. Each is a key tapped twice; picking one another shortcut has swaps the two.
+private struct ShortcutsSettings: View {
+    // Read so the page redraws when a key changes; the keys themselves come from Shortcut.
+    @AppStorage(Shortcut.dictate.prefKey) private var dictateKey = Shortcut.dictate.standard.rawValue
+    @AppStorage(Shortcut.command.prefKey) private var commandKey = Shortcut.command.standard.rawValue
+    @AppStorage(Shortcut.translate.prefKey) private var translateKey = Shortcut.translate.standard.rawValue
+
+    var body: some View {
+        let _ = (dictateKey, commandKey, translateKey)
+        SettingsPage {
+            SettingsGroup(title: "Tap twice to start", footer: footer) {
+                row(.dictate, symbol: "mic", detail: "Talk, then tap the key once to stop and paste.")
+                row(.command, symbol: "command", detail: "Rewrite what's selected, open and search, “brief me”, or ask about what's on screen.")
+                row(.translate, symbol: "globe", detail: "Say it in Italian and it's pasted in English, or the other way round.")
+            }
+
+            SettingsGroup(title: "Other keys") {
+                SettingsRow(symbol: "xmark", title: "Throw it away", detail: "Twice, while it listens or writes. Once does nothing, so a stray Esc never loses a take.") {
+                    KeyCaps(keys: ["esc", "esc"])
+                }
+                SettingsRow(symbol: "square.and.pencil", title: "A note during a call",
+                            detail: "Opens the floating panel's notes without leaving the call. Esc goes back to it.") {
+                    KeyCaps(keys: ["⌥", "⌘", "N"])
+                }
+                SettingsRow(symbol: "macwindow", title: "Dictate from \(AppInfo.name)'s window",
+                            detail: "When its window is in front. Also in the File menu.") {
+                    KeyCaps(keys: ["⇧", "⌘", "D"])
+                }
+            }
+        }
+    }
+
+    private func row(_ s: Shortcut, symbol: String, detail: String) -> some View {
+        SettingsRow(symbol: symbol, title: s.title, detail: detail) {
+            HStack(spacing: 10) {
+                KeyCaps(keys: s.caps)
+                Picker("", selection: Binding(get: { s.key }, set: { s.set($0) })) {
+                    ForEach(ShortcutKey.allCases) { k in
+                        if k == .off { Divider() }
+                        Text(k.name).tag(k)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 170)
+            }
+        }
+    }
+
+    private var footer: String {
+        let fn = Shortcut.allCases.contains { $0.key == .fn }
+            ? " With fn, set “Press 🌐 key to” to “Do Nothing” in System Settings → Keyboard, or macOS answers it too." : ""
+        return "Two quick taps start it. Only the right-hand ⌘ ⌥ ⇧ ⌃ count, so ⌘C and other shortcuts never do. A key another shortcut has swaps with it.\(fn)"
+    }
+}
+
+// MARK: - Dictation
+
+private struct DictationSettings: View {
     @AppStorage(Prefs.Key.language) private var language = "auto"
     @AppStorage(Prefs.Key.offlineLanguage) private var offlineLanguage = "en"
     @AppStorage(Prefs.Key.microphone) private var microphone = Microphone.automatic
-    @AppStorage(Prefs.Key.speechEngine) private var engine = "groq"
-    @AppStorage(Prefs.Key.textService) private var textChoice = "groq"
     @AppStorage(Prefs.Key.liveWords) private var liveWords = false
-    @AppStorage(Prefs.Key.localText) private var localText = LocalText.Kind.apple.rawValue
+    @AppStorage(Prefs.Key.sounds) private var sounds = true
+    @AppStorage(Prefs.Key.keepOnClipboard) private var keepOnClipboard = true
+    @AppStorage(Prefs.Key.learnFromCorrections) private var learn = true
+    @AppStorage(Prefs.Key.spokenSend) private var spokenSend = true
     @State private var models = LocalModels.shared
     @State private var inputs = Microphone.inputs()
-    @State private var advanced = false
 
     var body: some View {
         SettingsPage {
@@ -295,6 +328,9 @@ private struct SpeechSettings: View {
                     .fixedSize()
                     .onAppear { inputs = Microphone.inputs() }
                 }
+                SettingsRow(symbol: "speaker.wave.2", title: "Sounds", detail: "A short sound when it starts and stops.") {
+                    Switch(isOn: $sounds)
+                }
             }
 
             SettingsGroup(title: "Languages") {
@@ -308,33 +344,63 @@ private struct SpeechSettings: View {
                     .fixedSize()
                 }
                 if models.active == nil {
-                SettingsRow(symbol: "wifi.slash", title: "Offline, listen for",
-                            detail: "Apple's on-device engine takes one language at a time.") {
-                    Picker("", selection: $offlineLanguage) {
-                        Text("English").tag("en")
-                        Text("Italian").tag("it")
+                    SettingsRow(symbol: "wifi.slash", title: "Offline, listen for",
+                                detail: "Apple's on-device engine takes one language at a time.") {
+                        Picker("", selection: $offlineLanguage) {
+                            Text("English").tag("en")
+                            Text("Italian").tag("it")
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .disabled(language != "auto")
                     }
-                    .labelsHidden()
-                    .fixedSize()
-                    .disabled(language != "auto")
-                }
                 }
             }
 
-            SettingsGroup(title: "While you talk") {
+            SettingsGroup(title: "While you talk",
+                          footer: "Say “new line”, “new paragraph”, “bullet”, “comma” or “question mark” to format as you talk. In Italian too: “a capo”, “punto elenco”, “virgola”.") {
                 SettingsRow(symbol: "text.word.spacing", title: "Show words as you talk",
                             detail: models.state(.parakeet) == .ready
                                 ? "Your words appear in a card on the pill as you speak, grey until they settle. Parakeet does it on this Mac; when you stop, the cleaned-up text is pasted as usual."
-                                : "Needs Parakeet. Download it below.") {
-                    Toggle("", isOn: $liveWords)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
+                                : "Needs Parakeet, on this Mac. Download it in Services.") {
+                    Switch(isOn: $liveWords)
                         .disabled(models.state(.parakeet) != .ready)
+                }
+                SettingsRow(symbol: "return", title: "Say “send” to send",
+                            detail: "End with “send” or “invia” and it presses Return after pasting.") {
+                    Switch(isOn: $spokenSend)
                 }
             }
 
-            SettingsGroup(title: "Speech", footer: enginesFooter) {
-                SettingsRow(symbol: "arrow.triangle.branch", title: "Speech goes to", detail: speech.blurb) {
+            SettingsGroup(title: "After it's pasted") {
+                SettingsRow(symbol: "doc.on.clipboard", title: "Keep it on the clipboard",
+                            detail: "So ⌘V pastes it again. When off, your previous clipboard comes back.") {
+                    Switch(isOn: $keepOnClipboard)
+                }
+                SettingsRow(symbol: "character.book.closed", title: "Learn from my fixes",
+                            detail: "Correct a name right after pasting and it goes in your Dictionary.") {
+                    Switch(isOn: $learn)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Services
+
+private struct ServicesSettings: View {
+    @AppStorage(Prefs.Key.speechEngine) private var engine = "groq"
+    @AppStorage("speechModel.openrouter") private var openRouterModel = ""
+    @AppStorage("speechModel") private var groqModel = ""
+    @AppStorage(Prefs.Key.textService) private var textChoice = "groq"
+    @AppStorage(Prefs.Key.recapService) private var recapChoice = ""
+    @AppStorage(Prefs.Key.localText) private var localText = LocalText.Kind.apple.rawValue
+    @State private var models = LocalModels.shared
+
+    var body: some View {
+        SettingsPage {
+            SettingsGroup(title: "Speech to text", footer: enginesFooter) {
+                SettingsRow(symbol: "waveform", title: "Service", detail: speech.blurb) {
                     Picker("", selection: $engine) {
                         ForEach(SpeechService.allCases) { s in
                             if s == .local { Divider() }
@@ -346,30 +412,66 @@ private struct SpeechSettings: View {
                     .onChange(of: engine) { SyncedStyle.push(Prefs.Key.speechEngine) }
                 }
                 if speech != .local {
-                    keyRow(ServiceKeyField(speech).id(speech.rawValue))
-                }
-                ForEach(LocalModel.allCases) { LocalModelRow(model: $0) }
-                SettingsRow(symbol: "apple.logo", title: "Apple speech", detail: "Built into macOS, nothing to download. One language at a time.") {
-                    Text(models.active == nil ? (SpeechService.cloud == nil || engine == "local" ? "In use" : "Backup") : "Last resort")
-                        .foregroundStyle(.secondary)
+                    speechModelRow
+                    KeyRow(account: speech.account ?? "", name: speech.name) { ServiceKeyField(speech) }
+                        .id(speech.rawValue)
                 }
             }
 
-            SettingsGroup(title: "Cleanup and recaps", footer: textFooter) {
-                SettingsRow(symbol: "sparkles", title: "Text goes to", detail: text.blurb) {
+            SettingsGroup(title: "Cleanup and commands", footer: textFooter) {
+                SettingsRow(symbol: "sparkles", title: "Service", detail: text.blurb) {
                     Picker("", selection: $textChoice) {
                         ForEach(TextService.allCases) { t in
                             if t == .local { Divider() }
-                            Text(t == .local ? "On this Mac" : t.name).tag(t.rawValue)
+                            Text(t == .local ? "Only this Mac" : t.name).tag(t.rawValue)
                         }
                     }
                     .labelsHidden()
                     .fixedSize()
                     .onChange(of: textChoice) { SyncedStyle.push(Prefs.Key.textService) }
                 }
-                // One key for both when it's the same service (Groq, OpenAI).
-                if text != .local, text.account != speech.account {
-                    keyRow(ServiceKeyField(text).id(text.rawValue))
+                if text != .local {
+                    SettingsRow(symbol: "bolt", title: "Model",
+                                detail: "Runs after every dictation, so a fast one. Empty is \(text.name)'s pick, in grey.") {
+                        ModelField(key: text.modelKey(.fast), placeholder: text.defaultModel(.fast)).id(text.modelKey(.fast))
+                    }
+                    keyRow(for: text, above: speech != .local && text.account == speech.account ? "speech" : nil)
+                }
+            }
+
+            if text != .local {
+                SettingsGroup(title: "Recaps, names and \(Shortcut.command.twice)", footer: recapFooter) {
+                    SettingsRow(symbol: "doc.text", title: "Service",
+                                detail: recap == text ? "The same as cleanup. Pick another to use its key here, say Claude on your Anthropic credit."
+                                    : recap.blurb) {
+                        Picker("", selection: $recapChoice) {
+                            Text("Same as cleanup").tag("")
+                            Divider()
+                            ForEach(TextService.allCases.filter { $0 != .local }) { Text($0.name).tag($0.rawValue) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .onChange(of: recapChoice) { SyncedStyle.push(Prefs.Key.recapService) }
+                    }
+                    SettingsRow(symbol: "brain", title: "Model",
+                                detail: recap == .groq ? "Meeting recaps and follow-up emails. A different model from cleanup gets its own free allowance."
+                                    : recap == .openrouter
+                                    ? "A smarter one than for cleanup, and it can be another company's: Claude Sonnet wrote the best recaps in our tests."
+                                    : "Runs a few times a day, so a smarter one is worth it.") {
+                        ModelField(key: recap.modelKey(.main), placeholder: recap.defaultModel(.main)).id(recap.modelKey(.main))
+                    }
+                    if recap != text {
+                        keyRow(for: recap, above: speech != .local && recap.account == speech.account ? "speech" : recap.account == text.account ? "cleanup" : nil)
+                    }
+                }
+            }
+
+            SettingsGroup(title: "On this Mac",
+                          footer: "Free and offline. They step in when you're offline or the service is slow, and do everything with Only this Mac. Meetings go to Parakeet first when it's here.") {
+                ForEach(LocalModel.allCases) { LocalModelRow(model: $0) }
+                SettingsRow(symbol: "apple.logo", title: "Apple speech", detail: "Built into macOS, nothing to download. One language at a time.") {
+                    Text(models.active == nil ? (SpeechService.cloud == nil || engine == "local" ? "In use" : "Backup") : "Last resort")
+                        .foregroundStyle(.secondary)
                 }
                 SettingsRow(symbol: localText == LocalText.Kind.server.rawValue ? "server.rack" : "apple.intelligence",
                             title: "Text on this Mac", detail: localTextDetail) {
@@ -384,43 +486,105 @@ private struct SpeechSettings: View {
             if localText == LocalText.Kind.server.rawValue { LocalServerGroup() }
 
             if speech == .groq || text == .groq { GroqUsageGroup() }
-
-            SettingsGroup(title: "Advanced", footer: "Empty means the service's own default, shown in grey.") {
-                if speech != .local {
-                    SettingsRow(symbol: "waveform", title: "Speech model", detail: "The \(speech.name) model that transcribes.") {
-                        ModelField(key: speech.modelKey, placeholder: speech.defaultModel.isEmpty ? "Default" : speech.defaultModel)
-                            .id(speech.modelKey)
-                    }
-                }
-                if text != .local {
-                    SettingsRow(symbol: "cpu", title: "Cleanup model", detail: "The \(text.name) model that tidies up dictation and runs commands.") {
-                        ModelField(key: text.modelKey(.fast), placeholder: text.defaultModel(.fast)).id(text.modelKey(.fast))
-                    }
-                    SettingsRow(symbol: "doc.text", title: "Recap model",
-                                detail: text == .groq ? "Meeting recaps and follow-up emails. A different model from cleanup gets its own free allowance."
-                                    : "Meeting recaps, names and follow-up emails.") {
-                        ModelField(key: text.modelKey(.main), placeholder: text.defaultModel(.main)).id(text.modelKey(.main))
-                    }
-                }
-            }
         }
     }
 
     private var speech: SpeechService { SpeechService(rawValue: engine) ?? .groq }
     private var text: TextService { TextService(rawValue: textChoice) ?? .groq }
+    /// Who writes recaps: its own service when one is picked, or the cleanup one.
+    private var recap: TextService {
+        TextService(rawValue: recapChoice).flatMap { $0 == .local ? nil : $0 } ?? text
+    }
 
-    private func keyRow(_ field: some View) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(symbol: "key", title: "API key") { EmptyView() }
-            field
-                .padding(.leading, 52)
-                .padding(.trailing, 12)
-                .padding(.bottom, 12)
+    /// The service's key, or a line saying it's the one entered for speech or cleanup above.
+    @ViewBuilder private func keyRow(for service: TextService, above: String?) -> some View {
+        if let above {
+            SettingsRow(symbol: "key", title: "\(service.name) key", detail: "The same one as for \(above), above.") { EmptyView() }
+        } else {
+            KeyRow(account: service.account ?? "", name: service.name) { ServiceKeyField(service) }
+                .id(service.rawValue)
         }
+    }
+
+    /// The model for speech: a menu for Groq and OpenRouter, whose models we've tested, a field for the rest.
+    @ViewBuilder private var speechModelRow: some View {
+        switch speech {
+        case .openrouter:
+            SettingsRow(symbol: "dial.medium", title: "Model", detail: openRouterNote) {
+                Picker("", selection: $openRouterModel) {
+                    Text("\(SpeechService.openRouterModels[0].name) · \(SpeechService.openRouterModels[0].price)").tag("")
+                    ForEach(SpeechService.openRouterModels.dropFirst(), id: \.id) { Text("\($0.name) · \($0.price)").tag($0.id) }
+                    if !openRouterModel.isEmpty, !SpeechService.openRouterModels.contains(where: { $0.id == openRouterModel }) {
+                        Text(openRouterModel).tag(openRouterModel)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        case .groq:
+            SettingsRow(symbol: "dial.medium", title: "Model",
+                        detail: groqModel == "whisper-large-v3"
+                            ? "Fewer mistakes in Italian than turbo in our tests, a little slower. $0.11 an hour past the free plan."
+                            : "The fastest of all in our tests, about half a second. $0.04 an hour past the free plan.") {
+                Picker("", selection: $groqModel) {
+                    Text("Whisper large v3 turbo").tag("")
+                    Text("Whisper large v3").tag("whisper-large-v3")
+                    if !groqModel.isEmpty, groqModel != "whisper-large-v3", groqModel != "whisper-large-v3-turbo" {
+                        Text(groqModel).tag(groqModel)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        default:
+            SettingsRow(symbol: "dial.medium", title: "Model", detail: "Empty is \(speech.name)'s own, in grey.") {
+                ModelField(key: speech.modelKey, placeholder: speech.defaultModel.isEmpty ? "Default" : speech.defaultModel)
+                    .id(speech.modelKey)
+            }
+        }
+    }
+
+    /// What the chosen OpenRouter model is good at, under the picker. All of them are paid through the one key.
+    private var openRouterNote: String {
+        let id = openRouterModel.isEmpty ? SpeechService.openRouterModels[0].id : openRouterModel
+        guard let m = SpeechService.openRouterModels.first(where: { $0.id == id }) else {
+            return "A model of your choosing, paid through your OpenRouter key."
+        }
+        return m.note
     }
 }
 
-extension SpeechSettings {
+/// An API key: "Saved" and Change when there's one, the field to paste it when there isn't.
+private struct KeyRow<Field: View>: View {
+    let account: String
+    let name: String
+    @ViewBuilder var field: Field
+    @State private var editing = false
+    @State private var saved = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow(symbol: "key", title: "\(name) key",
+                        detail: saved ? "Saved in iCloud Keychain, so your iPhone has it too." : "Paste it here to use \(name).") {
+                if saved {
+                    Button(editing ? "Done" : "Change") {
+                        editing.toggle()
+                        saved = Keychain.key(account) != nil
+                    }
+                }
+            }
+            if !saved || editing {
+                field
+                    .padding(.leading, 54)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 12)
+            }
+        }
+        .onAppear { saved = Keychain.key(account) != nil }
+    }
+}
+
+extension ServicesSettings {
     fileprivate var localTextDetail: String {
         let role = text == .local || Chat.chain(.fast).allSatisfy({ $0.service == .local })
             ? "Cleans up text and writes meeting recaps." : "Cleans up text and writes recaps when \(text.name) is slow or out of reach."
@@ -432,6 +596,7 @@ extension SpeechSettings {
 
     fileprivate var enginesFooter: String {
         if engine == "local", models.active == nil { return "Download a model above to keep the audio on this Mac. Until then, Groq is used." }
+        // Meetings go to Parakeet first, whatever is picked here.
         if engine == "local" { return "The audio never leaves this Mac." }
         let name = speech.name
         let fallback = speech != .groq && speech.key == nil ? " Until it has a key, Groq is used." : ""
@@ -439,10 +604,16 @@ extension SpeechSettings {
     }
 
     fileprivate var textFooter: String {
-        if text == .local { return "Nothing leaves this Mac: no Claude for names, no Ask. Commands (right ⌥) still use Groq, as nothing here can do them." }
+        if text == .local { return "Nothing leaves this Mac: no names fixed after a call, no Ask. Commands (\(Shortcut.command.twice)) still use Groq, as nothing here can do them." }
         let fallback = text != .groq && text.key == nil ? " Until it has a key, Groq is used." : ""
         let then = text == .groq ? "the text model on this Mac takes over" : "Groq takes over, then the text model on this Mac"
-        return "Cleanup, commands, meeting recaps and follow-ups. When \(text.name) fails, \(then).\(fallback)"
+        return "Cleaning up what you dictate, and commands like “make it shorter”. When \(text.name) fails, \(then).\(fallback)"
+    }
+
+    fileprivate var recapFooter: String {
+        let fallback = recap != text && recap.key == nil ? " Until \(recap.name) has a key, \(text.name) does these." : ""
+        let then = recap != text ? "\(text.name) takes over, then Groq" : recap == .groq ? "the text model on this Mac takes over" : "Groq takes over"
+        return "Meeting recaps, names after a call, follow-ups, Ask and \(Shortcut.command.twice) questions about the screen. When \(recap.name) fails, \(then).\(fallback)"
     }
 }
 
@@ -568,7 +739,7 @@ private struct GroqUsageGroup: View {
     @State private var checking = false
 
     var body: some View {
-        SettingsGroup(title: "Today on Groq's free plan", footer: footer) {
+        SettingsGroup(title: "Groq's free plan today", footer: footer) {
             UsageRow(symbol: "waveform", title: "Transcriptions",
                      detail: "One per dictation (two in English and Italian mode while plenty are left), plus one per early part.", usage: speech)
             UsageRow(symbol: "sparkles", title: "Cleanups and commands",
@@ -577,9 +748,9 @@ private struct GroqUsageGroup: View {
                 SettingsRow(symbol: "pause.circle", title: "\(r.model) is resting until \(r.until.formatted(date: .omitted, time: .shortened))",
                             detail: "Groq turned it away for going over a limit. Until then this Mac does its work.") { EmptyView() }
             }
-            if let refusal = GroqLimits.lastRefusal, refusal.date.timeIntervalSinceNow > -86_400 {
-                SettingsRow(symbol: "exclamationmark.triangle", title: "Last turned away \(refusal.date.formatted(.relative(presentation: .named)))",
-                            detail: refusal.message.components(separatedBy: ". Need more").first) { EmptyView() }
+            if let refusal = GroqLimits.lastRefusal, refusal.date.timeIntervalSinceNow > -3600 {
+                SettingsRow(symbol: "exclamationmark.triangle", title: "Groq said no \(refusal.date.formatted(.relative(presentation: .named)))",
+                            detail: Self.plain(refusal.message)) { EmptyView() }
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -594,6 +765,16 @@ private struct GroqUsageGroup: View {
         }
     }
 
+    /// Groq's refusal ("Rate limit reached for model … on tokens per minute (TPM) …") in a few plain words.
+    private static func plain(_ message: String) -> String {
+        let m = message.lowercased()
+        let why = m.contains("per day") ? "that model's allowance for the day ran out"
+            : m.contains("per minute") ? "too much in one minute"
+            : m.contains("per hour") ? "too much audio in one hour"
+            : "over one of its limits"
+        return "On the free plan, \(why). This Mac did the work in the meantime."
+    }
+
     /// Models Groq turned away that are still waiting it out.
     private var resting: [(model: String, until: Date)] {
         [Groq.speechModelInUse, Prefs.cleanupModel, Prefs.recapModel].reduce(into: []) { out, m in
@@ -602,7 +783,7 @@ private struct GroqUsageGroup: View {
     }
 
     private var footer: String {
-        "Counted per model, and it isn't a reset at midnight: each one you use comes back on its own, spread over 24 hours. There are also limits per minute (10 requests) and on audio (30 minutes an hour, 2 hours a day), which Groq doesn't report. When a limit is hit, that model rests until Groq says, and this Mac does its work."
+        "Each one you use comes back on its own within 24 hours, not all at midnight. Groq also limits each minute and the hours of audio, without saying how much is left. When it says no, this Mac does the work until Groq is ready again."
     }
 
     private func check() async {
@@ -649,13 +830,14 @@ private struct UsageRow: View {
 
 // MARK: - Permissions
 
-private struct PermissionSettings: View {
+/// The two permissions, in General.
+private struct PermissionsGroup: View {
     @Environment(DictationController.self) private var controller
     @State private var mic = Permissions.microphone
 
     var body: some View {
-        SettingsPage {
-            SettingsGroup(title: "\(AppInfo.name) needs", footer: "Nothing is recorded unless you double-tap the right ⌘ or ⌥.") {
+        Group {
+            SettingsGroup(title: "\(AppInfo.name) needs", footer: "Nothing is recorded unless you use a shortcut or take notes of a call.") {
                 SettingsRow(symbol: "mic", title: "Microphone", detail: "To hear what you say.") {
                     status(mic == .allowed) {
                         if mic == .notAsked {
@@ -712,10 +894,6 @@ struct PermissionRow: View {
 
 struct GroqKeyField: View {
     var body: some View { ServiceKeyField(TextService.groq) }
-}
-
-struct ClaudeKeyField: View {
-    var body: some View { ServiceKeyField(TextService.claude) }
 }
 
 // MARK: - Meetings
@@ -789,8 +967,8 @@ private struct MeetingSettings: View {
                 }
             }
 
-            SettingsGroup(title: "Names",
-                          footer: "Names from your Dictionary are always used too, and in Google Meet the names on the video tiles. Turn on captions in Meet and each sentence gets the name of who said it. The names go to Claude when it's set up below.") {
+            SettingsGroup(title: "Names and place",
+                          footer: "Names from your Dictionary are always used too, and in Google Meet the names on the video tiles. Turn on captions in Meet and each sentence gets the name of who said it. After the call, names misheard in the transcript are fixed.") {
                 SettingsRow(symbol: "calendar", title: "Names from Calendar",
                             detail: calendarDenied ? "Calendar access is off. Turn it on in System Settings → Privacy & Security → Calendars."
                                 : "Reads who's invited to the call, so their names are spelled right.") {
@@ -804,9 +982,6 @@ private struct MeetingSettings: View {
                             }
                         }
                 }
-            }
-
-            SettingsGroup(title: "Place") {
                 SettingsRow(symbol: "location", title: "Where you are",
                             detail: placeDenied ? "Location access is off. Turn it on in System Settings → Privacy & Security → Location Services."
                                 : "When the Calendar event doesn't say where, the notes keep where this Mac was: “Via Roma 1, Torino”.") {
@@ -840,16 +1015,6 @@ private struct MeetingSettings: View {
                 }
             }
 
-            SettingsGroup(title: "Claude",
-                          footer: "After the call, Claude reads the transcript, fixes misheard names (people, companies, products) and works out who Person 1, Person 2… are. It sends the transcript to Anthropic, so it's off when text stays on this Mac. Without it, the service for recaps does the same, less well. About $0.10 for an hour of call, paid from your Anthropic credit.") {
-                VStack(alignment: .leading, spacing: 0) {
-                    SettingsRow(symbol: "key", title: "API key") { EmptyView() }
-                    ClaudeKeyField()
-                        .padding(.leading, 52)
-                        .padding(.trailing, 12)
-                        .padding(.bottom, 12)
-                }
-            }
         }
         .onReceive(NotificationCenter.default.publisher(for: VoiceBook.changed)) { _ in voices = VoiceBook.all() }
         .onReceive(NotificationCenter.default.publisher(for: MeetingNotes.folderChanged)) { _ in inCloud = MeetingNotes.inCloud }
@@ -857,8 +1022,8 @@ private struct MeetingSettings: View {
 
     private var speechFooter: String {
         let cloud = SpeechService.cloud?.service.name ?? "Apple's speech"
-        if models.state(.parakeet) == .ready { return "If Parakeet fails on a piece, \(cloud) does it." }
-        return "Download Parakeet in Speech for better meeting notes. Until then, \(cloud) does it."
+        if models.state(.parakeet) == .ready { return "If Parakeet fails on a piece, \(cloud) does it. Change it in Services." }
+        return "Download Parakeet in Services for better meeting notes. Until then, \(cloud) does it."
     }
 }
 

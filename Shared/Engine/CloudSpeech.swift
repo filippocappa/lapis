@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Speech to text on the paid services (OpenAI, ElevenLabs, Deepgram, AssemblyAI), answering the way Groq does:
+/// Speech to text on the paid services (OpenRouter, OpenAI, ElevenLabs, Deepgram, AssemblyAI), answering the way Groq does:
 /// the text, the language, and sentences with their times, which meetings need to tell apart who said what.
 /// Groq itself keeps its own path (Groq.transcribe), with its primer and free-plan limits.
 enum CloudSpeech {
@@ -17,6 +17,8 @@ enum CloudSpeech {
         case .groq:
             t = try await Groq.transcribe(wav: audio, key: key, prompt: words.joined(separator: ", "), language: language,
                                           filename: filename, timeout: timeout)
+        case .openrouter:
+            t = try await openRouter(key: key, audio: audio, filename: filename, words: words, language: language, timeout: timeout)
         case .openai:
             t = try await openAI(key: key, audio: audio, filename: filename, words: words, language: language, timeout: timeout)
         case .elevenlabs:
@@ -65,6 +67,62 @@ enum CloudSpeech {
         let r = try JSONDecoder().decode(R.self, from: data)
         let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let segments = (r.segments ?? []).map { Groq.Segment(start: $0.start, end: $0.end, text: $0.text.trimmingCharacters(in: .whitespaces)) }
+        return Groq.Transcript(text: text, language: code2(r.language) ?? language, segments: segments)
+    }
+
+    // MARK: OpenRouter
+
+    /// One key for every company's speech model; MAI Transcribe by default. The audio goes inline as base64.
+    /// Sentences with times come back with `verbose_json`, if the model gives them.
+    private static func openRouter(key: String, audio: Data, filename: String, words: [String], language: String?,
+                                   timeout: TimeInterval) async throws -> Groq.Transcript {
+        let model = SpeechService.openrouter.model
+        let encoded = audio.base64EncodedString()
+        func request(_ words: [String], verbose: Bool) async throws -> (Data, Int) {
+            var body: [String: Any] = ["model": model,
+                                       "input_audio": ["data": encoded, "format": (filename as NSString).pathExtension]]
+            if verbose {
+                body["response_format"] = "verbose_json"
+                body["timestamp_granularities"] = ["segment"]
+            }
+            if let language { body["language"] = language }
+            if !words.isEmpty { body["keyterms"] = Array(words.prefix(100)) }
+            var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/audio/transcriptions")!)
+            req.httpMethod = "POST"
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(AppInfo.name, forHTTPHeaderField: "X-Title")
+            req.timeoutInterval = timeout
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, resp) = try await withDeadline(timeout) { [req] in try await URLSession.shared.data(for: req) }
+            return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        // MAI often says "too many" when pieces of a meeting go at once: wait a moment and try again, twice.
+        func send(_ words: [String], verbose: Bool) async throws -> (Data, Int) {
+            var (data, code) = try await request(words, verbose: verbose)
+            for wait in [1.0, 2.5] where code == 429 {
+                try await Task.sleep(for: .seconds(wait))
+                (data, code) = try await request(words, verbose: verbose)
+            }
+            return (data, code)
+        }
+        var (data, code) = try await send(words, verbose: true)
+        // Words to listen for, and sentences with times, aren't offered by every model: ask again without them.
+        if code == 400, !words.isEmpty { (data, code) = try await send([], verbose: true) }
+        if code == 400 { (data, code) = try await send([], verbose: false) }
+        try check(data, code, "OpenRouter")
+        struct R: Decodable {
+            struct S: Decodable { let start: Double; let end: Double; let text: String }
+            let text: String; let language: String?; let segments: [S]?
+        }
+        let r = try JSONDecoder().decode(R.self, from: data)
+        // Scribe writes the sounds it hears, "[rumore in sottofondo]", "(laughs)": not words anyone said.
+        func spoken(_ s: String) -> String {
+            s.replacingOccurrences(of: #"\s*[\[(][^\])]{1,40}[\])]"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let text = spoken(r.text)
+        let segments = (r.segments ?? []).map { Groq.Segment(start: $0.start, end: $0.end, text: spoken($0.text)) }.filter { !$0.text.isEmpty }
         return Groq.Transcript(text: text, language: code2(r.language) ?? language, segments: segments)
     }
 

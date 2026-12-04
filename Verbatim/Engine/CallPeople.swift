@@ -15,6 +15,8 @@ enum CallPeople {
         var found: [String] = []
         for running in NSRunningApplication.runningApplications(withBundleIdentifier: call.app.bundleID) {
             let app = AXUIElementCreateApplication(running.processIdentifier)
+            // A busy browser can stall Accessibility calls for seconds: give up quickly.
+            AXUIElementSetMessagingTimeout(app, 0.3)
             for window in (value(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
                 guard let title = value(window, kAXTitleAttribute) as? String, title.hasPrefix("Meet") else { continue }
                 var budget = 4000
@@ -125,6 +127,8 @@ enum CallPeople {
         guard call.service == "meet.google.com" else { return nil }
         for running in NSRunningApplication.runningApplications(withBundleIdentifier: call.app.bundleID) {
             let app = AXUIElementCreateApplication(running.processIdentifier)
+            // A busy browser can stall Accessibility calls for seconds: give up quickly.
+            AXUIElementSetMessagingTimeout(app, 0.3)
             for window in (value(app, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
                 guard let title = value(window, kAXTitleAttribute) as? String, title.hasPrefix("Meet") else { continue }
                 var budget = 4000

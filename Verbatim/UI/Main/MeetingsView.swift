@@ -322,7 +322,7 @@ struct MeetingsView: View {
     }
 
     private func isLive(_ m: MeetingFile) -> Bool {
-        (controller.isRecording && controller.lastFile == m.url) || importer.file == m.url
+        ((controller.isRecording && controller.lastFile == m.url) || controller.finishing == m.url) || importer.file == m.url
     }
 
     /// What a recording being transcribed is up to.

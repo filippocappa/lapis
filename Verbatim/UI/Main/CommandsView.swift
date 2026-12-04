@@ -20,8 +20,9 @@ struct CommandsView: View {
                     Text("Commands")
                         .font(.pageTitle)
                     HStack(spacing: 8) {
-                        KeyCaps(keys: ["⌥", "⌥"])
-                        Text("Double-tap the right Option key, say what you want, then tap it once to run it.")
+                        KeyCaps(keys: Shortcut.command.caps)
+                        Text(Shortcut.command.key == .off ? "The Command shortcut is off. Pick a key for it in Settings → Shortcuts."
+                             : "Double-tap \(Shortcut.command.key.phrase), say what you want, then tap it once to run it.")
                             .foregroundStyle(.secondary)
                     }
                 }
