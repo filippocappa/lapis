@@ -53,7 +53,7 @@ final class NotchPanel: NSPanel {
         let interactive: Bool = {
             if dictating { return controller.phase.isInteractive }
             switch meeting {
-            case .offer, .cantHear, .saved: return true
+            case .offer, .cantHear, .saved, .bot(.joining), .bot(.waiting): return true
             default: return false
             }
         }()
@@ -279,6 +279,45 @@ struct MeetingContent: View {
             HStack(spacing: 9) {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                 Text(message).truncationMode(.tail).frame(maxWidth: 340, alignment: .leading)
+            }
+            .padding(.horizontal, 15)
+        case let .bot(bot):
+            BotContent(bot: bot)
+        }
+    }
+}
+
+/// The meeting bot on its way into a call for you, waiting to be let in, in, or back out.
+private struct BotContent: View {
+    let bot: DictationController.MeetingPill.Bot
+
+    var body: some View {
+        switch bot {
+        case .joining, .waiting:
+            HStack(spacing: 9) {
+                AppIcon(bundleID: "", service: "meet.google.com")
+                Text(bot == .joining ? "The bot is joining" : "The bot is waiting to be let in")
+                PillButton(title: "Call Back") { MeetingController.shared.recallBot() }
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 7)
+        case let .inCall(title):
+            HStack(spacing: 9) {
+                AppIcon(bundleID: "", service: "meet.google.com")
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle().fill(.red).frame(width: 8, height: 8)
+                            .overlay(Circle().strokeBorder(.black.opacity(0.4), lineWidth: 1))
+                            .offset(x: 2, y: 2)
+                    }
+                Text("The bot is in, taking notes")
+            }
+            .help(title)
+            .padding(.leading, 8)
+            .padding(.trailing, 16)
+        case let .out(reason):
+            HStack(spacing: 9) {
+                Image(systemName: "person.crop.circle.badge.xmark").foregroundStyle(.orange)
+                Text(reason).truncationMode(.tail).frame(maxWidth: 340, alignment: .leading)
             }
             .padding(.horizontal, 15)
         }

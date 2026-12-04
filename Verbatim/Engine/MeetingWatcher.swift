@@ -72,6 +72,9 @@ final class MeetingWatcher {
     /// Every service logo that may be needed, so they're ready before the first call.
     static var serviceDomains: [String] { Array(Set(webCalls.map(\.domain))) }
 
+    /// Processes to look past: the meeting bot's Chrome, whose window shows a call that isn't yours.
+    static var ignored: Set<pid_t> = []
+
     /// Called on every change: a call started (non-nil) or ended (nil).
     var onChange: ((Call?) -> Void)?
     private(set) var current: Call?
@@ -145,7 +148,8 @@ final class MeetingWatcher {
 
     /// "Google Meet" when one of the browser's windows shows a call. Needs Accessibility, which Verbatim already has.
     private static func webCall(_ app: App) -> (name: String, domain: String)? {
-        for running in NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID) {
+        for running in NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID)
+        where !ignored.contains(running.processIdentifier) {
             let element = AXUIElementCreateApplication(running.processIdentifier)
             // A busy browser can stall Accessibility calls for seconds: give up quickly.
             AXUIElementSetMessagingTimeout(element, 0.3)

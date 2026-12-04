@@ -208,7 +208,7 @@ final class MeetingImport {
         // Nothing is written until the new note is ready (`hold`), and it keeps the old note's file name.
         let notes = MeetingNotes(title: m.title, bundleID: m.bundleID ?? "", service: m.service, started: m.started,
                                  people: names, length: length > 0 ? length : nil, location: m.location,
-                                 replacing: m.url, hold: true)
+                                 via: m.via, replacing: m.url, hold: true)
         notes.speakers = people
         notes.typed = m.typed
         if samples.isEmpty {

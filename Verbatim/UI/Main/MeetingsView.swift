@@ -76,6 +76,7 @@ struct MeetingsView: View {
     /// A time Ask's answer pointed to ("12:34"): the open meeting shows that line.
     @State private var seek: String?
     @State private var upcoming: [MeetingCalendar.Upcoming] = []
+    @State private var sendingBot = false
     @AppStorage(Prefs.Key.meetingCalendar) private var calendarOn = false
     private var controller: MeetingController { .shared }
     private var importer: MeetingImport { .shared }
@@ -106,6 +107,7 @@ struct MeetingsView: View {
                     HStack {
                         Button("Take Notes Now") { controller.start() }
                         Button("In Person") { controller.startInPerson() }
+                        Button("Send the Bot…") { sendingBot = true }
                         Button("Transcribe a Recording…") { importer.pick() }
                     }
                     .buttonStyle(.glass)
@@ -127,7 +129,8 @@ struct MeetingsView: View {
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         .dropdown(isPresented: $starting, anchor: startFrame.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY), edge: .leading) {
-            TakeNotesPanel(call: { controller.start() }, inPerson: { controller.startInPerson() }, recording: { importer.pick() })
+            TakeNotesPanel(call: { controller.start() }, inPerson: { controller.startInPerson() }, recording: { importer.pick() },
+                           bot: { starting = false; sendingBot = true })
         }
         .navigationTitle("Meetings")
         // Like the other pages: no title in the toolbar, and no bar behind it when the pointer goes up there.
@@ -151,7 +154,13 @@ struct MeetingsView: View {
                         Label("Stop Notes", systemImage: "stop.fill").labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(.glass)
-                    .help("Stop and write the recap")
+                    .help(controller.bot == nil ? "Stop and write the recap" : "Call the bot back and write the recap")
+                } else if controller.bot != nil {
+                    Button { controller.recallBot() } label: {
+                        Label("Call Back the Bot", systemImage: "xmark").labelStyle(.titleAndIcon)
+                    }
+                    .buttonStyle(.glass)
+                    .help("The bot hasn't been let in yet")
                 } else {
                     // Red glass: the toolbar's own prominent button, so it's the same size as the rest, with a
                     // see-through red rather than a flat one.
@@ -242,6 +251,7 @@ struct MeetingsView: View {
         }
         #endif
         .onChange(of: search) { _, new in if !new.isEmpty { open = nil } }
+        .sheet(isPresented: $sendingBot) { SendBotSheet() }
         .sheet(isPresented: $asking) {
             MeetingAskView(meeting: opened, seek: { time in
                 asking = false
@@ -362,6 +372,7 @@ private struct UpNext: View {
                         Text(subtitle(now)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 12)
+                    if event.botCanJoin { BotButton(event: event, large: true) }
                     if event.link != nil {
                         Button { event.join() } label: { Text("Join").padding(.horizontal, 10) }
                             .buttonStyle(.glassProminent).controlSize(.extraLarge).tint(.blue)
@@ -406,6 +417,37 @@ private struct UpNext: View {
     }
 }
 
+/// The bot for a Calendar meeting: send it (now, or booked for when the meeting starts), or see it's going.
+private struct BotButton: View {
+    let event: MeetingCalendar.Upcoming
+    let large: Bool
+    private var controller: MeetingController { .shared }
+
+    var body: some View {
+        Group {
+            if controller.botEvent?.id == event.id {
+                Button { controller.recallBot() } label: { label("Call Back Bot", "xmark") }
+                    .help("The bot is on this call for you")
+            } else if controller.botBooked.contains(event.id) {
+                Button { controller.unbookBot(event) } label: { label("Bot at \(event.start.shortTime)", "checkmark") }
+                    .help("The bot joins this call when it starts. Click to cancel.")
+            } else {
+                Button { controller.sendBot(to: event) } label: { label("Send Bot", "person.badge.clock") }
+                    .help(event.start.timeIntervalSinceNow < 120
+                          ? "Send the bot in your place: it joins, takes the notes and leaves when the call ends"
+                          : "The bot joins this call for you when it starts")
+                    .disabled(controller.bot != nil)
+            }
+        }
+        .buttonStyle(.glass)
+        .controlSize(large ? .extraLarge : .small)
+    }
+
+    private func label(_ title: String, _ symbol: String) -> some View {
+        Label(title, systemImage: symbol).labelStyle(.titleAndIcon)
+    }
+}
+
 /// A meeting later on, small.
 private struct LaterRow: View {
     let event: MeetingCalendar.Upcoming
@@ -416,6 +458,7 @@ private struct LaterRow: View {
             Text(event.title).lineLimit(1)
             Spacer(minLength: 8)
             Text(event.when).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            if event.botCanJoin { BotButton(event: event, large: false) }
             if event.link != nil {
                 Button("Join") { event.join() }.buttonStyle(.glass).controlSize(.small)
             }

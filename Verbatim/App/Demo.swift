@@ -22,6 +22,122 @@ nonisolated final class FileLiveSource: LiveSource, @unchecked Sendable {
 }
 
 enum Demo {
+    /// -testBotNotes: the notes side of the bot without a call. The audio goes in as if from the page, in 0.25 s
+    /// pieces at -botSpeed times real time (4), and each line's speaker as Meet's captions would name them (0.8 s
+    /// after they start talking, then every second while they do). Then Stop, and the note is printed.
+    @MainActor
+    static func testBotNotes(_ path: String) async {
+        let d = UserDefaults.standard
+        let audio = load16k(URL(fileURLWithPath: path))
+        func lines(_ key: String) -> [String] {
+            (d.string(forKey: key).flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? "")
+                .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        let spans = lines("botSpans").map { $0.split(separator: " ").compactMap { Double($0) } }
+        let who = lines("botWho")
+        var events: [(at: Double, name: String)] = []
+        for (span, name) in zip(spans, who) where span.count == 2 {
+            var t = span[0] + 0.8
+            while t < span[1] + 0.5 { events.append((t, name)); t += 1 }
+        }
+        events.sort { $0.at < $1.at }
+        print("audio: \(audio.count / 16000) s, \(events.count) caption updates from \(Set(who).count) people")
+        let bot = MeetingBot(link: URL(string: "https://meet.google.com/abc-defg-hij")!, name: "Verbatim")
+        let c = MeetingController.shared
+        c.testBotNotes(bot)
+        guard c.isRecording, let file = c.lastFile else { print("notes didn't start"); return }
+        let speed = d.double(forKey: "botSpeed") > 0 ? d.double(forKey: "botSpeed") : 4
+        var i = 0
+        while i < audio.count {
+            let piece = Array(audio[i..<min(i + 4000, audio.count)])
+            bot.audio.add(piece, at: i)
+            i += piece.count
+            let now = Double(i) / Clip.sampleRate
+            while let e = events.first, e.at <= now { bot.onHeard?(e.name, e.at); events.removeFirst() }
+            try? await Task.sleep(for: .seconds(0.25 / speed))
+        }
+        print("fed, stopping")
+        await c.stop()?.value
+        print("=== NOTE \(file.path)")
+        print((try? String(contentsOf: file, encoding: .utf8)) ?? "(no note)")
+    }
+
+    /// -testBot: the bot alone, without notes. Prints each state and each person heard as it happens.
+    @MainActor
+    static func testBot(_ link: String) async {
+        let d = UserDefaults.standard
+        guard let url = URL(string: link) else { print("not a link: \(link)"); return }
+        let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: ".")
+        let out = d.string(forKey: "botOut").map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory.appending(path: "Verbatim bot \(stamp)")
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let bot = MeetingBot(link: url, name: d.string(forKey: "botName") ?? "Verbatim", chatMessage: d.string(forKey: "botChat"))
+        bot.debugFolder = out
+        var heard: [(Double, String)] = []
+        bot.onHeard = { name, at in
+            heard.append((at, name))
+            print(String(format: "%7.2f  %@", at, name))
+        }
+        bot.onState = { print("state: \($0)") }
+        let seconds = d.double(forKey: "botSeconds")
+        if seconds > 0 {
+            Task {
+                // Counted from when the bot is let in.
+                while bot.joinedAt == nil, !bot.state.isOver { try? await Task.sleep(for: .seconds(1)) }
+                try? await Task.sleep(for: .seconds(seconds))
+                bot.leave()
+            }
+        }
+        print("bot → \(url.absoluteString)\nwriting to \(out.path)")
+        await bot.run(visible: d.bool(forKey: "botVisible"), headless: d.bool(forKey: "botHeadless"))
+        let samples = bot.audio.samples(from: 0, to: bot.audio.sampleCount)
+        try? WAV.encode(samples).write(to: out.appending(path: "bot.wav"))
+        let tsv = heard.map { String(format: "%.2f\t%@", $0.0, $0.1) }.joined(separator: "\n")
+        try? tsv.write(to: out.appending(path: "speakers.tsv"), atomically: true, encoding: .utf8)
+        try? bot.people.sorted().joined(separator: "\n").write(to: out.appending(path: "people.txt"), atomically: true, encoding: .utf8)
+        print(String(format: "done: %@\n%.1f s of audio (loudest %.3f), %d caption changes, people: %@",
+                     String(describing: bot.state), Double(samples.count) / Clip.sampleRate, bot.audio.peakRMS,
+                     heard.count, bot.people.sorted().joined(separator: ", ")))
+        print(out.path)
+    }
+
+    @MainActor
+    static func testBotAudio(_ page: String) async {
+        let chrome = ChromeDevTools(profile: FileManager.default.temporaryDirectory.appending(path: "Verbatim bot audio test"))
+        let audio = BotAudio()
+        var chunks = 0
+        chrome.onEvent = { method, params in
+            guard method == "Runtime.bindingCalled", let payload = params["payload"] as? String,
+                  let json = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { return }
+            if json["t"] as? String == "log" { print("page:", json["m"] as? String ?? "") }
+            if json["t"] as? String == "audio", let frame = json["frame"] as? Int, let b64 = json["data"] as? String,
+               let samples = MeetingBot.samples(base64: b64) {
+                chunks += 1
+                audio.add(samples, at: frame)
+            }
+        }
+        do {
+            try await chrome.launch(visible: false, muted: true)
+            guard let url = Bundle.main.url(forResource: "bot-common", withExtension: "js") else { print("no script"); return }
+            try await chrome.prepare(script: try String(contentsOf: url, encoding: .utf8), binding: "__verbatimBot")
+            try await chrome.navigate(URL(fileURLWithPath: page))
+            try await Task.sleep(for: .seconds(2))
+            print("tracks seen:", try await chrome.evaluate("__vb.tracks()") ?? "?")
+            _ = try await chrome.evaluate("__vb.startCapture()")
+            try await Task.sleep(for: .seconds(8))
+            print("tracks seen:", try await chrome.evaluate("__vb.tracks()") ?? "?")
+        } catch { print("failed:", error.localizedDescription) }
+        chrome.close()
+        let s = audio.samples(from: 0, to: audio.sampleCount)
+        // Zero crossings per second ≈ twice the tone's pitch.
+        let tail = s.suffix(16_000)
+        var crossings = 0
+        for (a, b) in zip(tail, tail.dropFirst()) where (a < 0) != (b < 0) { crossings += 1 }
+        print(String(format: "%d chunks, %.2f s of audio, loudest %.3f, about %d Hz in the last second",
+                     chunks, Double(s.count) / Clip.sampleRate, audio.peakRMS, crossings / 2))
+        try? WAV.encode(s).write(to: FileManager.default.temporaryDirectory.appending(path: "bot-audio-test.wav"))
+    }
+
     @MainActor
     static func testMeeting(_ folder: URL) async {
         let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
@@ -169,6 +285,30 @@ enum Demo {
                 for b in captions.blocks { print("\(String(format: "%6.1f", b.at)) \(b.voice.map { "voice \($0)" } ?? "nobody"): \(b.text)") }
                 exit(0)
             }
+            return
+        }
+        // -testBot <Meet link> [-botName "Verbatim"] [-botChat "…"] [-botVisible YES] [-botHeadless YES] [-botSeconds 120] [-botOut <folder>]:
+        // sends the bot into the call and writes what it got: bot.caf (the call as it heard it), speakers.tsv (who
+        // was talking when, from the captions), people.txt. Stops when the call ends or after -botSeconds.
+        // -testBotAudio <page.html>: the bot's Chrome and page script on a page of your own (say, one that sends
+        // itself a tone over WebRTC), hearing for 8 s: does audio come out of the page, and how loud.
+        if let page = d.string(forKey: "testBotAudio") {
+            Task { await testBotAudio(page); exit(0) }
+            return
+        }
+        // -botSignIn YES: opens the bot's Chrome on Google's sign-in page, to link the bot's Google account once.
+        if d.bool(forKey: "botSignIn") {
+            do { try ChromeDevTools.openForSignIn() } catch { print(error.localizedDescription) }
+            exit(0)
+        }
+        // -testBotNotes <16 kHz wav> -botSpans <file of "start end" lines> -botWho <file of names, one a line>
+        // [-botSpeed 4]: the bot's notes without a call (see testBotNotes).
+        if let path = d.string(forKey: "testBotNotes") {
+            Task { await testBotNotes(path); exit(0) }
+            return
+        }
+        if let link = d.string(forKey: "testBot") {
+            Task { await testBot(link); exit(0) }
             return
         }
         // -testMeeting <folder>: plays the audio files in it, in name order, as the other side of a call,
@@ -719,13 +859,16 @@ enum Demo {
             Task { await testTap(prefix == "all" ? [] : [prefix], seconds: max(d.double(forKey: "tapSeconds"), 8)); exit(0) }
             return
         }
-        // -meetingPill offer|started|cantHear: shows that pill, for screenshots.
+        // -meetingPill offer|started|cantHear|botWaiting|botIn|botOut: shows that pill, for screenshots.
         if let pill = d.string(forKey: "meetingPill") {
             Task {
                 try? await Task.sleep(for: .seconds(1))
                 switch pill {
                 case "started": controller.showMeeting(.started(title: "Google Meet in Chrome", bundleID: "com.google.Chrome", service: "meet.google.com"))
                 case "cantHear": controller.showMeeting(.cantHear)
+                case "botWaiting": controller.showMeeting(.bot(.waiting))
+                case "botIn": controller.showMeeting(.bot(.inCall("Weekly with Marco")))
+                case "botOut": controller.showMeeting(.bot(.out("Nobody let the bot in.")))
                 case "listening": controller.demoPhase(.listening)
                 default: controller.showMeeting(.offer(app: "Chrome", title: "Google Meet in Chrome", bundleID: "com.google.Chrome", service: "meet.google.com"))
                 }

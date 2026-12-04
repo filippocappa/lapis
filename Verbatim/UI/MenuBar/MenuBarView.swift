@@ -119,9 +119,9 @@ private struct MeetingRow: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if meetings.isRecording || next != nil || last != nil { card }
+            if meetings.isRecording || meetings.bot != nil || next != nil || last != nil { card }
             // Starting notes isn't about the meeting above: its own row.
-            if !meetings.isRecording {
+            if !meetings.isRecording, meetings.bot == nil {
                 HStack(spacing: 8) {
                     Button { dismiss(); meetings.start() } label: {
                         Label("Take Notes", systemImage: "record.circle").frame(maxWidth: .infinity)
@@ -152,7 +152,7 @@ private struct MeetingRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(call.title).font(.callout.weight(.medium)).lineLimit(1)
                         HStack(spacing: 0) {
-                            Text("Taking notes · ")
+                            Text(meetings.bot == nil ? "Taking notes · " : "The bot is taking notes · ")
                             Text(started, style: .timer).monospacedDigit()
                         }
                         .font(.caption).foregroundStyle(.secondary)
@@ -167,6 +167,18 @@ private struct MeetingRow: View {
                         .tint(.red)
                 }
                 .buttonStyle(.glass).controlSize(.small)
+            } else if let bot = meetings.bot {
+                HStack(spacing: 10) {
+                    AppIcon(bundleID: "", service: "meet.google.com")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(meetings.botEvent?.title ?? "Google Meet").font(.callout.weight(.medium)).lineLimit(1)
+                        Text(bot.state == .waiting ? "The bot is waiting to be let in" : "The bot is joining")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button("Call Back") { meetings.recallBot() }
+                        .buttonStyle(.glass).controlSize(.small)
+                }
             } else if next != nil || last != nil {
                 Text("Meetings").font(.caption).foregroundStyle(.secondary)
                 if let next {
@@ -177,11 +189,20 @@ private struct MeetingRow: View {
                             Text(next.when).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 4)
+                        if next.botCanJoin {
+                            if meetings.botBooked.contains(next.id) {
+                                Button { meetings.unbookBot(next) } label: { Image(systemName: "person.badge.clock.fill") }
+                                    .help("The bot joins at \(next.start.shortTime). Click to cancel.")
+                            } else {
+                                Button("Send Bot") { meetings.sendBot(to: next) }
+                                    .help("The bot joins this call for you and takes the notes")
+                            }
+                        }
                         if next.link != nil {
                             Button("Join") { dismiss(); next.join() }
-                                .buttonStyle(.glass).controlSize(.small)
                         }
                     }
+                    .buttonStyle(.glass).controlSize(.small)
                 }
                 if let last {
                     Button {

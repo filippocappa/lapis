@@ -1,6 +1,30 @@
 # Bot per le riunioni: piano di lavoro
 
-Scritto il 4 dicembre 2026, per riprendere in una nuova chat. Niente di questo è ancora iniziato: c'è solo la ricerca.
+Scritto il 4 dicembre 2026, per riprendere in una nuova chat.
+
+## Aggiornamento, 4 dicembre: prima il bot sul Mac
+
+Abbiamo cambiato strada: **il primo bot gira sul Mac, dentro Verbatim, scritto da noi**. Niente Docker e niente server. Attendee su cappa resta l'opzione per quando il Mac è spento (sotto, il piano originale).
+
+- **Come funziona.** Verbatim apre il Google Chrome installato, con un profilo suo (`~/Library/Application Support/Verbatim/Bot Chrome`), e lo guida col Chrome DevTools Protocol (`Verbatim/Engine/Bot/ChromeDevTools.swift`). Lo stesso schema di Vexa, screenapp e Attendee, ma senza Node né Playwright.
+- **L'audio** si prende dentro la pagina, agganciando `RTCPeerConnection`: un mix a 16 kHz che arriva a Swift a pezzi da 0,25 s (`Resources/Bot/bot-common.js`, `BotAudio.swift`). Il microfono e la videocamera della pagina sono finti e muti, così il Mac non apre i suoi.
+- **Chi parla** viene dai sottotitoli di Meet, accesi dal bot (`Resources/Bot/bot-meet.js`). Le righe vanno in `MeetingNotes.heard`, come quando sei in call tu.
+- **La nota**: `MeetingController.sendBot` / `startBotNotes`. Ha solo l'altra parte, senza "You", e nell'intestazione c'è `via=bot`. A fine call la scrive la pipeline di sempre (voci, nomi, riassunto).
+- **Interfaccia**:
+  - "Send Bot" accanto a Join, su Meetings e nella barra dei menu. Per una riunione futura il bot è prenotato ed entra all'ora d'inizio.
+  - "Send the Bot…" in Take Notes, per incollare un link.
+  - Nella pillola, gli stati "joining / waiting / in, taking notes" e il pulsante "Call Back".
+  - In Impostazioni → Meetings: account Google, nome, messaggio in chat, finestra visibile.
+- **Cosa abbiamo scoperto su Meet (dicembre 2026):**
+  - in headless viene bloccato subito;
+  - con la finestra, da ospite anonimo, passa la pagina "Continue as guest" ma dopo "Ask to join" viene rifiutato ("You can't join this video call"): Google ora blocca gli ospiti automatici;
+  - la soluzione, la stessa degli altri bot, è un **account Google dedicato al bot**. Si accede una volta, nel Chrome del bot ma **senza** DevTools (Google rifiuta il login da un browser guidato): Impostazioni → Meetings → Google account → Sign In…, oppure `-botSignIn YES` in debug.
+- **Prove (debug)**:
+  - `-testBot <link Meet> [-botVisible YES] [-botSeconds N] [-botOut cartella]` scrive bot.wav, speakers.tsv e people.txt;
+  - `-testBotAudio <pagina.html>` prova la cattura audio su una pagina WebRTC locale.
+- **Da fare:**
+  - la prova dal vivo con l'account (ammissione, sottotitoli, chat, memoria sotto 1 GB);
+  - poi Zoom dal web (`/wc/join/`) e Teams da ospite.
 
 ## L'idea in breve
 

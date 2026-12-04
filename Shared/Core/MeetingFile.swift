@@ -8,6 +8,8 @@ struct MeetingFile: Identifiable, Equatable {
     let started: Date
     let bundleID: String?
     let service: String?
+    /// "bot" when the meeting bot went to the call instead of you.
+    let via: String?
     /// Length, from the last line's time.
     let length: String?
     /// Where it was, from the Calendar event.
@@ -65,6 +67,7 @@ struct MeetingFile: Identifiable, Equatable {
         }
         bundleID = field("app").flatMap { $0.isEmpty ? nil : $0 }
         service = field("service").flatMap { $0.isEmpty ? nil : $0 }
+        via = field("via")
         started = field("started").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
             ?? ((try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast)
         // A recording says how long it is. A call: from start to the file's last write (the recap, just after it ends).

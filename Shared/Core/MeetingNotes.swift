@@ -130,6 +130,9 @@ final class MeetingNotes {
 
     private let bundleID: String
     private let service: String?
+    /// How the call was heard when it wasn't by you: "bot", the meeting bot went in your place. Nothing in it
+    /// is said by "You" then.
+    private let via: String?
     /// Names spelled right: the people in the call (from the call window and Calendar) and the Dictionary.
     /// They help Parakeet, Groq and Claude get names right.
     private(set) var knownNames: [String]
@@ -177,8 +180,9 @@ final class MeetingNotes {
     }
 
     init(title: String, bundleID: String, service: String?, started: Date, people: [String] = [], length: Double? = nil,
-         location: String? = nil, replacing: URL? = nil, hold: Bool = false) {
+         location: String? = nil, via: String? = nil, replacing: URL? = nil, hold: Bool = false) {
         held = hold
+        self.via = via
         self.title = title
         self.length = length
         self.location = location
@@ -811,7 +815,7 @@ final class MeetingNotes {
         let recap = try await target.send([
             ["role": "system", "content": """
             You write the recap of a meeting from its transcript (or from notes on its parts). "You" is the person who \
-            recorded it. Everyone else is "Them", or "Person 1", "Person 2" and so on when their voices were told apart; \
+            recorded it\(via == "bot" ? ", who wasn't in the call: their bot went instead and heard everyone else" : ""). Everyone else is "Them", or "Person 1", "Person 2" and so on when their voices were told apart; \
             use those labels, or the names they were given, for who said or will do what. Write in \(language), in Markdown, with exactly these \
             sections, leaving out any that would be empty:
             ### Summary
@@ -954,7 +958,7 @@ final class MeetingNotes {
         if let recap { recapText = recap }
         let when = started.formatted(date: .complete, time: .shortened)
         let colors = MeetingFile.encode(colors: slots).map { " colors=\($0)" } ?? ""
-        var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "")\(colors) -->\n\n\(when)\n\n"
+        var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(via.map { " via=\($0)" } ?? "")\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "")\(colors) -->\n\n\(when)\n\n"
         md += "## Recap\n\n" + (recapText ?? "_Written when the call ends._") + "\n\n"
         if let typed = MeetingFile.forFile(typed: typed) { md += "## \(MeetingFile.typedHeading)\n\n" + typed + "\n\n" }
         md += "## Transcript\n\n"

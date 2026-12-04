@@ -2,13 +2,23 @@ import AVFoundation
 import AudioToolbox
 import CoreAudio
 
+/// The other side of a call as the meeting notes read it: positions counted from the start, older audio
+/// dropped once cut. `SystemAudio` when you're in the call, `BotAudio` when the bot went instead.
+nonisolated protocol CallSound: LiveSource {
+    var sampleCount: Int { get }
+    /// The loudest moment so far.
+    var peakRMS: Float { get }
+    func samples(from start: Int, to end: Int) -> [Float]
+    func discard(upTo position: Int)
+}
+
 /// The sound other apps are playing (the other people on a call), through a Core Audio process tap.
 /// Nothing joins the call: macOS hands us a copy of what the meeting app sends to the speakers.
 ///
 /// Needs the "System Audio Recording" permission (`NSAudioCaptureUsageDescription`). When it's refused,
 /// the tap still runs but delivers silence, so callers watch `peakRMS` rather than waiting for an error.
 /// Audio comes in on a Core Audio thread, so shared state sits behind `lock`, like `AudioRecorder`.
-nonisolated final class SystemAudio: LiveSource, @unchecked Sendable {
+nonisolated final class SystemAudio: CallSound, @unchecked Sendable {
     /// An app process Core Audio knows about.
     struct Process: Sendable, CustomStringConvertible {
         let object: AudioObjectID

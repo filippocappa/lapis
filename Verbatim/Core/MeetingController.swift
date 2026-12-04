@@ -24,7 +24,9 @@ final class MeetingController {
     var isRecording: Bool { if case .recording = state { true } else { false } }
 
     @ObservationIgnored private let watcher = MeetingWatcher()
-    @ObservationIgnored private var them: SystemAudio?
+    /// The call's other side: the Mac's call audio, or what the bot hears when it went instead of you.
+    @ObservationIgnored private var them: (any CallSound)?
+    /// The mic. None when the bot is in the call for you.
     @ObservationIgnored private var you: AudioRecorder?
     /// A meeting in a room: only the mic, and everyone it hears is told apart like the other side of a call.
     @ObservationIgnored private var inPerson = false
@@ -82,6 +84,7 @@ final class MeetingController {
     func startWatching() {
         watcher.onChange = { [weak self] call in self?.callChanged(call) }
         watcher.start()
+        watchBotBookings()
         CallAudio.deleteLeftovers()
         for domain in MeetingWatcher.serviceDomains { ServiceLogos.shared.load(domain) }
     }
@@ -89,7 +92,8 @@ final class MeetingController {
     private func callChanged(_ call: MeetingWatcher.Call?) {
         if let call {
             log.notice("call started: \(call.title, privacy: .public)")
-            guard !isRecording, offered != call else { return }
+            // The bot is on a call for you: one call at a time.
+            guard !isRecording, bot == nil, offered != call else { return }
             if Prefs.meetingAutoStart {
                 offered = call
                 start(call)
@@ -105,7 +109,8 @@ final class MeetingController {
             log.notice("call ended")
             offered = nil
             DictationController.shared.dismissMeetingOffer()
-            if isRecording, !inPerson { stop() }
+            // The bot's call isn't the one on this Mac: it ends when the bot sees it end.
+            if isRecording, !inPerson, bot == nil { stop() }
         }
     }
 
@@ -113,6 +118,7 @@ final class MeetingController {
     func start(_ call: MeetingWatcher.Call? = nil) {
         log.notice("take notes pressed")
         guard !isRecording else { return }
+        guard bot == nil else { return DictationController.shared.showMeeting(.failed("The bot is taking notes on a call")) }
         let call = call ?? watcher.current ?? watcher.detect()
             ?? MeetingWatcher.Call(app: MeetingWatcher.App(name: "Mac", bundleID: "", prefixes: [], isBrowser: false), title: "Meeting")
         let them = SystemAudio()
@@ -180,8 +186,11 @@ final class MeetingController {
         DictationController.shared.showMeeting(.started(title: title, bundleID: call.app.bundleID, service: call.service))
         watchHearing(them)
         startLive(mine: you, theirs: them)
+        startClock(from: Date())
+    }
+
+    private func startClock(from started: Date) {
         elapsed = 0
-        let started = Date()
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -202,6 +211,7 @@ final class MeetingController {
     func startInPerson() {
         log.notice("in person pressed")
         guard !isRecording else { return }
+        guard bot == nil else { return DictationController.shared.showMeeting(.failed("The bot is taking notes on a call")) }
         let you = AudioRecorder()
         do {
             // The dictation mic: with AirPods in, "automatic" picks the Mac's own mic, which hears the room.
@@ -241,13 +251,7 @@ final class MeetingController {
         startLive(mine: you, theirs: nil)
         log.notice("taking notes in person")
         DictationController.shared.showMeeting(.started(title: title))
-        elapsed = 0
-        ticker = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                self?.elapsed = Int(Date().timeIntervalSince(startDate))
-            }
-        }
+        startClock(from: startDate)
     }
 
     /// The notes are written after this returns; the task finishes once they're saved.
@@ -264,10 +268,16 @@ final class MeetingController {
         theirsLive.stop()
         // In a room the mic's live voices are everyone's; in a call the other side's are.
         notes?.liveTalkers = inPerson ? mineLive.talkers : theirsLive.talkers
-        them?.stop()
+        (them as? SystemAudio)?.stop()
         _ = you?.stop()
         them = nil
         you = nil
+        if let bot {
+            bot.leave()
+            MeetingWatcher.ignored = []
+            self.bot = nil
+            botEvent = nil
+        }
         state = .idle
         log.notice("stopped taking notes")
         guard let notes else { DictationController.shared.showMeeting(.stopped); return nil }
@@ -313,20 +323,182 @@ final class MeetingController {
 
     /// Quitting: stops the meeting if it's recording, then waits until its notes are written.
     func finishBeforeQuit() async {
+        // A bot still waiting to be let in leaves too, or its Chrome would stay behind.
+        if !isRecording, let bot { bot.leave(); try? await Task.sleep(for: .seconds(1.5)) }
         let task = isRecording ? stop() : finishTask
         await task?.value
     }
 
     /// The live captions: in a room the mic's voices are told apart; on a call yours is just you, and theirs
     /// are told apart.
-    private func startLive(mine: AudioRecorder, theirs: SystemAudio?) {
+    private func startLive(mine: AudioRecorder?, theirs: (any CallSound)?) {
         mineLive.reset()
         theirsLive.reset()
         let languages = LiveCaptions.languages(Prefs.language)
         Task {
-            await mineLive.start(mine, languages: languages, voices: theirs == nil)
+            if let mine { await mineLive.start(mine, languages: languages, voices: theirs == nil) }
             if let theirs { await theirsLive.start(theirs, languages: languages) }
         }
+    }
+
+    // MARK: The bot
+
+    /// The bot sent to a call in your place, from when it's sent until it's out of the call. While it's on a
+    /// call, that's the call being recorded: nothing else is offered or started.
+    private(set) var bot: MeetingBot?
+    /// The Calendar meeting the bot went to: the notes take its title and its people.
+    private(set) var botEvent: MeetingCalendar.Upcoming?
+    /// Calendar meetings the bot goes to by itself when they start, by event id. Kept across launches.
+    private(set) var botBooked: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "botBooked") ?? []) {
+        didSet { UserDefaults.standard.set(Array(botBooked), forKey: "botBooked") }
+    }
+    @ObservationIgnored private var botClock: Task<Void, Never>?
+
+    /// "Send the bot" on a Calendar meeting: now if it's on or about to start, else when it starts.
+    func sendBot(to event: MeetingCalendar.Upcoming) {
+        guard let link = event.link else { return }
+        if event.start.timeIntervalSinceNow < 2 * 60 { sendBot(to: link, event: event) } else { botBooked.insert(event.id) }
+    }
+
+    func unbookBot(_ event: MeetingCalendar.Upcoming) { botBooked.remove(event.id) }
+
+    /// Every 20 s: a booked meeting starting in the next minute gets the bot. Ids of meetings gone from the
+    /// Calendar or over are dropped.
+    private func watchBotBookings() {
+        botClock = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.checkBotBookings()
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
+    }
+
+    private func checkBotBookings() {
+        guard !botBooked.isEmpty, Prefs.meetingCalendar else { return }
+        let all = MeetingCalendar.upcoming(days: 7)
+        let known = Set(all.map(\.id))
+        let gone = botBooked.subtracting(known)
+        if !gone.isEmpty { botBooked.subtract(gone) }
+        guard let due = all.first(where: { botBooked.contains($0.id) && $0.start.timeIntervalSinceNow < 60 }) else { return }
+        botBooked.remove(due.id)
+        guard let link = due.link else { return }
+        if bot != nil || isRecording {
+            log.notice("booked bot skipped: already on a call")
+            return DictationController.shared.showMeeting(.bot(.out("The bot didn't go to \(due.title): already on a call")))
+        }
+        sendBot(to: link, event: due)
+    }
+
+    /// Sends the bot to `link` instead of you: its own Chrome joins with the mic and camera off and waits to
+    /// be let in; the notes start once it's in and are written like any call's when it comes out.
+    func sendBot(to link: URL, event: MeetingCalendar.Upcoming? = nil) {
+        let pill = DictationController.shared
+        guard bot == nil else { return pill.showMeeting(.failed("The bot is already on a call")) }
+        guard !isRecording else { return pill.showMeeting(.failed("Already taking notes on a call")) }
+        guard MeetingBot.canJoin(link) else { return pill.showMeeting(.failed("The bot only goes into Google Meet calls for now")) }
+        guard ChromeDevTools.chromeApp != nil else { return pill.showMeeting(.failed("The bot needs Google Chrome")) }
+        let bot = MeetingBot(link: link, name: Prefs.botName, chatMessage: Prefs.botChat)
+        self.bot = bot
+        // A pasted link: the Calendar meeting with the same call, if there's one today, names the notes. Not just
+        // whatever's on now, which may be another meeting.
+        botEvent = event ?? MeetingCalendar.upcoming(days: 0).first { $0.link.map { Self.sameCall($0, link) } ?? false }
+        log.notice("sending the bot")
+        bot.onState = { [weak self, weak bot] state in
+            guard let self, let bot, self.bot === bot else { return }
+            self.botChanged(bot, state)
+        }
+        // Times on the bot's audio clock, which is the notes' clock: time 0 is when it was let in.
+        bot.onHeard = { [weak self] name, at in self?.notes?.heard(name, at: at) }
+        pill.showMeeting(.bot(.joining))
+        Task { await bot.run(visible: Prefs.botWindow) }
+    }
+
+    #if DEBUG
+    /// -testBotNotes: notes from a bot that never went to a call; the test hands it the audio and the names.
+    func testBotNotes(_ bot: MeetingBot) {
+        self.bot = bot
+        bot.onHeard = { [weak self] name, at in self?.notes?.heard(name, at: at) }
+        startBotNotes(bot)
+    }
+    #endif
+
+    /// Two links to the same call: same host and room, whatever else is on them (?authuser=, ?hl=).
+    private static func sameCall(_ a: URL, _ b: URL) -> Bool {
+        a.host?.lowercased() == b.host?.lowercased() && a.path.lowercased() == b.path.lowercased()
+    }
+
+    /// Calls the bot back: out of the waiting room, or out of the call with the notes heard so far.
+    func recallBot() {
+        guard let bot else { return }
+        log.notice("calling the bot back")
+        if isRecording { stop() } else { bot.leave() }
+    }
+
+    private func botChanged(_ bot: MeetingBot, _ state: MeetingBot.State) {
+        let pill = DictationController.shared
+        switch state {
+        case .starting:
+            break
+        case .joining:
+            // Its Chrome shows the call in a window titled "Meet - …": not a call of yours to offer notes for.
+            if let pid = bot.chromePID { MeetingWatcher.ignored = [pid] }
+            pill.showMeeting(.bot(.joining))
+        case .waiting:
+            pill.showMeeting(.bot(.waiting))
+        case .inCall:
+            startBotNotes(bot)
+        case let .done(reason):
+            log.notice("bot out: \(reason, privacy: .public)")
+            if isRecording { stop(); return }
+            MeetingWatcher.ignored = []
+            self.bot = nil
+            botEvent = nil
+            pill.showMeeting(.bot(.out(reason)))
+        }
+    }
+
+    /// The bot is in: notes like a call's, with only the other side (you're not there), named from the
+    /// call's own captions and the names on its tiles.
+    private func startBotNotes(_ bot: MeetingBot) {
+        guard !isRecording else { return }
+        let event = botEvent
+        let startDate = bot.joinedAt ?? Date()
+        let service = "meet.google.com"
+        let call = MeetingWatcher.Call(app: MeetingWatcher.App(name: "Bot", bundleID: "", prefixes: [], isBrowser: true),
+                                       title: "Google Meet", service: service)
+        them = bot.audio
+        you = nil
+        state = .recording(call, started: startDate)
+        // Not the meeting on now in Calendar: the bot went to a link that isn't in it, so it's another call.
+        let title = event?.title ?? "Google Meet"
+        let notes = MeetingNotes(title: title, bundleID: "", service: service, started: startDate,
+                                 people: event?.people ?? [], location: event?.location, via: "bot")
+        self.notes = notes
+        typed = ""
+        notes.liveVoice = { [theirsLive] in theirsLive.voice(from: $0, to: $1) }
+        lastFile = notes.file
+        cutThem = 0; cutYou = 0; pending = []
+        callLevels = []; callLevelsEnd = 0; echoCoupling = nil
+        callAudio = CallAudio()
+        youAudio = nil
+        chunker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, self.isRecording else { return }
+                self.cut(final: false)
+            }
+        }
+        peopleReader = Task { [weak self, weak bot] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, let bot, self.isRecording, let notes = self.notes else { return }
+                notes.met(bot.people.sorted())
+            }
+        }
+        log.notice("the bot is taking notes")
+        DictationController.shared.showMeeting(.bot(.inCall(title)))
+        startLive(mine: nil, theirs: bot.audio)
+        startClock(from: startDate)
     }
 
     /// Zoom's active speaker, every second: who's talking, for naming the voices at the end.
@@ -457,7 +629,7 @@ final class MeetingController {
 
     /// A refused System Audio Recording permission gives silence, not an error. If the call stays silent
     /// for 20 s while the other side should be talking, say so.
-    private func watchHearing(_ them: SystemAudio) {
+    private func watchHearing(_ them: any CallSound) {
         hearingCheck?.cancel()
         hearingCheck = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
@@ -465,4 +637,9 @@ final class MeetingController {
             if them.peakRMS < 0.0005 { DictationController.shared.showMeeting(.cantHear) }
         }
     }
+}
+
+extension MeetingCalendar.Upcoming {
+    /// A call the meeting bot can go to.
+    var botCanJoin: Bool { link.map(MeetingBot.canJoin) ?? false }
 }

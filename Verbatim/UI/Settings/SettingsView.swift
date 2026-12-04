@@ -912,6 +912,11 @@ private struct MeetingSettings: View {
     @State private var calendarDenied = false
     @State private var voices = VoiceBook.all()
     @State private var inCloud = MeetingNotes.inCloud
+    @AppStorage(Prefs.Key.botName) private var botName = ""
+    @AppStorage(Prefs.Key.botChat) private var botChat = ""
+    @AppStorage(Prefs.Key.botWindow) private var botWindow = false
+    @State private var botAccount = ChromeDevTools.signedInAccount()
+    @State private var botSignInError: String?
 
     var body: some View {
         SettingsPage {
@@ -948,6 +953,40 @@ private struct MeetingSettings: View {
                             let m = MeetingController.shared
                             if m.isRecording { m.onRecordingChange?(on) }
                         }
+                }
+            }
+
+            SettingsGroup(title: "Meeting bot",
+                          footer: "Send the bot from Meetings, or from a meeting in the menu bar, and it goes to a Google Meet call in your place, from this Mac, in its own Chrome: mic and camera off, it says in the chat that it's taking notes, and leaves when the call ends. Needs Google Chrome.") {
+                SettingsRow(symbol: "person.crop.circle.badge.checkmark", title: "Google account",
+                            detail: botSignInError ?? (botAccount.map { "Signed in as \($0)." }
+                                ?? "Meet doesn't let in bots that aren't signed in. Make a free Google account for the bot, named so people know what it is (“Verbatim, Filippo's notes”), and sign in once.")) {
+                    Button(botAccount == nil ? "Sign In…" : "Change…") {
+                        do { try ChromeDevTools.openForSignIn(); botSignInError = nil } catch { botSignInError = error.localizedDescription }
+                    }
+                }
+                .task {
+                    // Signing in happens in the bot's Chrome: look again now and then while this page is open.
+                    while !Task.isCancelled {
+                        botAccount = ChromeDevTools.signedInAccount()
+                        try? await Task.sleep(for: .seconds(3))
+                    }
+                }
+                SettingsRow(symbol: "person.text.rectangle", title: "Name",
+                            detail: "Its name when it joins without a Google account.") {
+                    TextField("", text: $botName, prompt: Text(Prefs.defaultBotName))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                }
+                SettingsRow(symbol: "text.bubble", title: "Says in the chat",
+                            detail: "Once it's let in, so everyone knows the call is recorded. Empty: “\(Prefs.defaultBotChat)”") {
+                    TextField("", text: $botChat, prompt: Text("Default"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                }
+                SettingsRow(symbol: "macwindow", title: "Show its window",
+                            detail: "Its Chrome window on screen, to watch what it does. Hidden, it's off to the side and muted.") {
+                    Switch(isOn: $botWindow)
                 }
             }
 

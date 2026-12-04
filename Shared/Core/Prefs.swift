@@ -43,6 +43,9 @@ enum Prefs {
         static let localText = "localText"               // the text model on this Mac: "apple" or "server" (Ollama and the like)
         static let localServerURL = "localServerURL"     // that server's OpenAI-style address, ending in /v1
         static let localServerModel = "localServerModel" // the model to ask there, e.g. qwen3:8b
+        static let botName = "botName"                   // the name the meeting bot joins with as a guest (Mac)
+        static let botChat = "botChat"                   // what the bot says in the chat once let in; empty: the default
+        static let botWindow = "botWindow"               // show the bot's Chrome window, to watch what it does
     }
 
     static let defaultCleanupModel = "qwen/qwen3.8-27b"
@@ -89,6 +92,7 @@ enum Prefs {
             Key.spokenSend: true,
             Key.meetingAutoStart: false,
             Key.rememberVoices: true,
+            Key.botWindow: false,
         ])
     }
 
@@ -120,6 +124,24 @@ enum Prefs {
     static var meetingAutoStart: Bool { d.bool(forKey: Key.meetingAutoStart) }
     static var rememberVoices: Bool { d.bool(forKey: Key.rememberVoices) }
     static var liveWords: Bool { d.bool(forKey: Key.liveWords) }
+    /// The meeting bot's name as a guest. A bot signed in to Google shows that account's name instead.
+    static var botName: String {
+        let n = d.string(forKey: Key.botName)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return n.isEmpty ? defaultBotName : n
+    }
+    static var defaultBotName: String { MeetingNotes.myName.map { "Verbatim (\($0.components(separatedBy: " ").first ?? $0))" } ?? "Verbatim" }
+    /// What the bot writes in the call's chat when it's let in, so everyone knows it records.
+    static var botChat: String {
+        let m = d.string(forKey: Key.botChat)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return m.isEmpty ? defaultBotChat : m
+    }
+    static var defaultBotChat: String {
+        let who = MeetingNotes.myName?.components(separatedBy: " ").first
+        return Locale.preferredLanguages.first?.hasPrefix("it") == true
+            ? "Ciao! Sono Verbatim e prendo appunti\(who.map { " per \($0)" } ?? ""): questa call viene registrata."
+            : "Hi! I'm Verbatim, taking notes\(who.map { " for \($0)" } ?? ""). This call is being recorded."
+    }
+    static var botWindow: Bool { d.bool(forKey: Key.botWindow) }
     static var useNotch: Bool { d.string(forKey: Key.pillPlace) == "notch" }
     /// Audio stays on this Mac: a local model does the speech even when Groq is there.
     static var localOnly: Bool { d.string(forKey: Key.speechEngine) == "local" }

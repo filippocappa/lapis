@@ -27,6 +27,16 @@ final class DictationController {
         case writingNotes
         case saved(URL)
         case failed(String)
+        /// The meeting bot, on a call instead of you.
+        case bot(Bot)
+
+        enum Bot: Equatable {
+            case joining, waiting
+            /// Let in: the notes have started. The meeting's title.
+            case inCall(String)
+            /// Out before it got in, or sent back: why.
+            case out(String)
+        }
     }
 
     enum Phase: Equatable {
@@ -869,6 +879,10 @@ final class DictationController {
         case .writingNotes: 900
         case .saved: 10
         case .failed: 5
+        // On its way in and waiting to be let in: until that changes, which can take minutes.
+        case .bot(.joining), .bot(.waiting): 30 * 60
+        case .bot(.inCall): 6
+        case .bot(.out): 12
         }
         meetingPill = pill
         meetingDismiss?.cancel()
