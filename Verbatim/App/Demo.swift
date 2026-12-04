@@ -674,6 +674,21 @@ enum Demo {
             }
             return
         }
+        // -testBriefMe "cosa ho domani|brief me": how each is understood, and the brief it gets.
+        if let phrases = d.string(forKey: "testBriefMe") {
+            Task {
+                print("calendar:", Prefs.meetingCalendar, MeetingCalendar.allowed, "upcoming:", MeetingCalendar.upcoming(days: 7).count)
+                for said in phrases.split(separator: "|").map(String.init) {
+                    let action = (try? await Commands.parse(said)) ?? .none
+                    print("\n== \(said) → \(action)")
+                    if case let .brief(when, about, italian) = action {
+                        print(await MeetingBrief.onRequest(said, when: when, about: about, italian: italian).text)
+                    }
+                }
+                exit(0)
+            }
+            return
+        }
         if d.bool(forKey: "testCommands") {
             Task {
                 // Snippets: matched as whole words, through the commas and capitals cleanup adds.
@@ -701,7 +716,7 @@ enum Demo {
                         else { what += "  → \(Commands.siteURL(target, domain: domain)?.absoluteString ?? "nothing")" }
                     case let .search(site, query, domain):
                         what += "  → \(Commands.searchURL(site: site, query: query, domain: domain)?.absoluteString ?? "nothing")"
-                    case .none, .custom: break
+                    case .none, .custom, .brief: break
                     }
                     print(String(format: "%4.0f ms ", Date().timeIntervalSince(start) * 1000) + p + "  ⇒  " + what)
                 }

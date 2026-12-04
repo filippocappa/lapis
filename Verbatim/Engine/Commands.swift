@@ -58,13 +58,6 @@ enum Commands {
 
     // MARK: Rewrite
 
-    static let rewritePrompt = """
-    You edit text for the user. You get a piece of text and a spoken instruction, in English or Italian. Apply the instruction to the text and reply with the result only: no quotes, no tags, no explanation.
-    - Keep the text's language unless the instruction asks for a translation.
-    - Keep line breaks, lists and formatting unless the instruction asks to change them.
-    - If the instruction is a question about the text, reply with the answer only.
-    """
-
     /// Dictation said in one language, pasted in the other (right ⇧⇧).
     static func translate(_ text: String, to language: String) async throws -> String {
         let system = """
@@ -79,19 +72,7 @@ enum Commands {
     }
 
     static func rewrite(_ text: String, instruction: String) async throws -> String {
-        let saved = UserCommands.promptLines()
-        let system = saved.isEmpty ? rewritePrompt : rewritePrompt + """
-
-        The user has saved commands. If the instruction is one of these names, or sounds like one, follow the saved instruction instead (plus anything said after the name):
-        \(saved)
-        """
-        let messages = [
-            ["role": "system", "content": system],
-            ["role": "user", "content": "<text>\n\(text)\n</text>\n<instruction>\n\(instruction)\n</instruction>"],
-        ]
-        var out = try await ask(messages, maxTokens: text.count + 1200, timeout: 20, what: "rewrite")
-        out = out.replacingOccurrences(of: "<text>", with: "").replacingOccurrences(of: "</text>", with: "")
-        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await TextEdit.rewrite(text, instruction: instruction, saved: UserCommands.promptLines())
     }
 
     // MARK: Actions
@@ -100,18 +81,22 @@ enum Commands {
         case custom(name: String, extra: String)
         case open(target: String, kind: String, domain: String?)
         case search(site: String, query: String, domain: String?)
+        /// A brief on your meetings: `when` is today, tomorrow, week or next; `about` a person or meeting named.
+        case brief(when: String, about: String, italian: Bool)
         case none
     }
 
     static let actionPrompt = """
-    You turn a spoken command for a Mac into one action. The command is in English or Italian and came from speech-to-text, so names may be misspelled: fix them ("you tube" is YouTube, "get hub" is GitHub). Reply with one JSON object only.
+    You turn a spoken command for a Mac into one action. The command is in English or Italian and came from speech-to-text, so names may be misspelled: fix them ("you tube" is YouTube, "get hub" is GitHub). A short Italian command is sometimes written as the sounds it makes, as if it were another language: read it aloud and take what it sounds like ("Ko sa odo mani" is "cosa ho domani", "brif mi" is "brief me"). Reply with one JSON object only.
 
     {"action": "open", "target": "<name>", "kind": "app" or "site", "domain": "<its website's domain, also for apps that have one (Slack: slack.com), else empty>"}
     {"action": "search", "site": "<where to search, lowercase, e.g. google, youtube, amazon, github, maps>", "query": "<what to search, in the language spoken>", "domain": "<the site's domain>"}
+    {"action": "brief", "when": "today", "tomorrow", "week" or "next", "about": "<a person or meeting they named, else empty>", "language": "it" or "en", the language they spoke}
     {"action": "none"}
 
     - "open X", "go to X", "apri X", "vai su X": open. Use kind "site" for websites and web services (YouTube, Gmail, Google Docs, Reddit) and kind "app" for Mac apps (Slack, Notes, Xcode, Spotify, Finder).
     - "search X on Y", "look up X on Y", "play X on YouTube", "cerca X su Y": search on Y. "google X", or "search X" with no site: search on google.
+    - Asking about their own meetings or day ahead: brief. "brief me", "what's my day", "what do I have today", "cosa ho oggi", "com'è la giornata domani", "prep me for my next call", "prepara la riunione con Marco", "what's still open from my meetings", "cosa mi resta da fare dalle riunioni". "when": "next" for the next meeting or one named (with "about"), "tomorrow" or "week" when said, otherwise "today".
     - A question that needs the web right now (weather, news, scores, prices, opening hours, "what's the weather in Milan"): search on google with the question as the query.
     - Anything else: {"action": "none"}. That's writing something ("reply saying I'll be there", "write an email to Marco"), any other question ("what does this error mean", "summarise this"), and everything about what's on screen. An assistant that sees the screen handles those.
     """
@@ -119,8 +104,8 @@ enum Commands {
     /// Claude's answer has to fit this. Every field is always there, "" when it doesn't apply: with optional
     /// fields Haiku's JSON came out broken ({"action": "open", "target": "YouTube', "}).
     private static let actionSchema: [String: Any] = {
-        let fields = ["target", "kind", "site", "query", "domain", "name", "extra"]
-        var properties: [String: Any] = ["action": ["type": "string", "enum": ["open", "search", "custom", "none"]]]
+        let fields = ["target", "kind", "site", "query", "domain", "name", "extra", "when", "about", "language"]
+        var properties: [String: Any] = ["action": ["type": "string", "enum": ["open", "search", "custom", "brief", "none"]]]
         for f in fields { properties[f] = ["type": "string"] }
         return ["type": "object", "properties": properties, "required": ["action"] + fields, "additionalProperties": false]
     }()
@@ -135,7 +120,7 @@ enum Commands {
             ["role": "user", "content": command],
         ]
         let json = try await ask(messages, maxTokens: 400, timeout: 8, schema: actionSchema, what: "command")
-        struct R: Decodable { let action: String; let name: String?; let extra: String?; let target: String?; let kind: String?; let site: String?; let query: String?; let domain: String? }
+        struct R: Decodable { let action: String; let name: String?; let extra: String?; let target: String?; let kind: String?; let site: String?; let query: String?; let domain: String?; let when: String?; let about: String?; let language: String? }
         guard let data = json.data(using: .utf8), let r = try? JSONDecoder().decode(R.self, from: data) else { return .none }
         // Missing and "" mean the same: Groq leaves fields out, Claude sends every one.
         let given = { (s: String?) in s.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 } }
@@ -150,6 +135,11 @@ enum Commands {
         case "search":
             guard let q = given(r.query) else { return .none }
             return .search(site: (given(r.site) ?? "google").lowercased(), query: q, domain: domain)
+        case "brief":
+            let when = given(r.when)?.lowercased() ?? "today"
+            let italian = given(r.language).map { $0.lowercased().hasPrefix("it") } ?? (Groq.italianShare(command) >= 0.5)
+            return .brief(when: ["today", "tomorrow", "week", "next"].contains(when) ? when : "today", about: given(r.about) ?? "",
+                          italian: italian)
         default:
             return .none
         }
@@ -168,7 +158,7 @@ enum Commands {
     /// Runs the action. Returns what to show in the pill, or nil if it couldn't.
     static func perform(_ action: Action) -> (title: String, detail: String?)? {
         switch action {
-        case .none, .custom:
+        case .none, .custom, .brief:
             return nil
 
         case let .open(target, kind, domain):
@@ -437,34 +427,11 @@ extension Commands {
 // MARK: Which model answers
 
 extension Commands {
-    /// Who answers, in order: the chosen service, then Groq, then Claude's Haiku (it costs a little per request).
-    /// With "On this device" for text only Groq, as before: nothing on this Mac does commands.
-    static var targets: [Chat.Target] {
-        if TextService.staysHere { return Chat.target(.groq, .fast).map { [$0] } ?? [] }
-        var out = Chat.chain(.fast).filter { $0.service != .local }
-        if !out.contains(where: { $0.service == .claude }), let claude = Chat.target(.claude, .fast) { out.append(claude) }
-        return out
-    }
+    static var targets: [Chat.Target] { TextEdit.targets }
+    static var unavailable: String? { TextEdit.unavailable }
 
-    /// Why commands and translating can't run right now ("needs a key…"), or nil when they can.
-    /// Nothing on this Mac does them, so this is said before the talking rather than after.
-    static var unavailable: String? {
-        if !targets.isEmpty { return nil }
-        if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) {
-            return ServiceError.resting(until: until).message + (Keychain.claudeKey == nil ? ". A Claude key in Settings would take over." : "")
-        }
-        return "needs a key for Groq, Claude or another service in Settings"
-    }
-
-    /// Each of `targets` in turn until one answers. `schema` asks for JSON: Claude's structured output, the
-    /// others' JSON mode with the schema in the prompt.
     static func ask(_ messages: [[String: String]], maxTokens: Int, timeout: TimeInterval,
                     schema: [String: Any]? = nil, what: String) async throws -> String {
-        let targets = targets
-        if targets.isEmpty {
-            if Keychain.groqKey != nil, let until = GroqLimits.restingUntil(Prefs.cleanupModel) { throw ServiceError.resting(until: until) }
-            throw Claude.Failure(message: "This needs a key for Groq, Claude or another service")
-        }
-        return try await Chat.ask(targets, messages, maxTokens: maxTokens, timeout: timeout, schema: schema, what: what)
+        try await TextEdit.ask(messages, maxTokens: maxTokens, timeout: timeout, schema: schema, what: what)
     }
 }

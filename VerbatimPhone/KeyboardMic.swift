@@ -23,6 +23,8 @@ final class KeyboardMic {
     @ObservationIgnored private var heart: Task<Void, Never>?
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var startedAt = Date()
+    /// The keyboard's last dictation, when what's being said is how to change it (the keyboard's wand).
+    @ObservationIgnored private var editing: String?
     @ObservationIgnored private let connectivity = Connectivity()
     @ObservationIgnored private let log = Logger(subsystem: AppInfo.bundleID, category: "keyboard")
 
@@ -115,6 +117,8 @@ final class KeyboardMic {
         guard state == .ready else { return }
         from = max(0, recorder.sampleCount - Self.lead)
         startedAt = Date()
+        editing = KeyLink.editByVoice ? KeyLink.edit.flatMap { $0.isEmpty ? nil : $0 } : nil
+        KeyLink.edit = nil
         state = .listening
         KeyLink.setNote(nil)
         KeyLink.set(.listening)
@@ -129,8 +133,14 @@ final class KeyboardMic {
         state = .writing
         KeyLink.setLevel(0)
         KeyLink.set(.writing)
+        let editing = editing
+        self.editing = nil
         job = Task { [weak self] in
-            await self?.write(samples, seconds: seconds, stoppedAt: stoppedAt)
+            if let editing {
+                await self?.change(editing, by: samples, seconds: seconds)
+            } else {
+                await self?.write(samples, seconds: seconds, stoppedAt: stoppedAt)
+            }
             guard let self, self.recorder != nil else { return }
             self.state = .ready
             self.keepWarm()
@@ -141,6 +151,7 @@ final class KeyboardMic {
     func cancel() {
         guard state == .listening || state == .writing, recorder != nil else { return }
         job?.cancel()
+        editing = nil
         state = .ready
         showBack = false
         KeyLink.setLevel(0)
@@ -178,6 +189,44 @@ final class KeyboardMic {
     }
 
     // MARK: Writing
+
+    /// The keyboard's wand: what you said is how to change its last dictation; the changed text goes back
+    /// in its place. Not in History: the dictation already is.
+    private func change(_ text: String, by samples: [Float], seconds: Double) async {
+        guard seconds >= 0.3, Clip.speechSeconds(samples) >= 0.15 else {
+            KeyLink.setNote("Didn't hear anything")
+            return
+        }
+        guard connectivity.isOnline else {
+            KeyLink.setNote("Editing by voice needs the internet")
+            return
+        }
+        if let why = TextEdit.unavailable {
+            KeyLink.setNote("Editing by voice \(why)")
+            return
+        }
+        do {
+            let (heard, engine) = try await Dictate.transcribe(Clip.boost(samples), Vocabulary.all(), online: true)
+            guard !Task.isCancelled else { return }
+            let instruction = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !instruction.isEmpty, !Cleanup.isHallucination(instruction) else {
+                KeyLink.setNote("Didn't hear anything")
+                return
+            }
+            let changed = try await TextEdit.rewrite(text, instruction: instruction)
+            guard !Task.isCancelled else { return }
+            guard !changed.isEmpty else {
+                KeyLink.setNote("Nothing came back: say it another way")
+                return
+            }
+            KeyLink.deliver(changed, send: false)
+            log.notice("keyboard: changed \(text.count) chars to \(changed.count), engine \(engine, privacy: .public)")
+        } catch {
+            if Task.isCancelled { return }
+            log.error("keyboard edit failed: \(error.localizedDescription, privacy: .public)")
+            KeyLink.setNote(error.localizedDescription)
+        }
+    }
 
     private func write(_ samples: [Float], seconds: Double, stoppedAt: ContinuousClock.Instant) async {
         guard seconds >= 0.3, Clip.speechSeconds(samples) >= 0.15 else {

@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 4 December 2026 (night), brief me, answers from the notch, edit by voice on the iPhone
+
+- **Brief me** *(alpha)*. `⌥⌥` and "brief me", "cosa ho domani?", "what's this week" or "prep me for the call with Marco". It shows what's coming up from Calendar (today, tomorrow, the week or the next one), what was said last time with the same people, and the to-dos still open from the last two weeks of meetings, with who has to do them. Times and titles come from Calendar, not from the model. It answers in the language you asked in. With text kept on the Mac, it shows the same card without the summaries.
+- **Short commands heard as sounds.** Whisper can write a short Italian command as noise ("Ko sa odo mani"). Commands are now read as what they sound like ("cosa ho domani"), so they no longer go to the assistant as a question about the screen.
+- **Answers drop down from the notch.** The answer to a question and the brief come out of the notch as a black island, in place of the panel at the bottom: a title, Copy and ×, then the answer with its bold and lists, or the brief as cards. Esc, × or a click elsewhere closes it. On a screen without a notch it hangs from the menu bar.
+- **Edit by voice on the iPhone keyboard** *(alpha, off unless you turn it on)*. Settings → Keyboard → Edit by Voice puts a wand on the keyboard: say "more formal", "in English" or "drop the last sentence" and the last dictation is rewritten in place. Undo brings it back.
+- **Labels in the README.** Features are marked *alpha* (built, hardly used yet) or *beta* (in use, only on one Mac and iPhone). The iPhone app is beta, its keyboard very much so.
+
 ## 4 December 2026, your notes in the recap, a floating panel
 
 - **Your notes, in the recap.** While a meeting is recorded, type what matters in the box at the bottom of its page (on the iPhone, Notes on the recording screen): "annuale 89€?", "Kowalczyk: max 20%". When it ends, each note is in the recap in the section it belongs to, filled in from the transcript with who said it, the numbers and the time, and names spelled as you typed them. A note the call never mentioned goes in as it is. The notes stay under the recap as "Your notes", are saved a second after you stop typing, and Improve keeps them.

@@ -94,6 +94,12 @@ final class KeyboardModel {
     private(set) var fixing: Fix?
     /// The word picked is being said again: the next result replaces it.
     private(set) var redo = false
+    /// What's being said is how to change the last dictation (the wand): the result takes its place.
+    private(set) var editing = false
+    /// Settings → Keyboard → Edit by Voice is on: the wand shows.
+    private(set) var canEdit = false
+    /// The last dictation as it was before the wand changed it: Undo puts it back.
+    @ObservationIgnored private var beforeEdit: String?
     private(set) var listenStart: Date?
     /// Listening or writing: the voice page shows, with ✕ and ✓.
     var talking: Bool { state == .listening || state == .writing }
@@ -207,6 +213,9 @@ final class KeyboardModel {
         undoable = nil
         fixing = nil
         redo = false
+        editing = false
+        beforeEdit = nil
+        canEdit = KeyLink.editByVoice
         typing = false
         controller?.fit(typing: false)
         page = .letters
@@ -238,6 +247,7 @@ final class KeyboardModel {
         state = KeyLink.state
         note = KeyLink.note
         warmUntil = KeyLink.warmUntil
+        canEdit = KeyLink.editByVoice
         if state == .listening, was != .listening, listenStart == nil { listenStart = Date() }
         if state != .listening { listenStart = nil }
         if state != .listening, was == .listening { levels = Array(repeating: 0, count: levels.count) }
@@ -247,7 +257,10 @@ final class KeyboardModel {
         // back waits in the bar instead.
         if let awaiting, result.at >= awaiting.timeIntervalSinceReferenceDate - 1 {
             self.awaiting = nil
-            if redo {
+            if editing {
+                editing = false
+                if !result.text.isEmpty { swapLast(for: result.text, undo: undoable) }
+            } else if redo {
                 redo = false
                 let word = Self.spoken(result.text)
                 if !word.isEmpty { replace(with: word, matchCase: true) }
@@ -264,7 +277,7 @@ final class KeyboardModel {
     func textChanged() {
         let ours = editingUntil.map { Date() < $0 } ?? false
         if !ours, let undoable, !(proxy?.documentContextBeforeInput ?? "").hasSuffix(undoable) { self.undoable = nil }
-        if undoable == nil { fixing = nil; redo = false }
+        if undoable == nil { fixing = nil; redo = false; beforeEdit = nil }
         guard shift != .locked else { return }
         shift = startsSentence ? .once : .off
     }
@@ -304,14 +317,13 @@ final class KeyboardModel {
         case .off:
             // The mic opens in the app, which starts listening. Back here, ✓ stops it.
             note = nil
+            editing = false
+            KeyLink.edit = nil
             controller?.openApp(KeyLink.url)
         case .ready:
-            note = nil
-            pending = nil
             if fixing == nil { redo = false }
-            state = .listening
-            listenStart = Date()
-            KeyLink.post(.start)
+            editing = false
+            listen()
         case .listening:
             state = .writing
             awaiting = Date()
@@ -321,10 +333,55 @@ final class KeyboardModel {
         }
     }
 
+    private func listen() {
+        note = nil
+        pending = nil
+        state = .listening
+        listenStart = Date()
+        // Before `start`: the app reads it when it starts listening.
+        KeyLink.edit = editing ? undoable?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        KeyLink.post(.start)
+    }
+
+    /// The wand: say how to change the last dictation ("more formal", "in English", "drop the last sentence").
+    func editByVoice() {
+        tap.impactOccurred()
+        guard undoable != nil, !talking else { return }
+        guard state == .ready else {
+            // The mic closed (five minutes went by): opening it goes through the app, and the keyboard
+            // forgets the dictation on the way back.
+            note = "The mic has closed: tap to talk to open it again"
+            return
+        }
+        fixing = nil
+        redo = false
+        editing = true
+        listen()
+    }
+
+    /// Puts `new` in place of the last dictation, which is just before the cursor; `undo` is what Undo then
+    /// puts back (nil: Undo takes it all out). If you've moved on, it waits in the bar instead.
+    private func swapLast(for new: String, undo: String?) {
+        guard let old = undoable, let proxy, (proxy.documentContextBeforeInput ?? "").hasSuffix(old) else {
+            pending = new
+            return
+        }
+        // The space put before the dictation stays.
+        let text = String(old.prefix(while: \.isWhitespace)) + new.trimmingCharacters(in: .whitespacesAndNewlines)
+        editingUntil = Date().addingTimeInterval(0.6)
+        for _ in 0..<old.count { proxy.deleteBackward() }
+        proxy.insertText(text)
+        undoable = text
+        beforeEdit = undo
+        fixing = nil
+        textChanged()
+    }
+
     func cancel() {
         tap.impactOccurred()
         awaiting = nil
         redo = false
+        editing = false
         KeyLink.post(.cancel)
     }
 
@@ -444,13 +501,17 @@ final class KeyboardModel {
         put(pending, send: false)
     }
 
-    /// Takes the last dictation out again.
+    /// Takes the last dictation out again; after the wand changed it, puts back what it was.
     func undo() {
         guard let undoable, let proxy, (proxy.documentContextBeforeInput ?? "").hasSuffix(undoable) else {
             self.undoable = nil
             return
         }
         tap.impactOccurred()
+        if let beforeEdit {
+            swapLast(for: beforeEdit, undo: nil)
+            return
+        }
         for _ in 0..<undoable.count { proxy.deleteBackward() }
         self.undoable = nil
         textChanged()
@@ -545,6 +606,7 @@ final class KeyboardModel {
         if !text.isEmpty {
             proxy.insertText(text)
             undoable = text
+            beforeEdit = nil
         }
         if send {
             proxy.insertText("\n")

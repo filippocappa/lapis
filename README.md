@@ -8,7 +8,7 @@
 
 A native macOS dictation app. Tap a key, speak in English or Italian, tap again,<br>
 and clean text is pasted at your cursor. It also takes meeting notes without a bot joining the call,<br>
-and an iPhone app has the same notes and takes them in the room.
+and an iPhone app (beta) has the same notes, takes them in the room, and adds a keyboard to talk in any app.
 
 [![macOS 26+](https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white)](#requirements)
 [![iOS 26+](https://img.shields.io/badge/iOS-26%2B-000000?logo=apple&logoColor=white)](#iphone)
@@ -23,19 +23,22 @@ and an iPhone app has the same notes and takes them in the room.
 
 ---
 
+> **Some of this is very new.** Features marked *alpha* are built but have hardly been used for real yet: expect them to break. Features marked *beta* are in use but only on my own Mac, iPhone and calls, so they may behave differently on yours. The iPhone app is in beta, and its keyboard very much so.
+
 ## Features
 
 - **Dictate into any app.** Double-tap right `⌘`, talk, tap right `⌘` again. The text is pasted where your cursor is. The left `⌘` stays free for normal shortcuts.
 - **Cleaned to fit the app.** Filler words go, punctuation goes in. Each app gets its own tone (Formal, Normal, Casual, Exact or your own), so Slack and Mail don't read the same.
 - **Commands.** Double-tap right `⌥` to rewrite the selected text, open apps and sites, search, or run your own saved commands ("bullets", "reply", "standup").
-- **Ask about the screen.** With nothing selected, `⌥⌥` and "reply saying Thursday works" writes the reply at your cursor, using what's on screen. Ask a question ("what does this error mean") and the answer shows in a small panel.
+- **Ask about the screen.** With nothing selected, `⌥⌥` and "reply saying Thursday works" writes the reply at your cursor, using what's on screen. Ask a question ("what does this error mean") and the answer drops down from the notch.
+- **Brief me** *(alpha)*. `⌥⌥` and "brief me", "cosa ho domani?" or "prep me for the call with Marco": what's coming up today, tomorrow, this week or next, from Calendar, with what was said last time with the same people, and the to-dos still open from your recent meetings. It drops down from the notch, in the language you asked in.
 - **Translate.** Double-tap right `⇧` and speak Italian to paste English, or the other way round.
 - **Fast.** Audio is compressed before upload, and long dictations are sent in parts at your natural pauses, so only the last bit is left when you stop.
 - **Online or fully on your Mac.** Groq's Whisper by default. Download Parakeet or Whisper large v3 turbo in Settings to run speech on the Mac, and the text is cleaned up there too, as a backup or for everything: by Apple Intelligence, or by your own model through [Ollama](https://ollama.com), LM Studio or anything else that answers OpenAI's chat API.
 - **Meeting notes, no bot.** Notices when Zoom, Meet, Teams, Webex, FaceTime, Slack or Discord starts a call and offers to take notes, or starts them by itself if you want. It hears the call app and the mic the call is using as two sides, writes the transcript as it goes, tells the other voices apart, and adds a recap (summary, decisions, action items, open questions) when the call ends. Names come out right more often: Parakeet checks your Dictionary, the people invited in Calendar and the names on Google Meet's video tiles against the audio, and Claude can fix misheard names after the call. In Google Meet with captions on, each sentence gets the name of who said it; in Zoom, the name comes from whoever's tile is speaking. Without either, Claude (or Groq without a Claude key) works out who's who from the conversation: sure names go straight in, guesses from clues like "bravo Luca" show as "Luca?" for you to confirm. Voices you've named are recognised in later meetings. Fix any line of the transcript by hand, move it to another speaker, or merge two speakers. Export any meeting as Markdown, text or PDF.
-- **Your notes in the recap.** Type a few words while the meeting is recorded ("pricing: Q2?", "Luca sends deck"), on its page, on the iPhone, or in a floating panel above the call with ⌥⌘N. The recap is built on them: each note comes back in the right section, filled in from what was said, and they stay under the recap.
+- **Your notes in the recap** *(beta)*. Type a few words while the meeting is recorded ("pricing: Q2?", "Luca sends deck"), on its page, on the iPhone, or in a floating panel above the call with ⌥⌘N. The recap is built on them: each note comes back in the right section, filled in from what was said, and they stay under the recap.
 - **Who's talking, live.** While the notes are taken, a one-line Live panel at the bottom of the meeting shows who's talking and their newest words, and the transcript is already split by voice ("Voice 2", in the same colour, which stays that person's colour once they have a name). The page follows the newest line like a chat until you scroll up. Italian and English can be mixed in the same meeting: each stretch between pauses is written in the language it sounds surer in.
-- **Calls without headphones.** On a call through the Mac's speakers, the mic hears the other side too. Verbatim compares the mic with the call audio and silences the echo before transcribing, so their words don't come back as yours.
+- **Calls without headphones** *(beta: tried on one test call)*. On a call through the Mac's speakers, the mic hears the other side too. Verbatim compares the mic with the call audio and silences the echo before transcribing, so their words don't come back as yours.
 - **Meetings in the room.** For a meeting that isn't on the Mac (the office, a talk, a client's place), start **In Person** and leave the Mac on the table. It listens through the mic, tells the voices apart at the end (Person 1, Person 2…, or the names of voices it has met before) and writes the same transcript and recap as for a call.
 - **Transcribe a recording.** Drop an audio or video file on Meetings and it becomes a meeting with a transcript, speakers and a recap.
 - **Notes in iCloud, and only there.** Each meeting is a plain Markdown file in the **Verbatim** folder of iCloud Drive, so the iPhone app has it too. There's no other folder to pick: no vault, no Dropbox. Signed out of iCloud, the notes wait in Documents → Verbatim Meetings and move to iCloud when you sign in.
@@ -53,7 +56,7 @@ and an iPhone app has the same notes and takes them in the room.
 - **iCloud sync.** History, the Dictionary and snippets sync through your private iCloud database, meetings through iCloud Drive, keys through iCloud Keychain. No server of ours sees them.
 - **Backup.** Meetings, history, Dictionary, snippets and settings in one zip, from Settings → General.
 - **History and Stats.** Every dictation with the app it went into and the engine that wrote it, plus words per minute, time saved and a few fun facts.
-- **Pill or Notch.** Status shows as a small glass pill at the bottom of the screen, or drops down from the notch.
+- **Pill or Notch.** Status shows as a small glass pill at the bottom of the screen, or drops down from the notch. Answers and briefs always come out of the notch.
 
 ## Screens
 
@@ -79,6 +82,7 @@ The screens use sample data. `make shots` makes them again.
 | Stop and paste | Tap right `⌘` |
 | Cancel | `Esc` twice |
 | Command | Double-tap right `⌥`, speak, tap right `⌥` |
+| Brief me | `⌥⌥` and "brief me" or "cosa ho domani?" |
 | Translate | Double-tap right `⇧`, speak, tap right `⇧` |
 | Take meeting notes | **Take Notes** on the call pill, or from the menu bar |
 | Type a note during a meeting | `⌥⌘N` (with the floating panel on) |
@@ -101,12 +105,13 @@ The screens use sample data. `make shots` makes them again.
 
 ## iPhone
 
-The iPhone app reads the same Verbatim folder in iCloud Drive, so every meeting taken on the Mac is there, and the other way round.
+*Beta.* The iPhone app reads the same Verbatim folder in iCloud Drive, so every meeting taken on the Mac is there, and the other way round.
 
 - **Meetings, History, Stats and Settings** tabs, with the same meeting page as the Mac: recap, transcript, names, the recording, Ask.
 - **Take notes in the room.** Record a meeting with the phone on the table. The words show up as they're said, a new line each time the voice changes, in Italian and English at once. The newest line is on the Lock Screen and in the Dynamic Island, with Stop. A recording cut off by closing the app comes back on the next launch, to be written or thrown away.
 - **Transcribe a recording** picked from Files, one or several at once.
-- **The Verbatim keyboard.** Talk in any app: the text is cleaned up as on the Mac and goes in where you're typing. Tap a wrong word to fix it, or switch to the letters. The first tap opens Verbatim to start the mic, which then stays ready in the background for five minutes. Turn it on from Settings → Keyboard.
+- **The Verbatim keyboard** *(very beta)*. Talk in any app: the text is cleaned up as on the Mac and goes in where you're typing. Tap a wrong word to fix it, or switch to the letters. The first tap opens Verbatim to start the mic, which then stays ready in the background for five minutes. Turn it on from Settings → Keyboard. It's new and still rough in places.
+- **Edit by voice** *(alpha, off unless you turn it on)*. With Settings → Keyboard → Edit by Voice on, the wand on the keyboard changes the last dictation by what you say: "more formal", "in English", "drop the last sentence". Undo puts it back. It needs a text service (Groq, Claude…).
 - **Ask** opens out of its button at the top into a bar at the bottom.
 - **Milestones** as cards that tilt with the phone.
 - **Face ID lock**, off unless you turn it on.
@@ -120,10 +125,10 @@ The iPhone app reads the same Verbatim folder in iCloud Drive, so every meeting 
 | Service | Model | Notes |
 |---|---|---|
 | Groq | Whisper large v3 turbo | Default. Free within Groq's daily limit. |
-| OpenAI | `gpt-transcribe` | Paid. Your Dictionary as keywords. |
+| OpenAI | `gpt-transcribe` | Paid. Your Dictionary as keywords. *Alpha: not tried live yet.* |
 | ElevenLabs | Scribe v2 | Paid. Keeps Italian and English in the same sentence. |
-| Deepgram | Nova-3, multilingual | Paid by the minute. Your Dictionary as key terms. |
-| AssemblyAI | its default | Paid. Slower: best for recordings and meetings. |
+| Deepgram | Nova-3, multilingual | Paid by the minute. Your Dictionary as key terms. *Alpha: not tried live yet.* |
+| AssemblyAI | its default | Paid. Slower: best for recordings and meetings. *Alpha: not tried live yet.* |
 
 Or on the Mac itself:
 
@@ -133,7 +138,7 @@ Or on the Mac itself:
 | Whisper large v3 turbo | This Mac | 630 MB download. 1 to 3 s per sentence, uses your Dictionary as hints. |
 | Apple speech | This Mac | Built in. Last resort when offline. |
 
-Cleanup, commands, meeting recaps and follow-ups go to the service in **Settings → Speech → Text goes to**. Each has a quick model (cleanup, commands) and a bigger one (recaps, names, follow-ups), changed in Advanced:
+Cleanup, commands, meeting recaps and follow-ups go to the service in **Settings → Speech → Text goes to**. Each has a quick model (cleanup, commands) and a bigger one (recaps, names, follow-ups), changed in Advanced. OpenAI, Gemini and Mistral are *alpha*: not tried live yet.
 
 | Service | Quick | Bigger |
 |---|---|---|

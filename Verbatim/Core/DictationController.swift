@@ -100,6 +100,8 @@ final class DictationController {
     @ObservationIgnored var onPhaseChange: ((Phase) -> Void)?
     /// The assistant answered a question: what was said, and the answer.
     @ObservationIgnored var onAnswer: ((String, String) -> Void)?
+    /// ⌥⌥ "brief me": the card for the answer panel.
+    @ObservationIgnored var onBrief: ((MeetingBrief.Card) -> Void)?
 
     /// Meeting messages, shown from the notch, separate from the dictation pill so the two never collide.
     private(set) var meetingPill: MeetingPill? {
@@ -751,6 +753,13 @@ final class DictationController {
                 guard !Task.isCancelled else { return }
                 if case let .custom(name, extra) = action, let cmd = UserCommands.find(name) {
                     await write(cmd, extra: extra, field: field)
+                } else if case let .brief(when, about, italian) = action {
+                    command = .assistant
+                    let card = await MeetingBrief.onRequest(said, when: when, about: about, italian: italian)
+                    guard !Task.isCancelled else { return }
+                    dismissTask?.cancel()
+                    phase = .idle
+                    onBrief?(card)
                 } else if let done = Commands.perform(action) {
                     show(.done(symbol: "arrow.up.right", title: done.title, detail: done.detail), for: 2.4)
                 } else if case .none = action, let screen {

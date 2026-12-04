@@ -40,7 +40,7 @@ struct CommandsView: View {
                              detail: "With text selected, any instruction works. Where the text can't be edited, the result is copied instead.",
                              phrases: ["Make this shorter", "Translate it to English", "Rendilo più formale"])
                 } else {
-                    Text("With nothing selected, it opens apps and sites, or searches. A question on its own goes to Google.")
+                    Text("With nothing selected, it opens apps and sites, searches, or briefs you on your meetings. A question on its own goes to Google.")
                         .foregroundStyle(.secondary)
                     HStack(alignment: .top, spacing: 12) {
                         Examples(symbol: "arrow.up.forward.app", title: "Open",
@@ -49,6 +49,9 @@ struct CommandsView: View {
                         Examples(symbol: "magnifyingglass", title: "Search",
                                  detail: "Say “search <site> for …”, or “play … on YouTube”.",
                                  phrases: ["Play lo-fi beats on YouTube", "Search Amazon for AirPods Pro", "Cerca ricetta carbonara su YouTube"])
+                        Examples(symbol: "calendar", title: "Brief (alpha)",
+                                 detail: "Your meetings from Calendar, what was said last time with those people, and what's still open.",
+                                 phrases: ["Brief me", "Cosa ho domani?", "Prep me for the call with Marco"])
                     }
                     .fixedSize(horizontal: false, vertical: true)
 

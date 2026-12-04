@@ -27,6 +27,7 @@ nonisolated enum KeyLink {
     private enum Key {
         static let state = "keys.state", alive = "keys.alive", warmUntil = "keys.warmUntil", level = "keys.level"
         static let result = "keys.result", note = "keys.note", busy = "keys.busy"
+        static let edit = "keys.edit", editByVoice = "keys.editByVoice"
     }
 
     // MARK: The app writes
@@ -92,6 +93,21 @@ nonisolated enum KeyLink {
         guard let d = defaults.dictionary(forKey: Key.result), let id = d["id"] as? String,
               let text = d["text"] as? String else { return nil }
         return Result(id: id, text: text, send: d["send"] as? Bool ?? false, at: d["at"] as? Double ?? 0)
+    }
+
+    // MARK: Editing by voice
+
+    /// Settings → Keyboard → Edit by Voice: the wand next to the last dictation. Off until turned on.
+    static var editByVoice: Bool {
+        get { defaults.bool(forKey: Key.editByVoice) }
+        set { defaults.set(newValue, forKey: Key.editByVoice) }
+    }
+
+    /// Written by the keyboard just before `start`: the dictation to change, and what's said next is how.
+    /// nil for a plain dictation.
+    static var edit: String? {
+        get { defaults.string(forKey: Key.edit) }
+        set { defaults.set(newValue, forKey: Key.edit) }
     }
 
     // MARK: Signals

@@ -69,6 +69,7 @@ struct KeyboardBounce: View {
 /// Settings → Keyboard: how to add it, why it asks for Full Access, and the mic it keeps ready.
 struct KeyboardPage: View {
     @State private var mic = KeyboardMic.shared
+    @State private var editByVoice = KeyLink.editByVoice
 
     var body: some View {
         Form {
@@ -82,7 +83,7 @@ struct KeyboardPage: View {
             } header: {
                 Text("Add the keyboard")
             } footer: {
-                Text("Full Access lets the keyboard and the app hand your words to each other. The keyboard sends nothing anywhere by itself and keeps nothing you type.")
+                Text("The keyboard is in beta: new, and still rough in places.\n\nFull Access lets the keyboard and the app hand your words to each other. The keyboard sends nothing anywhere by itself and keeps nothing you type.")
             }
 
             Section {
@@ -93,6 +94,13 @@ struct KeyboardPage: View {
                 Text("How it works")
             } footer: {
                 Text("iOS doesn't let a keyboard use the microphone, so Verbatim listens for it. For five minutes after each dictation the mic stays ready, and a tap on the keyboard listens straight away; the orange dot shows meanwhile. Say \"send\" at the end to press Return.")
+            }
+
+            Section {
+                Toggle("Edit by Voice (Alpha)", isOn: $editByVoice)
+                    .onChange(of: editByVoice) { KeyLink.editByVoice = editByVoice }
+            } footer: {
+                Text("A wand next to your last dictation: tap it and say what to change, like \"more formal\", \"in English\" or \"drop the last sentence\". The new text takes its place, and Undo puts back what it was. Uses your text service (Groq, Claude…), so it needs the internet.")
             }
 
             if mic.state != .off {

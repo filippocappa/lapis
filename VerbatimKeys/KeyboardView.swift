@@ -213,6 +213,9 @@ private struct LastDictation: View {
             .defaultScrollAnchor(.trailing)
             // iOS 26 softens a scroll view's edges, and in a keyboard this short that blurs every word.
             .scrollEdgeEffectHidden()
+            if model.canEdit {
+                RoundButton(symbol: "wand.and.sparkles", size: 30, label: "Change it by voice", action: model.editByVoice)
+            }
         }
         .padding(.leading, 4)
         .padding(.trailing, 2)
@@ -275,8 +278,9 @@ private struct Status: View {
         switch model.state {
         case .listening:
             let s = Int(now.timeIntervalSince(model.listenStart ?? now))
+            if model.editing { return "Say what to change · \(clock(s))" }
             return model.redo ? "Say the word · \(clock(s))" : "Listening · \(clock(s))"
-        case .writing: return "Writing…"
+        case .writing: return model.editing ? "Changing it…" : "Writing…"
         case .ready:
             guard let until = model.warmUntil, until > now else { return "Mic ready" }
             return "Mic ready · \(clock(Int(until.timeIntervalSince(now))))"

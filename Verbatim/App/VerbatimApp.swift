@@ -126,6 +126,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let answers = AnswerPanel()
         self.answers = answers
         controller.onAnswer = { [weak answers] question, answer in answers?.show(question: question, answer: answer) }
+        controller.onBrief = { [weak answers] card in answers?.show(brief: card) }
+        #if DEBUG
+        // -demoAnswer brief|answer "said": the panel, for a screenshot.
+        if let d = UserDefaults.standard.string(forKey: "demoAnswer") {
+            let said = UserDefaults.standard.string(forKey: "said") ?? "cosa ho domani"
+            Task { @MainActor in
+                if d == "brief", case let .brief(when, about, italian) = (try? await Commands.parse(said)) ?? .none {
+                    answers.show(brief: await MeetingBrief.onRequest(said, when: when, about: about, italian: italian))
+                } else {
+                    answers.show(question: said, answer: "Domani hai solo una riunione: **Pricing review**, 10:30–11:00, con Sara e Marco.\n- Scrivere il testo per lo sconto annuale\n- Mandare il link Figma dopo la call")
+                }
+                // -shot <png>: a picture of just the panel, before anything takes the focus from it.
+                if let shot = UserDefaults.standard.string(forKey: "shot") {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    // -shotScreen YES: the whole screen the panel is on, to see where it sits.
+                    if UserDefaults.standard.bool(forKey: "shotScreen"), let s = answers.screen,
+                       let top = NSScreen.screens.first?.frame.maxY {
+                        let f = s.frame
+                        p.arguments = ["-x", "-R\(Int(f.minX)),\(Int(top - f.maxY)),\(Int(f.width)),\(Int(f.height))", shot]
+                    } else {
+                        p.arguments = ["-x", "-o", "-l\(answers.windowNumber)", shot]
+                    }
+                    try? p.run()
+                    p.waitUntilExit()
+                    exit(0)
+                }
+            }
+        }
+        #endif
         // Meetings live in iCloud Drive. Notes iCloud took off this Mac to save space come back when read,
         // even when the app was started from a process that turned that off (a Terminal, a test run).
         setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS, IOPOL_MATERIALIZE_DATALESS_FILES_ON)
