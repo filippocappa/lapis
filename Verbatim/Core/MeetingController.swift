@@ -395,9 +395,10 @@ final class MeetingController {
         let pill = DictationController.shared
         guard bot == nil else { return pill.showMeeting(.failed("The bot is already on a call")) }
         guard !isRecording else { return pill.showMeeting(.failed("Already taking notes on a call")) }
-        guard MeetingBot.canJoin(link) else { return pill.showMeeting(.failed("The bot only goes into Google Meet calls for now")) }
         guard ChromeDevTools.chromeApp != nil else { return pill.showMeeting(.failed("The bot needs Google Chrome")) }
-        let bot = MeetingBot(link: link, name: Prefs.botName, chatMessage: Prefs.botChat)
+        guard let bot = MeetingBot(link: link, name: Prefs.botName, chatMessage: Prefs.botChat) else {
+            return pill.showMeeting(.failed("The bot goes into Google Meet, Zoom and Teams calls"))
+        }
         self.bot = bot
         // A pasted link: the Calendar meeting with the same call, if there's one today, names the notes. Not just
         // whatever's on now, which may be another meeting.
@@ -423,8 +424,13 @@ final class MeetingController {
     #endif
 
     /// Two links to the same call: same host and room, whatever else is on them (?authuser=, ?hl=).
+    /// Zoom's company hosts (us02web.zoom.us) count as zoom.us.
     private static func sameCall(_ a: URL, _ b: URL) -> Bool {
-        a.host?.lowercased() == b.host?.lowercased() && a.path.lowercased() == b.path.lowercased()
+        func host(_ u: URL) -> String {
+            let h = u.host?.lowercased() ?? ""
+            return h.hasSuffix(".zoom.us") ? "zoom.us" : h
+        }
+        return host(a) == host(b) && a.path.lowercased() == b.path.lowercased()
     }
 
     /// Calls the bot back: out of the waiting room, or out of the call with the notes heard so far.
@@ -463,14 +469,14 @@ final class MeetingController {
         guard !isRecording else { return }
         let event = botEvent
         let startDate = bot.joinedAt ?? Date()
-        let service = "meet.google.com"
+        let service = bot.platform.service
         let call = MeetingWatcher.Call(app: MeetingWatcher.App(name: "Bot", bundleID: "", prefixes: [], isBrowser: true),
-                                       title: "Google Meet", service: service)
+                                       title: bot.platform.name, service: service)
         them = bot.audio
         you = nil
         state = .recording(call, started: startDate)
         // Not the meeting on now in Calendar: the bot went to a link that isn't in it, so it's another call.
-        let title = event?.title ?? "Google Meet"
+        let title = event?.title ?? bot.platform.name
         let notes = MeetingNotes(title: title, bundleID: "", service: service, started: startDate,
                                  people: event?.people ?? [], location: event?.location, via: "bot")
         self.notes = notes

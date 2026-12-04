@@ -571,7 +571,8 @@ final class MeetingNotes {
     /// tile clearly showed someone else for most of it.
     func nameFromCaptions() {
         guard !captioned.isEmpty else { return }
-        let zoom = bundleID == "us.zoom.xos"
+        // The Zoom app, or Zoom in the browser (the bot reads the same speaker tile there).
+        let zoom = bundleID == "us.zoom.xos" || service == "zoom.us"
         // A caption moving at c was spoken about a second before; Zoom moves its tile about a second in.
         let (lead, lag) = zoom ? (1.0, 1.0) : (1.0, 1.5)
         var byLine: [Int: (name: String, votes: Int, total: Int)] = [:]

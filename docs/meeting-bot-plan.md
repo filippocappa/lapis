@@ -22,9 +22,29 @@ Abbiamo cambiato strada: **il primo bot gira sul Mac, dentro Verbatim, scritto d
 - **Prove (debug)**:
   - `-testBot <link Meet> [-botVisible YES] [-botSeconds N] [-botOut cartella]` scrive bot.wav, speakers.tsv e people.txt;
   - `-testBotAudio <pagina.html>` prova la cattura audio su una pagina WebRTC locale.
+- **Zoom e Teams (scritti il 4 dicembre, non ancora provati dal vivo).** Ogni servizio ha il suo script (`bot-meet.js`, `bot-zoom.js`, `bot-teams.js`). Tutti espongono lo stesso `__vb.call`:
+  - `state()`: prejoin, lobby, notStarted, incall, denied, blocked, invalid, signin, passcode, removed, ended;
+  - `where()`: dove cliccare;
+  - `prejoin`: i passi prima di entrare;
+  - `setup`: cosa cliccare una volta dentro;
+  - `people()`;
+  - `watchSpeakers()`.
+
+  `MeetingBot` guida il join allo stesso modo per tutti. Selettori e testi vengono da Vexa (Apache-2.0) e screenapp (MIT), citati in testa agli script.
+  - **Zoom**:
+    - il link `/j/<id>?pwd=` diventa il client web `app.zoom.us/wc/<id>/join?pwd=` (quello di Vexa);
+    - prima di entrare: cookie, "Join from your browser", "Allow" (senza, Zoom non manda l'audio), nome, mute e video off, Join;
+    - chi parla viene dal riquadro dello speaker attivo, una volta al secondo, come per l'app Zoom: `nameFromCaptions` usa la modalità "tile" anche per `service=zoom.us`;
+    - attenzione: alcune riunioni mostrano "Automated bots aren't allowed… must use Zoom RTMS". È un'impostazione della riunione, e il bot si ferma subito.
+  - **Teams**:
+    - il link resta com'è, e si clicca "Continue on this browser";
+    - prima di entrare: nome, camera off, mic off, audio "Computer audio" (con "Don't use audio" non sente niente), "Join now", e "Continue without audio or video" se compare;
+    - chi parla viene dai sottotitoli live, che il bot accende da More → Captions (oppure Language and speech → Live captions);
+    - il nome accetta solo lettere, cifre, spazi e `- ' . _ @`, quindi "Verbatim (Filippo)" diventa "Verbatim - Filippo";
+    - se Teams rimanda al login Microsoft, la riunione non accetta ospiti anonimi.
 - **Da fare:**
   - la prova dal vivo con l'account (ammissione, sottotitoli, chat, memoria sotto 1 GB);
-  - poi Zoom dal web (`/wc/join/`) e Teams da ospite.
+  - la prova dal vivo di Zoom e Teams: i selettori cambiano spesso, vanno verificati con `-testBot <link> -botVisible YES`.
 
 ## L'idea in breve
 

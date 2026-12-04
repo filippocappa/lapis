@@ -143,11 +143,19 @@
   const now = () => (ctx ? ctx.currentTime : null);
 
   // The centre of the first visible element matching, for a real click from Verbatim.
+  // A spot the click really lands on: Zoom covers part of its Join button with another layer, so when the
+  // centre belongs to something else, other spots of the element are tried.
   function point(el) {
     if (!el) return null;
     el.scrollIntoView({ block: 'center', inline: 'center' });
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return null;
+    const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75], [0.15, 0.5], [0.85, 0.5]];
+    for (const [fx, fy] of spots) {
+      const x = r.left + r.width * fx, y = r.top + r.height * fy;
+      const hit = document.elementFromPoint(x, y);
+      if (hit && (hit === el || el.contains(hit) || hit.contains(el))) return { x, y };
+    }
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
   function visible(selector, root) {
@@ -171,5 +179,29 @@
     return null;
   }
 
-  window.__vb = { send, log, startCapture, now, point, visible, button, tracks: () => tracks.size };
+  // Any visible element matching `selector` whose own text is one of `texts` (links as well as buttons).
+  function withText(selector, texts, root) {
+    for (const el of (root || document).querySelectorAll(selector)) {
+      const t = (el.innerText || el.textContent || '').trim();
+      if (!texts.some((x) => (x instanceof RegExp ? x.test(t) : t === x))) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return el;
+    }
+    return null;
+  }
+  const pageText = () => (document.body ? document.body.innerText : '');
+  const has = (t, list) => list.some((x) => t.includes(x));
+
+  // A speaker read from the call's tiles (Zoom, Teams): told to Verbatim every second while it lasts, the
+  // way the Zoom app's active speaker is read. Only the bot's own name is left out (on Verbatim's side).
+  function watchTiles(current) {
+    setInterval(() => {
+      let name = null;
+      try { name = current(); } catch (e) {}
+      const at = now();
+      if (name && at !== null) send({ t: 'speaking', name, at });
+    }, 1000);
+  }
+
+  window.__vb = { send, log, startCapture, now, point, visible, button, withText, pageText, has, watchTiles, tracks: () => tracks.size };
 })();

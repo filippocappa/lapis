@@ -169,9 +169,9 @@ private struct MeetingRow: View {
                 .buttonStyle(.glass).controlSize(.small)
             } else if let bot = meetings.bot {
                 HStack(spacing: 10) {
-                    AppIcon(bundleID: "", service: "meet.google.com")
+                    AppIcon(bundleID: "", service: meetings.bot?.platform.service ?? "meet.google.com")
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(meetings.botEvent?.title ?? "Google Meet").font(.callout.weight(.medium)).lineLimit(1)
+                        Text(meetings.botEvent?.title ?? meetings.bot?.platform.name ?? "Google Meet").font(.callout.weight(.medium)).lineLimit(1)
                         Text(bot.state == .waiting ? "The bot is waiting to be let in" : "The bot is joining")
                             .font(.caption).foregroundStyle(.secondary)
                     }

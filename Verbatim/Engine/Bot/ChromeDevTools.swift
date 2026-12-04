@@ -277,6 +277,16 @@ final class ChromeDevTools {
         }
     }
 
+    /// Empties the focused text field (a name already filled in): select all, then delete.
+    func clearField() async throws {
+        let a: [String: Any] = ["key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": 4, "commands": ["selectAll"]]
+        try await send("Input.dispatchKeyEvent", a.merging(["type": "rawKeyDown"]) { $1 })
+        try await send("Input.dispatchKeyEvent", a.merging(["type": "keyUp"]) { $1 })
+        let del: [String: Any] = ["key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8]
+        try await send("Input.dispatchKeyEvent", del.merging(["type": "rawKeyDown"]) { $1 })
+        try await send("Input.dispatchKeyEvent", del.merging(["type": "keyUp"]) { $1 })
+    }
+
     func pressEnter() async throws {
         let key: [String: Any] = ["key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13]
         try await send("Input.dispatchKeyEvent", key.merging(["type": "keyDown", "text": "\r"]) { $1 })

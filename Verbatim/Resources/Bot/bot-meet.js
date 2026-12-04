@@ -3,7 +3,7 @@
 // Labels are Meet's English ones: Chrome is started in English for the bot. Meet changes its page now and
 // then; these are the places to fix when the bot stops finding something.
 (() => {
-  if (!window.__vb || window.__vb.meet) return;
+  if (!window.__vb || window.__vb.call) return;
   const vb = window.__vb;
 
   const page = () => (document.body ? document.body.innerText : '');
@@ -14,7 +14,7 @@
   const targets = {
     continueWithout: () => vb.button([/^Continue without (microphone|camera|microphone and camera)$/i]),
     // Since late 2026 a guest picks "Continue as guest" before the name field shows.
-    guest: () => vb.button(['Continue as guest']),
+    guest: () => (targets.name() ? null : vb.button(['Continue as guest'])),
     name: () => vb.visible('input[aria-label="Your name"], input[aria-label="Enter your name"], input[placeholder="Your name"]'),
     micOff: () => vb.visible('[role="button"][aria-label^="Turn off microphone"], button[aria-label^="Turn off microphone"]'),
     cameraOff: () => vb.visible('[role="button"][aria-label^="Turn off camera"], button[aria-label^="Turn off camera"]'),
@@ -118,5 +118,9 @@
     }, 300);
   }
 
-  vb.meet = { state, where, people, watchCaptions };
+  // What to do on the join page, in order (see MeetingBot.join), and once in the call.
+  const prejoin = [['continueWithout', 'step'], ['guest', 'step'], ['name', 'name'], ['micOff', 'toggle'], ['cameraOff', 'toggle'], ['join', 'join']];
+  const setup = ['captions'];
+
+  vb.call = { state, where, people, prejoin, setup, watchSpeakers: watchCaptions };
 })();

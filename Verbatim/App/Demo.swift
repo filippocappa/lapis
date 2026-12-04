@@ -42,7 +42,9 @@ enum Demo {
         }
         events.sort { $0.at < $1.at }
         print("audio: \(audio.count / 16000) s, \(events.count) caption updates from \(Set(who).count) people")
-        let bot = MeetingBot(link: URL(string: "https://meet.google.com/abc-defg-hij")!, name: "Verbatim")
+        // -botLink: another service's link, to see its notes (Zoom names voices from tiles, not captions).
+        let link = d.string(forKey: "botLink") ?? "https://meet.google.com/abc-defg-hij"
+        guard let url = URL(string: link), let bot = MeetingBot(link: url, name: "Verbatim") else { print("the bot can't go to \(link)"); return }
         let c = MeetingController.shared
         c.testBotNotes(bot)
         guard c.isRecording, let file = c.lastFile else { print("notes didn't start"); return }
@@ -71,7 +73,9 @@ enum Demo {
         let out = d.string(forKey: "botOut").map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.temporaryDirectory.appending(path: "Verbatim bot \(stamp)")
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let bot = MeetingBot(link: url, name: d.string(forKey: "botName") ?? "Verbatim", chatMessage: d.string(forKey: "botChat"))
+        guard let bot = MeetingBot(link: url, name: d.string(forKey: "botName") ?? "Verbatim", chatMessage: d.string(forKey: "botChat")) else {
+            print("the bot goes to Google Meet, Zoom and Teams links: \(link)"); return
+        }
         bot.debugFolder = out
         var heard: [(Double, String)] = []
         bot.onHeard = { name, at in

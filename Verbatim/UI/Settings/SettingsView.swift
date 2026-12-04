@@ -957,7 +957,7 @@ private struct MeetingSettings: View {
             }
 
             SettingsGroup(title: "Meeting bot",
-                          footer: "Send the bot from Meetings, or from a meeting in the menu bar, and it goes to a Google Meet call in your place, from this Mac, in its own Chrome: mic and camera off, it says in the chat that it's taking notes, and leaves when the call ends. Needs Google Chrome.") {
+                          footer: "Send the bot from Meetings, or from a meeting in the menu bar, and it goes to a Google Meet, Zoom or Teams call in your place, from this Mac, in its own Chrome: mic and camera off, it says in the chat that it's taking notes, and leaves when the call ends. Zoom and Teams calls it joins in the browser, as a guest. Needs Google Chrome.") {
                 SettingsRow(symbol: "person.crop.circle.badge.checkmark", title: "Google account",
                             detail: botSignInError ?? (botAccount.map { "Signed in as \($0)." }
                                 ?? "Meet doesn't let in bots that aren't signed in. Make a free Google account for the bot, named so people know what it is (“Verbatim, Filippo's notes”), and sign in once.")) {

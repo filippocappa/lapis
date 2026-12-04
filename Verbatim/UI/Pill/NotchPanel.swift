@@ -291,11 +291,14 @@ struct MeetingContent: View {
 private struct BotContent: View {
     let bot: DictationController.MeetingPill.Bot
 
+    /// Google Meet, Zoom or Teams, for the logo.
+    private var service: String { MeetingController.shared.bot?.platform.service ?? "meet.google.com" }
+
     var body: some View {
         switch bot {
         case .joining, .waiting:
             HStack(spacing: 9) {
-                AppIcon(bundleID: "", service: "meet.google.com")
+                AppIcon(bundleID: "", service: service)
                 Text(bot == .joining ? "The bot is joining" : "The bot is waiting to be let in")
                 PillButton(title: "Call Back") { MeetingController.shared.recallBot() }
             }
@@ -303,7 +306,7 @@ private struct BotContent: View {
             .padding(.trailing, 7)
         case let .inCall(title):
             HStack(spacing: 9) {
-                AppIcon(bundleID: "", service: "meet.google.com")
+                AppIcon(bundleID: "", service: service)
                     .overlay(alignment: .bottomTrailing) {
                         Circle().fill(.red).frame(width: 8, height: 8)
                             .overlay(Circle().strokeBorder(.black.opacity(0.4), lineWidth: 1))
