@@ -121,6 +121,7 @@ struct MeetingsView: View {
                                 TypedNotes(controller: controller)
                                 LiveWords(controller: controller)
                             }
+                            .onWindowVisible { controller.liveShown("page", $0) }
                         }
                     }
             } else {

@@ -264,6 +264,41 @@ enum Demo {
             Task { await testLearning(in: bundle, text: d.string(forKey: "learnText"), editByHand: !d.bool(forKey: "learnWait")); exit(0) }
             return
         }
+        // -testLiveVoices <file> [-liveModel efficient]: the live voices alone, as fast as they go. Prints each
+        // frame's voice (to score against the truth), how many talked for 8 s or more, and the CPU time taken.
+        if let path = d.string(forKey: "testLiveVoices") {
+            let all = load16k(URL(fileURLWithPath: path))
+            Task.detached {
+                func cpu() -> Double {
+                    var u = rusage()
+                    getrusage(RUSAGE_SELF, &u)
+                    return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+                }
+                let source = FileLiveSource()
+                let voices = LiveVoices {}
+                while !voices.isReady { try? await Task.sleep(for: .milliseconds(200)) }
+                source.listen("voices", voices.listener)
+                let (cpu0, wall0) = (cpu(), Date())
+                var at = 0
+                let piece = 1600
+                while at < all.count {
+                    source.send(Array(all[at..<min(at + piece, all.count)]), at: at)
+                    at += piece
+                }
+                // Silence at the end, so the last frames settle.
+                for _ in 0..<40 { source.send([Float](repeating: 0, count: piece), at: at); at += piece }
+                while !voices.isIdle { try? await Task.sleep(for: .milliseconds(100)) }
+                let seconds = Double(all.count) / Clip.sampleRate
+                let t = voices.frames(from: 0)
+                print("model \(LiveVoices.config.modelVariant.map { "\($0)" } ?? "?")")
+                print(String(format: "audio %.0f s, wall %.1f s, cpu %.1f s (%.1f%% of a core in real time)",
+                             seconds, Date().timeIntervalSince(wall0), cpu() - cpu0, (cpu() - cpu0) / seconds * 100))
+                print("talkers \(voices.talkers(atLeast: 8))")
+                print("frames \(t.start) " + t.voices.map(String.init).joined(separator: " "))
+                exit(0)
+            }
+            return
+        }
         // -testCaptions <file> [-speed 4]: plays the file into the live captions as a call's other side, faster
         // than real time, and prints the blocks they end with: to try the live line without a call.
         if let path = d.string(forKey: "testCaptions") {
@@ -274,7 +309,10 @@ enum Demo {
                 guard await captions.start(source, languages: ["it", "en"]) else { print("no captions"); exit(1) }
                 let speed = d.double(forKey: "speed") > 0 ? d.double(forKey: "speed") : 4
                 var at = 0
+                // -hide 20-40: the words off screen between those seconds, as with Verbatim's window closed.
+                let hide = (d.string(forKey: "hide") ?? "").split(separator: "-").compactMap { Double($0) }
                 while at < all.count {
+                    if hide.count == 2 { captions.show(!(Double(at) / Clip.sampleRate >= hide[0] && Double(at) / Clip.sampleRate < hide[1])) }
                     source.send(Array(all[at..<min(at + 1600, all.count)]), at: at)
                     at += 1600
                     try? await Task.sleep(for: .seconds(0.1 / speed))

@@ -47,6 +47,16 @@ final class LiveCaptions {
     @ObservationIgnored private var feeder: Feeder?
     @ObservationIgnored private var readers: [Task<Void, Never>] = []
     @ObservationIgnored private var voices: LiveVoices?
+    /// Whether anything shows the words. When nothing does (the Mac's window closed or covered, the panel
+    /// hidden) Apple's speech model rests, since the words are only for the screen; the voices go on, the note
+    /// needs them (`talkers`, `voice(from:to:)`). The iPhone shows them on the Live Activity: always on there.
+    @ObservationIgnored private var shown: Bool
+    /// Between start and stop.
+    @ObservationIgnored private var running = false
+    /// The languages asked for, to start the words again when they show.
+    @ObservationIgnored private var wanted: [String] = []
+    /// Bumped each time the words start or stop, so a start still loading knows it's been overtaken.
+    @ObservationIgnored private var round = 0
     /// How many voices talked for 8 s or more, counted when it stopped: at least that many for the note.
     @ObservationIgnored private(set) var talkers: Int?
     @ObservationIgnored private var words: [Word] = []
@@ -59,8 +69,9 @@ final class LiveCaptions {
     /// Called with the newest finished words, for the Live Activity.
     @ObservationIgnored var onDone: ((String) -> Void)?
 
-    init(name: String = "captions") {
+    init(name: String = "captions", shown: Bool = true) {
         self.name = name
+        self.shown = shown
     }
 
     /// What to listen for: both languages on Automatic (the one the last room spoke first), else the one set.
@@ -71,11 +82,44 @@ final class LiveCaptions {
     }
 
     /// Starts listening to `source` in `languages`, for those whose speech model is on the device, and telling
-    /// the voices apart when `voices` is on. Returns whether it did.
+    /// the voices apart when `voices` is on. Returns whether the words started, or will once they show.
     @discardableResult
     func start(_ source: LiveSource, languages wanted: [String], voices: Bool = true) async -> Bool {
-        stopWords()
         self.source = source
+        self.wanted = wanted
+        running = true
+        if voices { startVoices(source) }
+        guard shown else {
+            stopWords()
+            on = true
+            return true
+        }
+        return await startWords()
+    }
+
+    /// Whether the words are on screen now: they start when they show, and stop when they don't.
+    func show(_ yes: Bool) {
+        guard yes != shown else { return }
+        shown = yes
+        guard running else { return }
+        if yes {
+            Task { await startWords() }
+        } else {
+            stopWords()
+            // What was said before doesn't come back on: the line starts again at "Listening…".
+            words = []
+            blocks = []
+            pending?.cancel()
+            pending = nil
+        }
+    }
+
+    @discardableResult
+    private func startWords() async -> Bool {
+        stopWords()
+        guard let source else { return false }
+        let wanted = self.wanted
+        let round = self.round
         var transcribers: [(String, SpeechTranscriber)] = []
         for language in wanted {
             let locale = Locale(identifier: language == "it" ? "it-IT" : language == "en" ? "en-US" : language)
@@ -96,12 +140,22 @@ final class LiveCaptions {
         guard !transcribers.isEmpty,
               let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: transcribers.map(\.1)),
               let feeder = Feeder(to: format)
-        else { return false }
+        else {
+            if round == self.round { on = false }
+            return false
+        }
         let analyzer = SpeechAnalyzer(modules: transcribers.map(\.1))
         do {
             try await analyzer.start(inputSequence: feeder.stream)
         } catch {
             log.error("live captions didn't start: \(error.localizedDescription, privacy: .public)")
+            if round == self.round { on = false }
+            return false
+        }
+        // Hidden, stopped or started again while it loaded.
+        guard round == self.round else {
+            feeder.finish()
+            await analyzer.cancelAndFinishNow()
             return false
         }
         self.analyzer = analyzer
@@ -122,7 +176,6 @@ final class LiveCaptions {
         }
         source.listen(name) { buffer, position in feeder.push(buffer, at: position) }
         log.notice("live captions on, \(self.languages.joined(separator: "+"), privacy: .public), \(format, privacy: .public)")
-        if voices { startVoices(source) }
         return true
     }
 
@@ -170,7 +223,7 @@ final class LiveCaptions {
     /// `rebuild` in a moment, once for everything that came in meanwhile. Each one goes through all the words
     /// heard, on the main thread, so in a long meeting doing it for every bit made the page stutter.
     private func rebuildSoon() {
-        guard pending == nil else { return }
+        guard shown, pending == nil else { return }
         pending = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled, let self else { return }
@@ -444,7 +497,8 @@ final class LiveCaptions {
         guard let found else { return }
         // Next time, start with the language the room spoke last.
         UserDefaults.standard.set(found, forKey: Self.lastKey)
-        guard !languages.contains(found) else { return }
+        // Not showing, so not listening: what it would listen for.
+        guard !(analyzer == nil ? wanted : languages).contains(found) else { return }
         log.notice("live captions: the room speaks \(found, privacy: .public), switching")
         Task { await start(source, languages: [found], voices: voices != nil) }
     }
@@ -468,6 +522,7 @@ final class LiveCaptions {
             log.notice("live block \(block.voice.map { "voice \($0)" } ?? "nobody", privacy: .public): \(block.text, privacy: .public)")
         }
         #endif
+        running = false
         stopWords()
         source?.listen(name + ".voices", nil)
         if let voices { talkers = voices.talkers(atLeast: 8) }
@@ -478,6 +533,7 @@ final class LiveCaptions {
 
     /// Stops the speech model, keeping what it heard and the voices.
     private func stopWords() {
+        round += 1
         feeder?.finish()
         feeder = nil
         for reader in readers { reader.cancel() }

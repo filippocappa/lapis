@@ -76,9 +76,19 @@ final class MeetingController {
     }
     @ObservationIgnored private var typedSave: Task<Void, Never>?
     /// What's being said now, word by word: the mic (you, or the whole room in person), and the call's other
-    /// side, each voice told apart. Only for the screen.
-    let mineLive = LiveCaptions()
-    let theirsLive = LiveCaptions()
+    /// side, each voice told apart. The words only while something shows them (`liveShown`).
+    let mineLive = LiveCaptions(shown: false)
+    let theirsLive = LiveCaptions(shown: false)
+    /// What shows the live words now: the meeting's page, the floating panel.
+    @ObservationIgnored private var liveViewers: Set<String> = []
+
+    /// `viewer` is on screen or not. With none, Apple's speech model rests: during a call with Verbatim's
+    /// window closed it was using about a sixth of a core for words nobody saw (Dec 2026).
+    func liveShown(_ viewer: String, _ visible: Bool) {
+        if visible { liveViewers.insert(viewer) } else { liveViewers.remove(viewer) }
+        mineLive.show(!liveViewers.isEmpty)
+        theirsLive.show(!liveViewers.isEmpty)
+    }
     @ObservationIgnored private let log = Logger(subsystem: AppInfo.bundleID, category: "meetings")
 
     func startWatching() {
@@ -165,10 +175,13 @@ final class MeetingController {
         callAudio = CallAudio()
         youAudio = Prefs.keepRecording ? CallAudio() : nil
         chunker = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 guard let self, self.isRecording else { return }
-                self.followCallMic(call)
+                // Which mic the call uses, every 10 s: it reads every process that has used audio.
+                ticks += 1
+                if ticks % 2 == 0 { self.followCallMic(call) }
                 self.checkDrift(since: startDate)
                 self.cut(final: false)
             }

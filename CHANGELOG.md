@@ -2,6 +2,12 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 9 December 2026, lighter on a call
+
+- **Live words only while you can see them.** On the Mac, Apple's speech model for the live line now runs only while the meeting's page or the floating panel is on screen. Closed, minimized, hidden or covered by other windows, it rests, and it starts again when you look. Who's talking is still followed the whole time, since the notes use it to count the people.
+- **Live voices on a lighter model.** They now work through 2 s of audio at a time instead of half a second: about 6 times less work for the Mac's Neural Engine, and on five test meetings the right person was put on as much of the talk or more. A change of voice shows on the live line about a second later. The model (about 90 MB) is fetched at the next meeting.
+- **Less checking during a call.** Once on a call, Verbatim looks for its end every 6 s instead of every 2 s, and at which mic the call uses every 10 s instead of 5.
+
 ## 4 December 2026 (night), brief me, answers from the notch, edit by voice on the iPhone
 
 - **Brief me** *(alpha)*. `⌥⌥` and "brief me", "cosa ho domani?", "what's this week" or "prep me for the call with Marco". It shows what's coming up from Calendar (today, tomorrow, the week or the next one), what was said last time with the same people, and the to-dos still open from the last two weeks of meetings, with who has to do them. Times and titles come from Calendar, not from the model. It answers in the language you asked in. With text kept on the Mac, it shows the same card without the summaries.

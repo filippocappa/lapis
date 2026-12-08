@@ -163,6 +163,7 @@ private struct MeetingFloatView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { resized($0) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: model.focus) { focused = true }
+        .onWindowVisible { controller.liveShown("panel", $0) }
     }
 }
 

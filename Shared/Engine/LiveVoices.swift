@@ -3,16 +3,23 @@ import FluidAudio
 import os
 
 /// Who's speaking right now, for the live captions: FluidAudio's streaming Sortformer, up to four voices,
-/// about a second behind. Fed the same 16 kHz audio as the recording, worked on its own queue. Only for the
+/// about two seconds behind. Fed the same 16 kHz audio as the recording, worked on its own queue. Only for the
 /// screen: the note's voices still come from the whole recording at the end, which tells them apart better.
 nonisolated final class LiveVoices: @unchecked Sendable {
     /// Seconds per frame of the model's answer.
     static let frame = 0.08
 
-    /// The balanced streaming model (about a second behind, a long memory of each voice), 6-bit: 100 MB.
+    /// The efficient streaming model (about two seconds behind), 6-bit. It works through 2 s of audio at a time
+    /// where the balanced one did half a second: on five test meetings (Dec 2026) the balanced one kept the Neural
+    /// Engine busy 6 times as long (t1: 26 s against 4 s for 2 minutes), and this one put the right person on as
+    /// much of the talk or more (t2 93 → 97%, t3 67 → 70%, AMI 80 → 81%, 95 → 95%) and heard as many voices.
     /// The config must be the one the model was built with, or it runs wrong and slow (FluidAudio #726).
     static let config: SortformerConfig = {
-        var c = SortformerConfig.balancedV2_1
+        var c = SortformerConfig.efficientV2_1
+        #if DEBUG
+        // -liveModel balanced: the one before, to compare (-testLiveVoices).
+        if UserDefaults.standard.string(forKey: "liveModel") == "balanced" { c = .balancedV2_1 }
+        #endif
         c.precision = .palettized
         return c
     }()
@@ -159,6 +166,13 @@ nonisolated final class LiveVoices: @unchecked Sendable {
         for v in settled + maybe where v >= 0 { frames[v, default: 0] += 1 }
         return frames.values.filter { Double($0) * Self.frame >= seconds }.count
     }
+
+    #if DEBUG
+    /// The model is loaded.
+    var isReady: Bool { lock.withLock { diarizer != nil } }
+    /// Nothing handed over is still waiting to be worked on.
+    var isIdle: Bool { lock.withLock { backlog <= 0 && waiting.isEmpty } }
+    #endif
 
     /// Stops working on what's still queued and lets the model go.
     func stop() {

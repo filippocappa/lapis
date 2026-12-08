@@ -83,11 +83,23 @@ final class MeetingWatcher {
     private var lastSeen = Date.distantPast
     private let grace: TimeInterval = 20
 
+    /// Ticks since the last look.
+    private var ticks = 0
+
     func start() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.check() }
+            MainActor.assumeIsolated { self?.tick() }
         }
+        check()
+    }
+
+    /// Every 2 s for a call to start; once on one, every 6 s is enough to see it end (it counts as over after
+    /// 20 s without the mic). Each look reads every process that has used audio, and a browser's windows.
+    private func tick() {
+        ticks += 1
+        guard current == nil || ticks >= 3 else { return }
+        ticks = 0
         check()
     }
 
