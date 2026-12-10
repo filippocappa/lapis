@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 10 December 2026 (afternoon), Zoom calls end on time, a gentler formal tone
+
+- **Zoom calls end when the meeting does.** Zoom can keep the mic after you leave, so the notes kept going. Now a Zoom call is over once its meeting window has been gone for 8 s and nobody is talking, on the call or at the mic. Sharing your screen, a meeting window on another desktop or in full screen still count as the meeting. After that, Zoom holding the mic isn't a new call until a meeting window shows again. A browser call with a video still playing in another tab no longer counts as still on the call. The idea comes from Yogurt, an open-source app.
+- **The meeting bot never takes your place in Meet.** Signed in to your own Google account, Meet can offer "Switch here", which would move the call from you to the bot. It now only clicks "Join here too", and your own tile, under the same name as the bot, counts as a person.
+- **A gentler formal tone.** Formal used to rewrite you as a stiff work email. Now it keeps your words, your order and the first person. It drops fillers and slang ("tipo", "cioè", "bro", "like") and adds full punctuation, without bureaucratic Italian ("provvedere", "in merito a"). A casual word that means something stays ("più o meno", "uno qualsiasi").
+- **Clean-up never adds a fact.** "Ho fatto 283" stays "ho fatto 283", not "283 chilometri", and an odd or casual sentence is kept, not dropped.
+
 ## 10 December 2026, Verbatim is now Lapis
 
 - **A new name.** Another dictation app with an iPhone keyboard is already called Verbatim on the App Store. The app, the iPhone app, the keyboard, the iCloud Drive folder and the GitHub repo are now all called Lapis (Italian for pencil).

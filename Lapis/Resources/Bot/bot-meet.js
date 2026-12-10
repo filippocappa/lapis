@@ -9,7 +9,9 @@
   const page = () => (document.body ? document.body.innerText : '');
   const has = (t, list) => list.some((x) => t.includes(x));
 
-  const JOIN = ['Ask to join', 'Join now', 'Ask to join anyway', 'Join anyway', 'Join here too', 'Join the call now', 'Switch here'];
+  // Never "Switch here": signed in to your own Google account while you're in the call, it would move the call
+  // from you to the bot. "Join here too" keeps you in.
+  const JOIN = ['Ask to join', 'Join now', 'Ask to join anyway', 'Join anyway', 'Join here too', 'Join the call now'];
 
   const targets = {
     continueWithout: () => vb.button([/^Continue without (microphone|camera|microphone and camera)$/i]),
@@ -51,16 +53,19 @@
     return f ? vb.point(f()) : null;
   }
 
-  // Everyone with a tile, by the name Meet shows, but the bot itself.
+  // Everyone with a tile, by the name Meet shows, but the bot itself. On your own Google account the bot has
+  // your name: a second tile with it is you, from your own computer, and counts.
   function people() {
     const names = new Set();
-    let me = null;
+    let me = null, mine = 0;
     document.querySelectorAll('[data-self-name]').forEach((e) => { me = me || e.getAttribute('data-self-name'); });
     document.querySelectorAll('[data-participant-id]').forEach((tile) => {
       const n = tile.querySelector('span.notranslate');
       const s = n && n.textContent.trim();
-      if (s && s !== me && !s.includes('(Presentation)') && !s.includes('(Presenting)')) names.add(s);
+      if (!s || s.includes('(Presentation)') || s.includes('(Presenting)')) return;
+      if (s === me) mine += 1; else names.add(s);
     });
+    if (me && mine > 1) names.add(me);
     return [...names];
   }
 

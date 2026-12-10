@@ -83,6 +83,18 @@ final class MeetingWatcher {
     private var lastSeen = Date.distantPast
     private let grace: TimeInterval = 20
 
+    /// True when nobody, on the call or at the mic, has been heard for the last few seconds. Set by
+    /// `MeetingController`, which says true when it isn't recording: then a gone meeting window is enough.
+    var isQuiet: (() -> Bool)?
+    /// Whether the current call's meeting window has been seen, and since when it hasn't been.
+    private var windowSeen = false
+    private var windowGoneSince: Date?
+    /// How long the meeting window must be gone before the call counts as over, whatever the mic says.
+    private let windowGrace: TimeInterval = 8
+    /// The app whose call ended because its meeting window went away while it kept the mic: not a new call until
+    /// the window is back or the app lets go of the mic.
+    private var endedByWindow: App?
+
     /// Ticks since the last look.
     private var ticks = 0
 
@@ -137,25 +149,90 @@ final class MeetingWatcher {
     }
 
     private func check() {
-        let now = detect()
+        var now = detect()
+        if let ended = endedByWindow {
+            // Zoom still on the mic after the meeting it left: no call until a meeting window shows again.
+            if now?.app == ended, Self.callWindow(ended) != true { now = nil } else { endedByWindow = nil }
+        }
         if let now {
             lastSeen = Date()
             // A new call, or the same one now with a clearer name ("Call in Safari" → "Google Meet in Safari").
             if current == nil || current?.app != now.app || (current?.title.hasPrefix("Call in") == true && now.title != current?.title) {
+                if current?.app != now.app { windowSeen = false; windowGoneSince = nil }
                 current = now
                 onChange?(now)
             }
-        } else if let current, Self.stillPlaying(current.app) {
+            if windowClosed(now.app) {
+                Logger(subsystem: AppInfo.bundleID, category: "meetings").notice("call over: \(now.app.name, privacy: .public) meeting window gone, app still on the mic")
+                endedByWindow = now.app
+                end()
+            }
+        } else if let current, Self.stillPlaying(current.app), !(windowSeen && Self.callWindow(current.app) == false) {
             // Muted mic but the call still playing sound: still on the call.
             lastSeen = Date()
         } else if current != nil, Date().timeIntervalSince(lastSeen) > grace {
-            current = nil
-            onChange?(nil)
+            end()
         }
     }
 
+    private func end() {
+        current = nil
+        windowSeen = false
+        windowGoneSince = nil
+        onChange?(nil)
+    }
+
+    /// The call app still holds the mic, but its meeting window, seen earlier in this call, has been gone for a
+    /// few seconds and nobody is talking: Zoom can keep the mic after a meeting ends. From Yogurt (Dec 2026).
+    private func windowClosed(_ app: App) -> Bool {
+        guard let open = Self.callWindow(app) else { return false }
+        if open {
+            windowSeen = true
+            windowGoneSince = nil
+            return false
+        }
+        guard windowSeen else { return false }
+        let since = windowGoneSince ?? Date()
+        windowGoneSince = since
+        return Date().timeIntervalSince(since) >= windowGrace && isQuiet?() != false
+    }
+
+    /// A muted mic but the app still playing sound. A browser only counts while a window still shows the call:
+    /// a video playing in another tab after the meeting isn't the meeting.
     private static func stillPlaying(_ app: App) -> Bool {
-        SystemAudio.processes().contains { p in p.output && app.prefixes.contains { p.bundleID.hasPrefix($0) } }
+        guard SystemAudio.processes().contains(where: { p in p.output && app.prefixes.contains { p.bundleID.hasPrefix($0) } }) else { return false }
+        return !app.isBrowser || webCall(app) != nil
+    }
+
+    /// Whether the app shows a meeting window: true or false for apps whose meeting window can be told apart,
+    /// nil for the others or when Accessibility didn't answer (no answer isn't a closed window).
+    /// Zoom's meeting window has an identifier starting "zm.meeting" and a title like "Zoom Meeting"; while you
+    /// share your screen it hides that and shows "zoom floating video window". A window on another desktop or in
+    /// full screen is missing from the window list but still among the app's children.
+    static func callWindow(_ app: App) -> Bool? {
+        guard app.bundleID == "us.zoom.xos" else { return nil }
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID)
+        if running.isEmpty { return false }
+        var answered = false
+        for r in running {
+            let element = AXUIElementCreateApplication(r.processIdentifier)
+            AXUIElementSetMessagingTimeout(element, 0.3)
+            var windows: CFTypeRef?, children: CFTypeRef?
+            let w = AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windows)
+            let c = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+            guard w == .success || c == .success else { continue }
+            answered = true
+            for window in ((windows as? [AXUIElement]) ?? []) + ((children as? [AXUIElement]) ?? []) {
+                var id: CFTypeRef?, title: CFTypeRef?
+                AXUIElementCopyAttributeValue(window, kAXIdentifierAttribute as CFString, &id)
+                AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title)
+                let i = id as? String ?? "", t = title as? String ?? ""
+                if i.hasPrefix("zm.meeting") || t.hasPrefix("Zoom Meeting") || t.hasPrefix("Zoom Webinar") || t == "zoom floating video window" {
+                    return true
+                }
+            }
+        }
+        return answered ? false : nil
     }
 
     /// "Google Meet" when one of the browser's windows shows a call. Needs Accessibility, which Lapis already has.

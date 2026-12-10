@@ -53,6 +53,8 @@ final class MeetingController {
     /// in the mic from the call coming out of the speakers.
     @ObservationIgnored private var callLevels: [Float] = []
     @ObservationIgnored private var callLevelsEnd = 0
+    /// When someone, on the call or at the mic, was last heard: a call whose window closed isn't over while people talk.
+    @ObservationIgnored private var heardAt = Date()
     /// How loud the speakers come through the mic, in dB against the call (learned piece by piece).
     @ObservationIgnored private var echoCoupling: Float?
     /// The notes file being written, or the last one.
@@ -93,6 +95,10 @@ final class MeetingController {
 
     func startWatching() {
         watcher.onChange = { [weak self] call in self?.callChanged(call) }
+        watcher.isQuiet = { [weak self] in
+            guard let self, self.isRecording else { return true }
+            return Date().timeIntervalSince(self.heardAt) > 8
+        }
         watcher.start()
         watchBotBookings()
         CallAudio.deleteLeftovers()
@@ -171,7 +177,7 @@ final class MeetingController {
         findPlace(notes)
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
-        callLevels = []; callLevelsEnd = 0; echoCoupling = nil
+        callLevels = []; callLevelsEnd = 0; echoCoupling = nil; heardAt = Date()
         callAudio = CallAudio()
         youAudio = Prefs.keepRecording ? CallAudio() : nil
         chunker = Task { [weak self] in
@@ -252,7 +258,7 @@ final class MeetingController {
         findPlace(notes)
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
-        callLevels = []; callLevelsEnd = 0; echoCoupling = nil
+        callLevels = []; callLevelsEnd = 0; echoCoupling = nil; heardAt = Date()
         callAudio = CallAudio()
         chunker = Task { [weak self] in
             while !Task.isCancelled {
@@ -497,7 +503,7 @@ final class MeetingController {
         notes.liveVoice = { [theirsLive] in theirsLive.voice(from: $0, to: $1) }
         lastFile = notes.file
         cutThem = 0; cutYou = 0; pending = []
-        callLevels = []; callLevelsEnd = 0; echoCoupling = nil
+        callLevels = []; callLevelsEnd = 0; echoCoupling = nil; heardAt = Date()
         callAudio = CallAudio()
         youAudio = nil
         chunker = Task { [weak self] in
@@ -575,6 +581,11 @@ final class MeetingController {
             if let p = Clip.pause(in: all, lookback: 10 * rate), p > 15 * rate { return (Array(all[..<p]), from + p) }
             return available >= 40 * rate ? (all, count) : nil
         }
+        // Your last 5 s, before they're cut and freed: anyone talking at the mic.
+        if let you {
+            let n = you.sampleCount, from = max(cutYou, n - 5 * rate)
+            if n - from > rate, Clip.speechSeconds(you.samples(from: from, to: n)) > 0.5 { heardAt = Date() }
+        }
         if let them {
             // Before the call's samples are freed: their level, to take its echo out of the mic.
             let frame = Int(Clip.sampleRate * 0.02)
@@ -583,7 +594,10 @@ final class MeetingController {
                 // Samples already freed (a cut a few samples past the last level read) count as silence.
                 var read = them.samples(from: callLevelsEnd, to: callLevelsEnd + count * frame)
                 if read.count < count * frame { read = [Float](repeating: 0, count: count * frame - read.count) + read }
-                callLevels += Clip.levels(read, from: 0, count: count)
+                let new = Clip.levels(read, from: 0, count: count)
+                // A call that ended plays nothing; 0.2 s of sound in the new part is someone still there.
+                if new.filter({ $0 > 0.002 }).count >= 10 { heardAt = Date() }
+                callLevels += new
                 callLevelsEnd += count * frame
             }
         }

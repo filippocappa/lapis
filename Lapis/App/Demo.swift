@@ -674,7 +674,10 @@ enum Demo {
                 for raw in raws {
                     started = Date()
                     do {
-                        let c = try await fast.send(Groq.cleanupMessages(raw, style: .clean, vocabulary: [], appName: "Slack"),
+                        // -testTone formal -testApp Claude: as pasted into that app with that tone.
+                        let tone = d.string(forKey: "testTone").flatMap(Tone.init(rawValue:)) ?? .normal
+                        let c = try await fast.send(Groq.cleanupMessages(raw, style: .clean, tone: tone, vocabulary: [],
+                                                                         appName: d.string(forKey: "testApp") ?? "Slack"),
                                                     maxTokens: raw.count + 600, timeout: 30, what: "test cleanup")
                         print("cleanup (\(fast.model), \(String(format: "%.1f", Date().timeIntervalSince(started))) s):", c)
                     } catch { print("cleanup failed:", error.localizedDescription) }

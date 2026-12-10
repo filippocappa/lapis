@@ -387,6 +387,7 @@ nonisolated enum Cleanup {
     - Remove filler sounds (um, uh, ehm, eh, mmm) and stutters or repeated words, then fix the capitalization and punctuation around where they were (a sentence that now starts with "and" still starts with a capital letter).
     - When the speaker corrects themselves ("no wait", "I mean", "actually no", "anzi", "cioè no", "scusa"), keep only the corrected version.
     - Fix punctuation, capitalization and obvious mis-hearings. Do not rephrase sentences that are already fine and do not make the text more formal.
+    - Never add facts, units or details that weren't said ("ho fatto 283" stays "ho fatto 283", not "283 chilometri"), and never leave out a sentence or a question, even an odd or casual one. When you can't tell what a sentence means, keep it as it was said.
     - The speaker often talks about code. Write file names, commands, packages and identifiers the way they are written in code when the context makes it clear (for example "package dot json" becomes package.json, "use state" becomes useState, "npm run dev" stays as is).
     - Only fix a word when you can tell what was actually said (it sounds the same and the context fits). If part of the transcript is garbled and you can't tell, leave it as it is. Never swap in a different command, package or name that wasn't said, and never expand a name into a package (Lucide stays Lucide, not lucide-react).
     - The speaker can dictate formatting. "new line" / "nuova riga" / "a capo" is a line break, "new paragraph" / "nuovo paragrafo" is an empty line, and "bullet" / "bullet point" / "punto elenco" starts a list item written as "- ". Punctuation said by name (comma, full stop, period, question mark, exclamation mark, colon, virgola, punto, punto interrogativo, punto esclamativo, due punti) becomes the mark. Do this only when they are dictating the format, not when they talk about it ("add a new line to the file" and "is there a comma missing" stay as words). Otherwise use line breaks or a list only when the speaker clearly dictates separate items.
@@ -408,6 +409,8 @@ nonisolated enum Cleanup {
          "Can you open package.json and add useEffect to the imports?"),
         ("allora ehm domani porto io il portatile anzi no lo porta marco",
          "Allora, domani lo porta Marco."),
+        ("ciao eh no ma l'ho già riempita la tanica ieri sera e il liquido va bene uno qualsiasi tipo un lavapavimenti a caso",
+         "Ciao, no, ma l'ho già riempita la tanica ieri sera. E il liquido va bene uno qualsiasi, tipo un lavapavimenti a caso."),
         ("hi sara comma new line thanks for the notes full stop can we move the call question mark",
          "Hi Sara,\nThanks for the notes. Can we move the call?"),
         ("for the trip bullet passport bullet charger bullet the tickets for milan",
