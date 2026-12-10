@@ -342,7 +342,7 @@ struct MeetingAskView: View {
 
     private func answerText(_ answer: MeetingAsk.Answer) -> some View {
         Text(styled(answer))
-            .tint(.blue)
+            .tint(.accentColor)
             .textSelection(.enabled)
             .lineSpacing(4)
             .fixedSize(horizontal: false, vertical: true)

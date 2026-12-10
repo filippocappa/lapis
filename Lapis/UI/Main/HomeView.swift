@@ -292,12 +292,15 @@ private struct LearnedPanel: View {
 private struct EmptyHome: View {
     var body: some View {
         Panel(padding: 28) {
-            VStack(alignment: .leading, spacing: 10) {
-                KeyCaps(keys: Shortcut.dictate.caps)
-                Text("Double-tap \(Shortcut.dictate.key.phrase) in any app, talk, then tap it once more.")
-                    .font(.title3)
-                Text("Your words land where the cursor is. Stats and history show up here after the first one.")
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: 28) {
+                DrawnL(size: 72, delay: 0.3)
+                VStack(alignment: .leading, spacing: 10) {
+                    KeyCaps(keys: Shortcut.dictate.caps)
+                    Text("Double-tap \(Shortcut.dictate.key.phrase) in any app, talk, then tap it once more.")
+                        .font(.title3)
+                    Text("Your words land where the cursor is. Stats and history show up here after the first one.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

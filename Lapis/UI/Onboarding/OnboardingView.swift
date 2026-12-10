@@ -71,11 +71,10 @@ struct OnboardingView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 10) {
-                Image(systemName: "quote.closing")
-                    .font(.system(size: 13, weight: .heavy))
-                    .frame(width: 28, height: 28)
-                    .foregroundStyle(.background)
-                    .background(.primary, in: .rect(cornerRadius: 8))
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 52, height: 52)
+                    .padding(-5)
                 Text(AppInfo.name).font(.system(size: 16, weight: .semibold))
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -223,6 +222,7 @@ private struct EngineStep: View {
 
 private struct TryItStep: View {
     @State private var text = ""
+    @State private var landed = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -247,7 +247,20 @@ private struct TryItStep: View {
             }
             .font(.callout)
             .padding(.top, 12)
+            // The first dictation lands all at once (typing comes a letter at a time): the l writes itself.
+            if landed {
+                HStack(spacing: 14) {
+                    DrawnL(size: 44)
+                    Text("That's it. Your words go wherever the cursor is.")
+                        .font(.title3.weight(.medium))
+                }
+                .padding(.top, 22)
+                .transition(.opacity)
+            }
         }
         .onAppear { focused = true }
+        .onChange(of: text) { old, new in
+            if !landed, new.count - old.count > 3 { withAnimation { landed = true } }
+        }
     }
 }

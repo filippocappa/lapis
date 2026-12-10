@@ -30,7 +30,7 @@ struct DictionaryView: View {
 
                 if entries.isEmpty {
                     ContentUnavailableView {
-                        Label("No words yet", systemImage: "character.book.closed")
+                        Label { Text("No words yet") } icon: { StrokeMark() }
                     } description: {
                         Text("Add a name above, or fix a word after it's pasted.")
                     }

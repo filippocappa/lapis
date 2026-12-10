@@ -16,20 +16,18 @@ struct MenuBarLabel: View {
                       systemImage: "record.circle")
                     .labelStyle(.titleAndIcon)
                     .monospacedDigit()
+            } else if controller.isPaused {
+                Image(systemName: "pause.circle")
             } else {
-                Image(systemName: symbol)
+                // Stays the same while recording: the pill already shows that, and a changing icon
+                // makes the menu bar jump. The l of the app icon, drawn in the menu bar's own colour.
+                Image("LapisMark")
             }
         }
             .onAppear {
                 WindowRouter.openWindow = openWindow
                 WindowRouter.openSettings = openSettings
             }
-    }
-
-    private var symbol: String {
-        // Stays the same while recording: the pill already shows that, and a changing icon
-        // makes the menu bar jump.
-        controller.isPaused ? "pause.circle" : "quote.closing"
     }
 }
 

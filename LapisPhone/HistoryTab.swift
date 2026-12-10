@@ -52,8 +52,11 @@ struct HistoryTab: View {
             }
             .overlay {
                 if all.isEmpty {
-                    ContentUnavailableView("Nothing dictated yet", systemImage: "waveform",
-                                           description: Text("What you dictate on your Mac shows up here, with what you said and what got pasted."))
+                    ContentUnavailableView {
+                        Label { Text("Nothing dictated yet") } icon: { StrokeMark() }
+                    } description: {
+                        Text("What you dictate on your Mac shows up here, with what you said and what got pasted.")
+                    }
                 } else if days.isEmpty {
                     ContentUnavailableView.search(text: search)
                 }

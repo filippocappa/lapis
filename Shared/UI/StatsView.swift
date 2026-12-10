@@ -10,7 +10,7 @@ import UIKit
 /// Every number, all time, plus the fun ones.
 struct StatsView: View {
     /// Stats' own color: the app's accent is graphite on purpose, and the charts read better with a touch of color.
-    static let accent = Color.blue
+    static let accent = Color.accentColor
     @Query(sort: \Dictation.date, order: .reverse) private var history: [Dictation]
     @Query private var vocab: [VocabEntry]
     @AppStorage(Prefs.Key.typingWPM) private var typingWPM = 40

@@ -72,10 +72,13 @@ struct MeetingsTab: View {
             }
             .overlay {
                 if meetings.isEmpty, importer.file == nil {
-                    ContentUnavailableView("No meetings yet", systemImage: "person.2.wave.2",
-                                           description: Text(MeetingNotes.inCloud
-                                                             ? "Tap Take Notes to record a meeting in the room or transcribe a recording. Notes taken on your Mac show up here too."
-                                                             : "Sign in to iCloud to see the notes taken on your Mac."))
+                    ContentUnavailableView {
+                        Label { Text("No meetings yet") } icon: { StrokeMark() }
+                    } description: {
+                        Text(MeetingNotes.inCloud
+                             ? "Tap Take Notes to record a meeting in the room or transcribe a recording. Notes taken on your Mac show up here too."
+                             : "Sign in to iCloud to see the notes taken on your Mac.")
+                    }
                 } else if filtered.isEmpty {
                     ContentUnavailableView.search(text: search)
                 }

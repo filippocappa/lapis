@@ -36,8 +36,11 @@ struct HistoryView: View {
     var body: some View {
         Group {
             if history.isEmpty {
-                ContentUnavailableView("Nothing dictated yet", systemImage: "waveform",
-                                       description: Text("Everything you dictate is kept here, with what you said and what got pasted."))
+                ContentUnavailableView {
+                    Label { Text("Nothing dictated yet") } icon: { StrokeMark() }
+                } description: {
+                    Text("Everything you dictate is kept here, with what you said and what got pasted.")
+                }
             } else if filtered.isEmpty {
                 ContentUnavailableView.search(text: search)
             } else {
@@ -210,8 +213,11 @@ private struct HistoryInspector: View {
                 .padding(16)
             }
         } else {
-            ContentUnavailableView("No selection", systemImage: "text.quote",
-                                   description: Text("Pick a dictation to see what you said and what got pasted."))
+            ContentUnavailableView {
+                Label { Text("No selection") } icon: { StrokeMark() }
+            } description: {
+                Text("Pick a dictation to see what you said and what got pasted.")
+            }
         }
     }
 

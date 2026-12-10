@@ -100,7 +100,7 @@ struct MeetingsView: View {
         Group {
             if meetings.isEmpty && upcoming.isEmpty {
                 ContentUnavailableView {
-                    Label("No meetings yet", systemImage: "video")
+                    Label { Text("No meetings yet") } icon: { StrokeMark() }
                 } description: {
                     Text("When a call starts in Zoom, Meet, Teams or another call app, \(AppInfo.name) offers to take notes. For a meeting in the room, start In Person and leave the Mac on the table. Each meeting gets a recap and a transcript here. You can also drop a recording here.")
                 } actions: {
@@ -376,7 +376,7 @@ private struct UpNext: View {
                     if event.botCanJoin { BotButton(event: event, large: true) }
                     if event.link != nil {
                         Button { event.join() } label: { Text("Join").padding(.horizontal, 10) }
-                            .buttonStyle(.glassProminent).controlSize(.extraLarge).tint(.blue)
+                            .buttonStyle(.glassProminent).controlSize(.extraLarge).tint(.accentColor)
                             .help(event.link?.absoluteString ?? "")
                     }
                 }

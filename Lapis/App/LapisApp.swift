@@ -202,6 +202,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         #endif
+        // The first launch (until set-up is done), or `-intro YES` to see it again.
+        if !UserDefaults.standard.bool(forKey: Prefs.Key.didOnboard) || UserDefaults.standard.bool(forKey: "intro") {
+            Intro.play()
+        }
         controller.start()
         MeetingController.shared.startWatching()
         MeetingBrief.start()
