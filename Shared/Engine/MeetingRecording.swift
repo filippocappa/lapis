@@ -5,7 +5,7 @@ import os
 /// The audio of a call, kept next to its notes: both sides mixed into one small file, so any line of the
 /// transcript can be heard again. Named by the meeting's start, which stays the same when the note is renamed.
 enum MeetingRecording {
-    nonisolated private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.fcappa.Verbatim", category: "meetings")
+    nonisolated private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.fcappa.Lapis", category: "meetings")
 
     static var folder: URL { MeetingNotes.folder.appendingPathComponent("Recordings", isDirectory: true) }
 

@@ -2,7 +2,7 @@
 # make run       build and launch the Debug app
 # make install   Release build into /Applications, then relaunch
 # make shots     README screenshots
-APP_NAME := Verbatim
+APP_NAME := Lapis
 DERIVED := build
 
 .PHONY: project build run install clean shots

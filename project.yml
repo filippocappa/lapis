@@ -1,4 +1,4 @@
-name: Verbatim
+name: Lapis
 options:
   bundleIdPrefix: com.fcappa
   deploymentTarget:
@@ -18,7 +18,7 @@ packages:
 settings:
   base:
     # Rename the app here. Everything the user sees reads this.
-    APP_DISPLAY_NAME: Verbatim
+    APP_DISPLAY_NAME: Lapis
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "6.0"
@@ -30,11 +30,11 @@ settings:
     OTHER_SWIFT_FLAGS: $(inherited) -Xcc -DACCELERATE_NEW_LAPACK
 
 targets:
-  Verbatim:
+  Lapis:
     type: application
     platform: macOS
     sources:
-      - path: Verbatim
+      - path: Lapis
       - path: Shared
     dependencies:
       - package: FluidAudio
@@ -42,11 +42,11 @@ targets:
         product: WhisperKit
     settings:
       base:
-        PRODUCT_NAME: Verbatim
-        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Verbatim
-        INFOPLIST_FILE: Verbatim/Resources/Info.plist
+        PRODUCT_NAME: Lapis
+        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Lapis
+        INFOPLIST_FILE: Lapis/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        CODE_SIGN_ENTITLEMENTS: Verbatim/Resources/Verbatim.entitlements
+        CODE_SIGN_ENTITLEMENTS: Lapis/Resources/Lapis.entitlements
         # Automatic: iCloud needs a provisioning profile, which Xcode makes and renews.
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 6HCM796G2T
@@ -57,33 +57,33 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         COMBINE_HIDPI_IMAGES: YES
 
-  VerbatimPhone:
+  LapisPhone:
     type: application
     platform: iOS
     sources:
-      - path: VerbatimPhone
+      - path: LapisPhone
       - path: Shared
-      - path: Verbatim/Resources/AppIcon.icon
-      - path: VerbatimLive/RecordingActivity.swift
-      - path: VerbatimKeys/KeyLink.swift
+      - path: Lapis/Resources/AppIcon.icon
+      - path: LapisLive/RecordingActivity.swift
+      - path: LapisKeys/KeyLink.swift
       # Also in the app for -keyboardPreview (debug), which draws the keyboard for a screenshot.
-      - path: VerbatimKeys/KeyboardView.swift
-      - path: VerbatimKeys/KeyboardViewController.swift
+      - path: LapisKeys/KeyboardView.swift
+      - path: LapisKeys/KeyboardViewController.swift
     dependencies:
       - package: FluidAudio
       - package: ArgmaxOSS
         product: WhisperKit
-      - target: VerbatimLive
-      - target: VerbatimKeys
+      - target: LapisLive
+      - target: LapisKeys
     settings:
       base:
-        PRODUCT_NAME: Verbatim
-        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Verbatim
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) VERBATIM_APP
+        PRODUCT_NAME: Lapis
+        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Lapis
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) LAPIS_APP
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_FILE: VerbatimPhone/Info.plist
-        CODE_SIGN_ENTITLEMENTS: VerbatimPhone/VerbatimPhone.entitlements
+        INFOPLIST_FILE: LapisPhone/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LapisPhone/LapisPhone.entitlements
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: $(APP_DISPLAY_NAME)
         TARGETED_DEVICE_FAMILY: "1"
@@ -91,39 +91,39 @@ targets:
         DEVELOPMENT_TEAM: 6HCM796G2T
         CODE_SIGN_STYLE: Automatic
 
-  VerbatimLive:
+  LapisLive:
     type: app-extension
     platform: iOS
     sources:
-      - path: VerbatimLive
+      - path: LapisLive
     settings:
       base:
-        PRODUCT_NAME: VerbatimLive
-        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Verbatim.Live
+        PRODUCT_NAME: LapisLive
+        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Lapis.Live
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_FILE: VerbatimLive/Info.plist
+        INFOPLIST_FILE: LapisLive/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: $(APP_DISPLAY_NAME)
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: 6HCM796G2T
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
 
-  # The Verbatim keyboard. It can't use the mic: the app listens for it (KeyLink).
-  VerbatimKeys:
+  # The Lapis keyboard. It can't use the mic: the app listens for it (KeyLink).
+  LapisKeys:
     type: app-extension
     platform: iOS
     sources:
-      - path: VerbatimKeys
+      - path: LapisKeys
         excludes:
           - "*.entitlements"
     settings:
       base:
-        PRODUCT_NAME: VerbatimKeys
-        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Verbatim.Keys
+        PRODUCT_NAME: LapisKeys
+        PRODUCT_BUNDLE_IDENTIFIER: com.fcappa.Lapis.Keys
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_FILE: VerbatimKeys/Info.plist
+        INFOPLIST_FILE: LapisKeys/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: $(APP_DISPLAY_NAME)
-        CODE_SIGN_ENTITLEMENTS: VerbatimKeys/VerbatimKeys.entitlements
+        CODE_SIGN_ENTITLEMENTS: LapisKeys/LapisKeys.entitlements
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: 6HCM796G2T
         CODE_SIGN_STYLE: Automatic

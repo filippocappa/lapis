@@ -40,13 +40,13 @@ enum LocalModel: String, CaseIterable, Identifiable, Sendable {
     /// What History shows and stores as the engine.
     var engine: String { rawValue }
 
-    // Where the files live: ~/Library/Application Support/Verbatim/Models.
+    // Where the files live: ~/Library/Application Support/Lapis/Models.
     static var folder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("\(AppInfo.name)/Models", isDirectory: true)
     }
 
-    nonisolated private static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Verbatim"
+    nonisolated private static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Lapis"
 
     nonisolated static let parakeetVersion = AsrModelVersion.ultra
     nonisolated static let whisperVariant = "large-v3-v20240930_626MB"
@@ -107,7 +107,7 @@ final class LocalModels {
 
     private(set) var states: [LocalModel: State] = [:]
     @ObservationIgnored private var jobs: [LocalModel: Task<Void, Never>] = [:]
-    private let log = Logger(subsystem: "com.fcappa.Verbatim", category: "local")
+    private let log = Logger(subsystem: "com.fcappa.Lapis", category: "local")
 
     private init() {
         for m in LocalModel.allCases { states[m] = m.isOnDisk ? .ready : State.none }
@@ -180,7 +180,7 @@ actor LocalSpeech {
     private var loading: Task<Void, Error>?
     private var loadingModel: LocalModel?
     private var idle: Task<Void, Never>?
-    private let log = Logger(subsystem: "com.fcappa.Verbatim", category: "local")
+    private let log = Logger(subsystem: "com.fcappa.Lapis", category: "local")
 
     // MARK: Download
 
@@ -442,6 +442,6 @@ actor LocalSpeech {
     }
 
     private static func error(_ text: String) -> NSError {
-        NSError(domain: "Verbatim", code: 30, userInfo: [NSLocalizedDescriptionKey: text])
+        NSError(domain: "Lapis", code: 30, userInfo: [NSLocalizedDescriptionKey: text])
     }
 }

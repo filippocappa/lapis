@@ -36,9 +36,9 @@ nonisolated final class LiveVoices: @unchecked Sendable {
     }
 
     private var diarizer: SortformerDiarizer?
-    private let queue = DispatchQueue(label: "com.fcappa.Verbatim.live-voices", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.fcappa.Lapis.live-voices", qos: .userInitiated)
     private let lock = NSLock()
-    private let log = Logger(subsystem: "com.fcappa.Verbatim", category: "meetings")
+    private let log = Logger(subsystem: "com.fcappa.Lapis", category: "meetings")
     /// Who speaks in each frame (-1 for nobody): first the settled ones, then the ones that may still change.
     private var settled: [Int8] = []
     private var maybe: [Int8] = []

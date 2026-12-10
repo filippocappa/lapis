@@ -8,7 +8,7 @@ enum AppleTranscriber {
     static func transcribe(samples: [Float], languageCode: String, vocabulary: [String]) async throws -> String {
         let wanted = Locale(identifier: languageCode == "it" ? "it-IT" : "en-US")
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) else {
-            throw NSError(domain: "Verbatim", code: 10, userInfo: [NSLocalizedDescriptionKey: "Offline speech isn't available for \(wanted.identifier)"])
+            throw NSError(domain: "Lapis", code: 10, userInfo: [NSLocalizedDescriptionKey: "Offline speech isn't available for \(wanted.identifier)"])
         }
         let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
 
@@ -16,7 +16,7 @@ enum AppleTranscriber {
         guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
             prepare(languageCode)
             let name = languageCode == "it" ? "Italian" : "English"
-            throw NSError(domain: "Verbatim", code: 12, userInfo: [NSLocalizedDescriptionKey: "Offline \(name) is still downloading"])
+            throw NSError(domain: "Lapis", code: 12, userInfo: [NSLocalizedDescriptionKey: "Offline \(name) is still downloading"])
         }
 
         let analyzer = SpeechAnalyzer(modules: [transcriber])
@@ -29,7 +29,7 @@ enum AppleTranscriber {
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]),
               let buffer = makeBuffer(samples, format: format)
         else {
-            throw NSError(domain: "Verbatim", code: 11, userInfo: [NSLocalizedDescriptionKey: "Couldn't prepare audio for offline speech"])
+            throw NSError(domain: "Lapis", code: 11, userInfo: [NSLocalizedDescriptionKey: "Couldn't prepare audio for offline speech"])
         }
 
         let collector = Task { () throws -> String in

@@ -15,11 +15,11 @@ actor Voices {
         let speaker: String
     }
 
-    private let log = Logger(subsystem: "com.fcappa.Verbatim", category: "meetings")
+    private let log = Logger(subsystem: "com.fcappa.Lapis", category: "meetings")
 
     nonisolated static var folder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Verbatim")/Models/speakers", isDirectory: true)
+            .appendingPathComponent("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Lapis")/Models/speakers", isDirectory: true)
     }
 
     /// Who spoke when, in the recording of the other side, and a print of each voice (see VoiceBook).
@@ -207,7 +207,7 @@ final class CallAudio {
     let url: URL
     private var file: AVAudioFile?
 
-    static let prefix = "verbatim-call-"
+    static let prefix = "lapis-call-"
 
     init() {
         url = FileManager.default.temporaryDirectory.appendingPathComponent("\(Self.prefix)\(UUID().uuidString).caf")

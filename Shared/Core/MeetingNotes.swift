@@ -5,7 +5,7 @@ import AppKit
 import os
 
 /// Meeting notes: while the call runs, both sides are transcribed in ~25 s pieces and written to a Markdown
-/// file in the Verbatim folder in iCloud Drive. When the call ends, the voices on the other side are told apart
+/// file in the Lapis folder in iCloud Drive. When the call ends, the voices on the other side are told apart
 /// and a recap goes on top. No audio is kept.
 @MainActor
 final class MeetingNotes {
@@ -28,7 +28,7 @@ final class MeetingNotes {
 
     let file: URL
 
-    /// Where the notes go: the Verbatim folder in iCloud Drive, so they're on the iPhone too. There's no other place.
+    /// Where the notes go: the Lapis folder in iCloud Drive, so they're on the iPhone too. There's no other place.
     /// Until iCloud answers at launch, or signed out of iCloud, they're written on this device (`localFolder`)
     /// and moved to iCloud as soon as it's there.
     static var folder: URL {
@@ -40,13 +40,13 @@ final class MeetingNotes {
         #endif
         return cloudFolder ?? localFolder
     }
-    /// The Documents folder of Verbatim's iCloud container, shown as "Verbatim" in iCloud Drive and in Files.
+    /// The Documents folder of Lapis's iCloud container, shown as "Lapis" in iCloud Drive and in Files.
     /// nil until `connectCloud` has found it, and while signed out of iCloud.
     private(set) static var cloudFolder: URL?
     static var inCloud: Bool { cloudFolder != nil }
     static var localFolder: URL {
         #if os(macOS)
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Verbatim Meetings", isDirectory: true)
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Lapis Meetings", isDirectory: true)
         #else
         URL.documentsDirectory.appending(path: "Meetings", directoryHint: .isDirectory)
         #endif
@@ -71,7 +71,7 @@ final class MeetingNotes {
     static let folderChanged = Notification.Name("MeetingNotes.folderChanged")
 
     /// Moves the notes and recordings from the old places (the folder picked in Settings before iCloud,
-    /// Documents → Verbatim Meetings) into iCloud, then forgets the old folder and removes it if nothing's left.
+    /// Documents → Lapis Meetings) into iCloud, then forgets the old folder and removes it if nothing's left.
     /// A note whose name is already in iCloud stays where it was.
     private static func moveIn(to cloud: URL) {
         #if DEBUG
@@ -959,7 +959,7 @@ final class MeetingNotes {
         if let recap { recapText = recap }
         let when = started.formatted(date: .complete, time: .shortened)
         let colors = MeetingFile.encode(colors: slots).map { " colors=\($0)" } ?? ""
-        var md = "# \(title)\n\n<!-- verbatim app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(via.map { " via=\($0)" } ?? "")\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "")\(colors) -->\n\n\(when)\n\n"
+        var md = "# \(title)\n\n<!-- lapis app=\(bundleID) service=\(service ?? "") started=\(Int(started.timeIntervalSince1970))\(via.map { " via=\($0)" } ?? "")\(length.map { " length=\(Int($0))" } ?? "")\(location.flatMap(MeetingFile.encode).map { " location=\($0)" } ?? "")\(colors) -->\n\n\(when)\n\n"
         md += "## Recap\n\n" + (recapText ?? "_Written when the call ends._") + "\n\n"
         if let typed = MeetingFile.forFile(typed: typed) { md += "## \(MeetingFile.typedHeading)\n\n" + typed + "\n\n" }
         md += "## Transcript\n\n"

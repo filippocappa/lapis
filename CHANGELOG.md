@@ -2,11 +2,17 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 10 December 2026, Verbatim is now Lapis
+
+- **A new name.** Another dictation app with an iPhone keyboard is already called Verbatim on the App Store. The app, the iPhone app, the keyboard, the iCloud Drive folder and the GitHub repo are now all called Lapis (Italian for pencil).
+- **A new app ID, and your things come with it.** The app is now `com.fcappa.Lapis`. On the first launch on the Mac, settings, History, the Dictionary, snippets, speech models, voice prints and the bot's Chrome come over from Verbatim (`FromVerbatim.swift`). Meetings stay in the same iCloud folder and keys stay in the Keychain. Notes written by Verbatim are read as before.
+- **Permissions again.** To macOS it's a new app: the setup window opens once to ask for the mic and Accessibility again, Screen Recording and Calendar are asked the next time they're needed, and Open at login has to be turned on again in Settings → Mac. On the iPhone, install Lapis, add the Lapis keyboard in Settings → Keyboards, then delete Verbatim.
+
 ## 9 December 2026, lighter on a call
 
 - **Live words only while you can see them.** On the Mac, Apple's speech model for the live line now runs only while the meeting's page or the floating panel is on screen. Closed, minimized, hidden or covered by other windows, it rests, and it starts again when you look. Who's talking is still followed the whole time, since the notes use it to count the people.
 - **Live voices on a lighter model.** They now work through 2 s of audio at a time instead of half a second: about 6 times less work for the Mac's Neural Engine, and on five test meetings the right person was put on as much of the talk or more. A change of voice shows on the live line about a second later. The model (about 90 MB) is fetched at the next meeting.
-- **Less checking during a call.** Once on a call, Verbatim looks for its end every 6 s instead of every 2 s, and at which mic the call uses every 10 s instead of 5.
+- **Less checking during a call.** Once on a call, Lapis looks for its end every 6 s instead of every 2 s, and at which mic the call uses every 10 s instead of 5.
 
 ## 4 December 2026 (night), brief me, answers from the notch, edit by voice on the iPhone
 
@@ -24,9 +30,9 @@ Newest first. Each entry says what changed and where to find it.
 
 ## 3 December 2026 (night), the iPhone keyboard, nothing lost on the Mac
 
-- **The Verbatim keyboard on the iPhone.** It opens on a voice page: a wide capsule to talk, ⌫ and return under the thumbs, and the last dictation word by word above it. Tap a wrong word to pick another ending or a spelling guess, or say it again; the arrow takes the whole dictation out. The letters are one button away, with accents on a long press and the space bar as a trackpad. A keyboard can't use the mic, so the first tap opens Verbatim, which keeps the mic ready in the background for five minutes after the last dictation; until then the keyboard starts and stops without leaving the app you're in, and music keeps playing. The text is cleaned up like on the Mac, with the same Dictionary, snippets and spoken formatting. Settings → Keyboard says how to turn it on. While a meeting is recorded, the meeting has the mic.
-- **A crash doesn't lose a dictation.** What you say is written to disk once a second while you talk. If Verbatim crashes or is force quit, on the next launch it's transcribed, copied, and put in History, and the pill says "Recovered your last dictation".
-- **Quitting while you talk** finishes the dictation first: Verbatim waits for the text (up to 20 s), pastes it, then quits.
+- **The Lapis keyboard on the iPhone.** It opens on a voice page: a wide capsule to talk, ⌫ and return under the thumbs, and the last dictation word by word above it. Tap a wrong word to pick another ending or a spelling guess, or say it again; the arrow takes the whole dictation out. The letters are one button away, with accents on a long press and the space bar as a trackpad. A keyboard can't use the mic, so the first tap opens Lapis, which keeps the mic ready in the background for five minutes after the last dictation; until then the keyboard starts and stops without leaving the app you're in, and music keeps playing. The text is cleaned up like on the Mac, with the same Dictionary, snippets and spoken formatting. Settings → Keyboard says how to turn it on. While a meeting is recorded, the meeting has the mic.
+- **A crash doesn't lose a dictation.** What you say is written to disk once a second while you talk. If Lapis crashes or is force quit, on the next launch it's transcribed, copied, and put in History, and the pill says "Recovered your last dictation".
+- **Quitting while you talk** finishes the dictation first: Lapis waits for the text (up to 20 s), pastes it, then quits.
 - **Esc twice to cancel.** The first Esc shows "Esc again to cancel" on the pill for a second and a half; a single Esc meant for another app no longer throws a dictation away.
 
 ## 3 December 2026, calls without headphones, steadier live lines
@@ -49,8 +55,8 @@ Newest first. Each entry says what changed and where to find it.
 
 ## 2 December 2026, the iPhone app, and who's talking live
 
-- **An iPhone app.** Meetings, History, Stats and Settings, read from the same Verbatim folder in iCloud Drive, with the same meeting page as the Mac. It takes notes too: record a meeting in the room with the phone on the table, or transcribe a recording from Files. While it records, the words show up as they're said, the newest line is on the Lock Screen and in the Dynamic Island with Stop, and a recording cut off by closing the app comes back on the next launch. Face ID lock in Settings, off unless you turn it on.
-- **iCloud only.** Meetings live in Verbatim's iCloud Drive folder; History, the Dictionary and snippets sync through CloudKit; keys through iCloud Keychain. Keys can now be read with the Mac locked or the iPhone in a pocket (before, Claude and Groq stopped working then).
+- **An iPhone app.** Meetings, History, Stats and Settings, read from the same Lapis folder in iCloud Drive, with the same meeting page as the Mac. It takes notes too: record a meeting in the room with the phone on the table, or transcribe a recording from Files. While it records, the words show up as they're said, the newest line is on the Lock Screen and in the Dynamic Island with Stop, and a recording cut off by closing the app comes back on the next launch. Face ID lock in Settings, off unless you turn it on.
+- **iCloud only.** Meetings live in Lapis's iCloud Drive folder; History, the Dictionary and snippets sync through CloudKit; keys through iCloud Keychain. Keys can now be read with the Mac locked or the iPhone in a pocket (before, Claude and Groq stopped working then).
 - **Who's talking, live.** While notes are taken, the transcript is split by voice as it goes ("Voice 2", coloured), and a one-line Live panel at the bottom of the meeting shows who's talking and their newest words, on the Mac and the iPhone. Italian and English can be mixed: each turn is written in the language it sounds surer in.
 - **Every sentence kept.** Where Parakeet skips a stretch of talk (it dropped whole sentences where the room switched language), that stretch is heard again on its own. Quick replies ("Quanto chiede?", "Legend. Thanks, Sara") go to whoever said them, not to the person before.
 - **Names from clues.** Claude, or Groq without a Claude key, guesses who a voice is from "bravo Luca" or "Marco, did we…?", and the note shows "Luca?" for you to confirm. Clicking a name opens a new sheet: what they said, names from the meeting and Calendar, Yes or No for a guess, and "same person as" another voice.
@@ -83,9 +89,9 @@ Newest first. Each entry says what changed and where to find it.
 
 Found on an hour-long Zoom webinar, fixed after it.
 
-- **The call's mic, not the Mac's default.** With AirPods connected, Verbatim opened them while Zoom was using the MacBook mic, which put the AirPods in call mode. It now asks macOS which mic the call app is using and records that one.
+- **The call's mic, not the Mac's default.** With AirPods connected, Lapis opened them while Zoom was using the MacBook mic, which put the AirPods in call mode. It now asks macOS which mic the call app is using and records that one.
 - **The other side at the right speed.** With the AirPods in call mode the output ran at 24 kHz, but the call was read as if it were 48 kHz: half an hour came out as fifteen minutes, transcribed badly and with one voice. The audio is now read at the rate the device really runs at, and follows it if it changes mid-call.
-- **Names from Zoom.** Zoom shows who's speaking in its window; Verbatim reads that every second, like Google Meet's captions, and the names on the tiles go to Parakeet so they're spelled right.
+- **Names from Zoom.** Zoom shows who's speaking in its window; Lapis reads that every second, like Google Meet's captions, and the names on the tiles go to Parakeet so they're spelled right.
 - **The names model leaves ordinary words alone.** It swapped "fatto" for a Dictionary word and "Simone" for "Simone Marino". It only changes a word now when it really sounds like the name.
 - **Improve.** A new button on a meeting. *From a Recording…* transcribes the meeting again from a file, like the video Zoom or Drive keeps, keeping the names and moving the times to where they are in the new transcript. *Names and Recap Again* redoes just those. The old note goes to the Trash first as "… (before Improve).md".
 - **Ask about one meeting.** Inside a meeting, Ask answers about that one only, with the minute each thing was said: "what did he say about investors?" took 13 s on the hour-long webinar.
@@ -105,15 +111,15 @@ Found on an hour-long Zoom webinar, fixed after it.
 - **A slow Groq no longer means a 25-second wait.** With English and Italian, when Groq didn't answer in time a third request went out with a 20 s timeout before the Mac took over. Now, if Groq hasn't answered after 1.5 s, the speech model on the Mac starts too and the first one done wins; the local model loads while you talk so it's ready. Cleanup works the same way: Apple's model joins after about a second, and past a short deadline the text goes in as Whisper wrote it.
 - **One failed piece doesn't hand the whole dictation to the Mac.** In a long dictation, a piece sent while you talk can fail. The whole clip now goes to Groq again (the Mac racing it), and cleanup still tries Groq, where before Apple Intelligence took 11 s to clean up 36 s of talk.
 - **In Person.** Notes for a meeting in the room, heard through the mic, with the voices told apart at the end. In the menu bar, or hold Take Notes in Meetings. Named after the Calendar event that's on, when Names from Calendar is on.
-- **Pick the notes folder** in Settings → Meetings, and move the meetings already saved there. Unset, it's Documents → Verbatim Meetings again; this Mac keeps `~/Obsidian/Meetings`.
+- **Pick the notes folder** in Settings → Meetings, and move the meetings already saved there. Unset, it's Documents → Lapis Meetings again; this Mac keeps `~/Obsidian/Meetings`.
 
 ## 23 November 2026, a crash after dictating
 
-- **Fixed a crash after dictating.** If the text field got shorter right after the paste (the message was sent with Enter, or the app cleared the field), Verbatim could quit a second or two later. It happened on 22 November at 17:16.
+- **Fixed a crash after dictating.** If the text field got shorter right after the paste (the message was sent with Enter, or the app cleared the field), Lapis could quit a second or two later. It happened on 22 November at 17:16.
 
 ## 21 November 2026, meeting notes live in the Obsidian vault
 
-- **Meetings moved to `~/Obsidian/Meetings`.** The notes are written into the Obsidian vault instead of Documents → Verbatim Meetings, so they sync with the rest of the vault (Remotely Save) and can be searched and linked in Obsidian. The Meetings page, Show Folder, Ask and Backup all use the new folder. Earlier meetings were moved there by hand.
+- **Meetings moved to `~/Obsidian/Meetings`.** The notes are written into the Obsidian vault instead of Documents → Lapis Meetings, so they sync with the rest of the vault (Remotely Save) and can be searched and linked in Obsidian. The Meetings page, Show Folder, Ask and Backup all use the new folder. Earlier meetings were moved there by hand.
 
 ## 13 November 2026, the screen assistant, recordings, asking your meetings, and voices
 
@@ -122,7 +128,7 @@ Found on an hour-long Zoom webinar, fixed after it.
   - Ask for something to write ("reply saying Thursday at 10 works") and it's written at your cursor. It reads the screen, so the reply fits the conversation: same language, same names, about the same length.
   - Ask a question ("what does this error mean", "what does Marco want from me") and the answer shows in a small panel at the bottom of the screen. Esc or a click anywhere else closes it, and **Copy** copies it.
   - "Open" and "search" work as before. Questions that need the web right now, like the weather, still go to Google.
-  - It reads the text of the front window. If Verbatim already has Screen Recording permission, it also sends a picture of that window. It never asks for that permission itself.
+  - It reads the text of the front window. If Lapis already has Screen Recording permission, it also sends a picture of that window. It never asks for that permission itself.
   - It uses Claude when you have a Claude key, Groq otherwise. With *Only this Mac* it uses Groq, like the other commands. In tests a reply took about 3.5 seconds and an answer about 3.
 - **Translate as you dictate.** Double-tap the **right ⇧**, speak Italian and it pastes English, or speak English and it pastes Italian. Lists and line breaks are kept. Needs a Groq key. Listed in **Settings → General → Shortcuts**.
 - **Transcribe a recording.** Drop an audio or video file on **Meetings**, or use the new **Transcribe a Recording** button. It becomes a meeting like any other: transcript, speakers told apart, recap. With Parakeet a one-minute video took 9 seconds.
@@ -157,7 +163,7 @@ Found on an hour-long Zoom webinar, fixed after it.
   - **Settings → Meetings → Names from Calendar** (off by default). It reads who's invited to the call from Calendar and adds their names too. It asks for Calendar access when you turn it on.
   - **In Google Meet, the names on the video tiles are read too**, every 10 seconds, so people who join late count. Nothing to turn on. Your own name is left out.
   - **With only one other person on the call, the transcript uses their name** instead of *Them*.
-- **Google Meet: turn on captions (the CC button) and the transcript says who said what, by name**, instead of *Person 1*, *Person 2*. Verbatim doesn't use Meet's text, only whose captions are moving at each moment. Captions are only shown to you. In a test with three voices, every sentence got the right name.
+- **Google Meet: turn on captions (the CC button) and the transcript says who said what, by name**, instead of *Person 1*, *Person 2*. Lapis doesn't use Meet's text, only whose captions are moving at each moment. Captions are only shown to you. In a test with three voices, every sentence got the right name.
   - In the test call, it fixed all 4 people's names that Parakeet had got wrong before (for example "Randy Givens" → "Randy Giveans"), without changing other words.
 - **Claude fixes names after the call.** Paste an Anthropic key in **Settings → Meetings → Claude**. When the call ends, Claude reads the transcript and fixes misheard names of people, companies and products, before the recap is written. It sends the transcript to Anthropic, so it's off with *Only this Mac*. About $0.10 for an hour of call.
 - **Claude also works out who Person 1, Person 2… are**, from what people say ("thanks Marco", "Sara, can you…") and the names in the call. Only when it's clear; otherwise the label stays and you can still click it to rename. Same request as the name fixes, so no extra cost.
@@ -196,7 +202,7 @@ Found on an hour-long Zoom webinar, fixed after it.
 ## 12 November 2026, meetings
 
 Meeting notes, without a bot joining the call. Built so far:
-- **Hearing the call.** Verbatim can listen to just the meeting app (Zoom, Meet in a browser, Webex, Teams, FaceTime, Slack, Discord) plus your mic, as two separate sides.
+- **Hearing the call.** Lapis can listen to just the meeting app (Zoom, Meet in a browser, Webex, Teams, FaceTime, Slack, Discord) plus your mic, as two separate sides.
 - **Noticing calls.** When one of those apps starts using the mic, a pill asks "Zoom call · Take notes?". It stays until you answer it or the call ends, with a soft sound when it appears (a 12-second offer was too easy to miss). It doesn't ask again for the same call.
 - **Meetings page** in the sidebar (⌘4). Every meeting, by day, with the app's icon, time and length. On the right: the recap (summary, decisions, action items you can tick, open questions) and the transcript with times and You / Them. Search, Copy Notes, Open in Editor, Show in Finder, Move to Trash. While a call is being written down it updates by itself. The toolbar has Take Notes / Stop. The other pages moved one number along (Dictionary is now ⌘5).
 - Very short calls (under about 40 words) get "Too short for a recap" instead of a made-up summary.
@@ -210,7 +216,7 @@ Meeting notes, without a bot joining the call. Built so far:
 - **Stops by itself** about 20 seconds after the call app lets go of the mic.
 - If the call stays silent for 20 seconds, the pill says "Can't hear the call" with a button to the permission setting.
 
-- **Notes, quick version.** While the call runs, both sides are written down every ~25 seconds into a file in **Documents → Verbatim Meetings**, as "You" and "Them" lines with times. When the call ends, a recap (summary, decisions, action items, open questions) goes on top, and the pill shows "Meeting notes ready" with Open.
+- **Notes, quick version.** While the call runs, both sides are written down every ~25 seconds into a file in **Documents → Lapis Meetings**, as "You" and "Them" lines with times. When the call ends, a recap (summary, decisions, action items, open questions) goes on top, and the pill shows "Meeting notes ready" with Open.
 - If the mic picks up the others through the speakers, those repeated lines are dropped.
 - The call doesn't end while you're muted, as long as the call app is still playing sound.
 
@@ -219,7 +225,7 @@ No audio is saved.
 ## 12 November 2026, afternoon
 
 - **No more long "Writing" when Groq is slow.** It used to wait up to 20 s for Groq, then try again for another 20 s before using the Mac (42 s once at 12:22). Now it waits 5 to 12 s depending on how long you talked, never tries twice, and the pill says "Groq is slow, using this Mac" while the Mac takes over.
-- The project folder and the GitHub repo are now both called Verbatim (github.com/filippocappa/verbatim, private). The old Parla files went to the Trash.
+- The project folder and the GitHub repo are now both called Lapis (github.com/filippocappa/lapis, private). The old Parla files went to the Trash.
 
 ## 12 November 2026, later
 

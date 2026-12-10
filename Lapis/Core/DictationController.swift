@@ -1,0 +1,954 @@
+import AppKit
+import AVFoundation
+import Observation
+import os
+import SwiftData
+
+/// The whole dictation loop: ⌘⌘ → record → transcribe → clean up → paste → watch for fixes.
+/// ⌥⌥ records a command instead: rewrite the selected text, or open / search something.
+@Observable
+final class DictationController {
+    static let shared = DictationController()
+
+    enum Notice: Equatable {
+        case nothingHeard
+        case micDenied
+        case needsAccessibility
+        case failed(String)
+    }
+
+    enum MeetingPill: Equatable {
+        case offer(app: String, title: String, bundleID: String, service: String?)
+        /// Taking notes; the call app or the web service, for its logo (none in the room).
+        case started(title: String, bundleID: String? = nil, service: String? = nil)
+        case stopped
+        /// Recording, but the call is silent: almost always the System Audio Recording permission.
+        case cantHear
+        case writingNotes
+        case saved(URL)
+        case failed(String)
+        /// The meeting bot, on a call instead of you.
+        case bot(Bot)
+
+        enum Bot: Equatable {
+            case joining, waiting
+            /// Let in: the notes have started. The meeting's title.
+            case inCall(String)
+            /// Out before it got in, or sent back: why.
+            case out(String)
+        }
+    }
+
+    enum Phase: Equatable {
+        case idle
+        case listening
+        case writing
+        case pasted(words: Int, latencyMs: Int, offline: Bool)
+        /// No text box was focused, so the text went to the clipboard only.
+        case copied(words: Int)
+        case learned(word: String)
+        /// A command ran: "Opened YouTube", "Rewrote", "Searched Google · lo-fi".
+        case done(symbol: String, title: String, detail: String?)
+        case notice(Notice)
+
+        var isBusy: Bool { self == .listening || self == .writing }
+        /// The pill takes clicks only when it has a button.
+        var isInteractive: Bool {
+            switch self {
+            case .learned, .notice(.needsAccessibility), .notice(.micDenied): true
+            default: false
+            }
+        }
+    }
+
+    private(set) var phase: Phase = .idle {
+        didSet {
+            if phase != oldValue { onPhaseChange?(phase) }
+            if phase != .listening, liveTask != nil { liveTask?.cancel(); liveTask = nil }
+            if !phase.isBusy, escArmed { escArmed = false; escTask?.cancel() }
+            // The words stay up while the real text is written, and go when it's pasted.
+            if phase != .listening, phase != .writing, !live.isEmpty || liveCard {
+                live = LiveText()
+                liveCard = false
+            }
+        }
+    }
+    /// What it's heard so far while you talk, when "Show words as you talk" is on. Only for showing: the text
+    /// that's pasted still comes from the usual engine.
+    private(set) var live = LiveText()
+    /// The live words go in their own card on the pill. False: in the pill itself, for commands and translations.
+    private(set) var liveCard = false
+    @ObservationIgnored private var liveTask: Task<Void, Never>?
+    /// Recent loudness values, oldest first, for the live waveform.
+    private(set) var levels: [Float] = Array(repeating: 0, count: DictationController.levelCount)
+    private(set) var startedAt: Date?
+    /// Set while recording or running a command (⌥⌥), nil for plain dictation.
+    private(set) var command: CommandKind?
+    /// A second line for the "Writing" pill, e.g. when Groq is slow and the Mac takes over.
+    private(set) var writingNote: String?
+    /// Esc was pressed once: a second one within a moment cancels. One alone is too easy to hit by mistake,
+    /// since the app you're in gets it too.
+    private(set) var escArmed = false
+    @ObservationIgnored private var escTask: Task<Void, Never>?
+    /// Writes the take to disk once a second, for `TakeSpool`.
+    @ObservationIgnored private var spoolTask: Task<Void, Never>?
+
+    enum CommandKind: Equatable {
+        case rewrite // text was selected
+        case action  // open or search
+        case translate // dictation, pasted in the other language (Italian ↔ English)
+        case assistant // nothing selected and not open/search: writes at the cursor or answers, using the screen
+    }
+    private(set) var accessibilityTrusted = AXIsProcessTrusted()
+    /// The speech service that turned the key away on the last dictation ("Groq"), nil when it was fine.
+    private(set) var keyRejected: String?
+    var isPaused = Prefs.paused {
+        didSet { Prefs.paused = isPaused; if isPaused { cancel() } }
+    }
+    let connectivity = Connectivity()
+
+    @ObservationIgnored var onPhaseChange: ((Phase) -> Void)?
+    /// The assistant answered a question: what was said, and the answer.
+    @ObservationIgnored var onAnswer: ((String, String) -> Void)?
+    /// ⌥⌥ "brief me": the card for the answer panel.
+    @ObservationIgnored var onBrief: ((MeetingBrief.Card) -> Void)?
+
+    /// Meeting messages, shown from the notch, separate from the dictation pill so the two never collide.
+    private(set) var meetingPill: MeetingPill? {
+        didSet { if meetingPill != oldValue { onMeetingChange?(meetingPill) } }
+    }
+    @ObservationIgnored var onMeetingChange: ((MeetingPill?) -> Void)?
+    @ObservationIgnored private var meetingDismiss: Task<Void, Never>?
+
+    static let levelCount = 22
+
+    /// One per shortcut that isn't off, on the key Settings → Shortcuts gives it.
+    @ObservationIgnored private var monitors: [Shortcut: ModifierTapMonitor] = [:]
+    @ObservationIgnored private var monitoredKeys: [Shortcut: ShortcutKey]?
+    @ObservationIgnored private var lastTaps: [Shortcut: TimeInterval] = [:]
+    @ObservationIgnored private var selection: Task<String?, Never>?
+    @ObservationIgnored private let recorder = AudioRecorder()
+    @ObservationIgnored private let watcher = CorrectionWatcher()
+    @ObservationIgnored private var field: FocusedField?
+    @ObservationIgnored private var targetApp: NSRunningApplication?
+    @ObservationIgnored private var job: Task<Void, Never>?
+    @ObservationIgnored private var dismissTask: Task<Void, Never>?
+    @ObservationIgnored private var limitTask: Task<Void, Never>?
+    @ObservationIgnored private var trustPoll: Timer?
+    @ObservationIgnored private var lastLearned: Vocabulary.Change?
+    /// Long dictations: parts already sent to Groq while you keep talking, each ending at a pause.
+    /// The task is nil for a part that was only silence.
+    @ObservationIgnored private var parts: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = []
+    @ObservationIgnored private var partWatcher: Task<Void, Never>?
+
+    private let log = Logger(subsystem: AppInfo.bundleID, category: "dictation")
+    private let signposter = OSSignposter(subsystem: AppInfo.bundleID, category: "pipeline")
+
+    private init() {}
+
+    // MARK: Lifecycle
+
+    func start() {
+        applyShortcuts()
+
+        recorder.onLevel = { [weak self] level in self?.push(level) }
+
+        watcher.onFixes = { [weak self] fixes in self?.learn(fixes) }
+
+        if !accessibilityTrusted { pollAccessibility() }
+        recoverLeftover()
+
+        // Have the offline model ready before it's needed, and again whenever the language changes.
+        AppleTranscriber.prepare(Dictate.offlineLanguage)
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                AppleTranscriber.prepare(Dictate.offlineLanguage)
+                self.applyShortcuts()
+            }
+        }
+    }
+
+    /// Global key monitors only start delivering once Accessibility is granted, so re-arm them when it is.
+    private func pollAccessibility() {
+        trustPoll?.invalidate()
+        trustPoll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AXIsProcessTrusted() else { return }
+                self.trustPoll?.invalidate()
+                self.trustPoll = nil
+                self.accessibilityTrusted = true
+                self.monitors.values.forEach { $0.start() }
+            }
+        }
+    }
+
+    func refreshAccessibility() {
+        accessibilityTrusted = AXIsProcessTrusted()
+        if !accessibilityTrusted { pollAccessibility() }
+    }
+
+    // MARK: Hotkey
+
+    /// Listens for the keys Settings → Shortcuts names, again whenever they change.
+    private func applyShortcuts() {
+        let keys = Dictionary(uniqueKeysWithValues: Shortcut.allCases.map { ($0, $0.key) })
+        guard keys != monitoredKeys else { return }
+        monitoredKeys = keys
+        monitors.values.forEach { $0.stop() }
+        monitors = [:]
+        lastTaps = [:]
+        var used: Set<ShortcutKey> = []
+        for s in Shortcut.allCases {
+            guard let key = keys[s], key != .off, used.insert(key).inserted else { continue }
+            let m = ModifierTapMonitor(key)
+            m.onTap = { [weak self] t in self?.handleTap(s, t) }
+            // Esc is heard by one of them; the others would only say it again.
+            if monitors.isEmpty { m.onEscape = { [weak self] in self?.escape() } }
+            m.start()
+            monitors[s] = m
+        }
+    }
+
+    /// A tap of a shortcut's key: twice quickly starts it, once more while listening stops. -1 is a key used
+    /// for something else, which breaks a double tap in the making.
+    private func handleTap(_ s: Shortcut, _ t: TimeInterval) {
+        guard t >= 0 else { lastTaps[s] = 0; return }
+        if phase == .listening {
+            finish()
+            lastTaps[s] = 0
+            return
+        }
+        if let last = lastTaps[s], last > 0, t - last < 0.4 {
+            lastTaps[s] = 0
+            switch s {
+            case .dictate: begin()
+            case .command: begin(command: true)
+            case .translate: begin(translate: true)
+            }
+        } else {
+            lastTaps[s] = t
+        }
+    }
+
+    /// Start/stop from a button in the app. Our own window is in front, so step aside first
+    /// so the text lands where the user was typing.
+    func toggleFromUI() {
+        if phase == .listening { finish(); return }
+        if NSApp.isActive {
+            NSApp.hide(nil)
+            Task { try? await Task.sleep(for: .milliseconds(220)); begin() }
+        } else {
+            begin()
+        }
+    }
+
+    // MARK: Recording
+
+    func begin(command isCommand: Bool = false, translate: Bool = false) {
+        guard !isPaused, !phase.isBusy else { return }
+        // Nothing on this Mac does these (Groq, else Claude), so say so now rather than after the talking.
+        if isCommand || translate, let why = connectivity.isOnline ? Commands.unavailable : "needs the internet" {
+            let what = isCommand ? "Commands" : "Translating"
+            show(.notice(.failed(why.hasPrefix("needs") ? "\(what) \(why)" : why)))
+            return
+        }
+        guard AXIsProcessTrusted() else { show(.notice(.needsAccessibility)); return }
+
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: break
+        case .notDetermined:
+            Task {
+                if await AVCaptureDevice.requestAccess(for: .audio) { begin(command: isCommand, translate: translate) } else { show(.notice(.micDenied)) }
+            }
+            return
+        default:
+            show(.notice(.micDenied)); return
+        }
+
+        dismissTask?.cancel()
+        watcher.flush() // a fix made just before this dictation still counts
+        do {
+            try recorder.start(device: Microphone.choose(Prefs.microphone))
+        } catch {
+            show(.notice(.failed("Couldn't start the microphone")))
+            return
+        }
+        targetApp = NSWorkspace.shared.frontmostApplication
+        field = FocusedField.current()
+        selection = nil
+        command = translate ? .translate : nil
+        if isCommand {
+            // Read the selection now, before anything can move it. Accessibility answers instantly;
+            // the ⌘C fallback takes a moment, so the pill says "Command" until we know.
+            let f = field
+            if let text = Commands.selectionViaAccessibility(f) {
+                command = text.isEmpty ? .action : .rewrite
+                selection = Task { text.isEmpty ? nil : text }
+            } else {
+                command = .action
+                let task = Task { await Commands.copySelection() }
+                selection = task
+                Task { [weak self] in
+                    if await task.value != nil, self?.phase == .listening { self?.command = .rewrite }
+                }
+            }
+        }
+
+        levels = Array(repeating: 0, count: Self.levelCount)
+        startedAt = .now
+        live = LiveText()
+        // Plain dictation shows its words in a card on the pill; commands and translations keep them in the pill.
+        liveCard = liveWordsOn && !isCommand && !translate
+        phase = .listening
+        Sound.play(.start)
+        startLiveWords()
+        startSpool(isCommand: isCommand)
+
+        dropParts()
+        let local = LocalModels.shared.active
+        if !isCommand, !connectivity.isOnline || Chat.chain(.fast).allSatisfy({ $0.service == .local }) { LocalText.prewarm() }
+        if let local {
+            // Load the model while you talk, so it's ready when you stop: as the engine, or to race a slow Groq.
+            // Unloaded after 10 minutes without dictating.
+            Task { try? await LocalSpeech.shared.warm(local) }
+        }
+        if let cloud = SpeechService.cloud, connectivity.isOnline, !(Prefs.localOnly && local != nil) {
+            if cloud.service == .groq { Groq.prewarm(key: cloud.key) }
+            if !isCommand {
+                partWatcher = Task { [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(1))
+                        self?.sendPartIfPaused(cloud)
+                    }
+                }
+            }
+        }
+
+        // Safety net: never record forever if the stop tap gets lost.
+        limitTask?.cancel()
+        limitTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(600))
+            guard !Task.isCancelled else { return }
+            self?.finish()
+        }
+    }
+
+    private var liveWordsOn: Bool { Prefs.liveWords && LocalModels.shared.state(.parakeet) == .ready }
+
+    /// A few times a second, Parakeet on this Mac reads what you've said since its last pause (a tenth of a
+    /// second or so each time), and LiveTranscript sorts out which words have settled. It never touches
+    /// what's pasted.
+    private func startLiveWords() {
+        liveTask?.cancel()
+        liveTask = nil
+        guard liveWordsOn else { return }
+        let language = Prefs.language == "auto" ? nil : Prefs.language
+        liveTask = Task { [weak self] in
+            var words = LiveTranscript()
+            // Parakeet may have been unloaded since the last dictation: load it now, while you start talking,
+            // not on the first read.
+            let started = ContinuousClock.now
+            try? await LocalSpeech.shared.warm(.parakeet)
+            let waited = started.duration(to: .now)
+            if waited < .milliseconds(300) { try? await Task.sleep(for: .milliseconds(300) - waited) }
+            while !Task.isCancelled {
+                guard let self, self.phase == .listening else { return }
+                let open = self.recorder.samples(from: words.end, to: self.recorder.sampleCount)
+                let changed = await words.advance(open: open, language: language)
+                guard !Task.isCancelled, self.phase == .listening else { return }
+                if changed { self.live = words.text }
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+        }
+    }
+
+    /// Every second while recording: once there's 15 s of new audio, cut it at the latest pause
+    /// and transcribe that part now, so at the end only the last stretch is left to wait for.
+    private func sendPartIfPaused(_ cloud: SpeechCloud) {
+        guard phase == .listening else { return }
+        let start = parts.last?.end ?? 0
+        let count = recorder.sampleCount
+        let rate = Int(Clip.sampleRate)
+        guard count - start >= rate * 15 else { return }
+        let pending = recorder.samples(from: start, to: count)
+        // The pause must be in the last 4 s and leave a little room before "now", in case it's a word starting.
+        guard let at = Clip.pause(in: Array(pending.dropLast(rate / 5)), lookback: rate * 4) else { return }
+        let part = Array(pending[..<at])
+        let partSpeech = Clip.speechSeconds(part)
+        guard partSpeech >= 0.5 else { parts.append((start + at, nil)); return }
+        let words = Vocabulary.promptWords(Vocabulary.all())
+        let task = Task<Groq.Transcript?, Never> { [weak self] in
+            guard let self else { return nil }
+            let t: Groq.Transcript?
+            do { t = try await Dictate.cloudTranscript(Clip.boost(part), cloud, words: words) } catch {
+                if !Task.isCancelled { self.log.error("early part failed: \(error.localizedDescription, privacy: .public)") }
+                t = nil
+            }
+            return t.flatMap { Cleanup.isHallucination($0.text, speech: partSpeech) ? Groq.Transcript(text: "", language: $0.language) : $0 }
+        }
+        parts.append((start + at, task))
+        log.info("sent part ending at \(Double(start + at) / Double(rate), format: .fixed(precision: 1)) s")
+    }
+
+    private func dropParts() {
+        partWatcher?.cancel()
+        partWatcher = nil
+        for p in parts { p.task?.cancel() }
+        parts = []
+    }
+
+    private func push(_ level: Float) {
+        guard phase == .listening else { return }
+        levels.removeFirst()
+        levels.append(level)
+    }
+
+    /// Esc twice: the first one only asks for a second.
+    private func escape() {
+        guard phase.isBusy else { return }
+        if escArmed { cancel(); return }
+        escArmed = true
+        escTask?.cancel()
+        escTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.escArmed = false
+        }
+    }
+
+    /// Drop the recording, or abandon a transcription in flight.
+    func cancel() {
+        limitTask?.cancel()
+        stopSpool()
+        TakeSpool.discard()
+        switch phase {
+        case .listening:
+            _ = recorder.stop()
+            dropParts()
+            phase = .idle
+            command = nil
+        case .writing:
+            job?.cancel()
+            phase = .idle
+            command = nil
+        default:
+            break
+        }
+    }
+
+    func finish() {
+        guard phase == .listening else { return }
+        limitTask?.cancel()
+        let stoppedAt = ContinuousClock.now
+        let (samples, peak) = recorder.stop()
+        Sound.play(.stop)
+        // Keep the whole take on disk until it's pasted, in case the app dies while it's being written.
+        let spooling = spoolTask != nil
+        stopSpool()
+        if spooling { TakeSpool.append(Array(samples.dropFirst(TakeSpool.written))) }
+        let seconds = Double(samples.count) / Clip.sampleRate
+        // Whisper mode: the floor is low enough for speaking softly; boost() then brings it up to level.
+        partWatcher?.cancel()
+        let sent = parts
+        parts = []
+        guard seconds >= 0.3, peak >= 0.0015, Clip.speechSeconds(samples) >= 0.15 else {
+            for p in sent { p.task?.cancel() }
+            command = nil
+            TakeSpool.discard()
+            show(.notice(.nothingHeard)); return
+        }
+        writingNote = nil
+        phase = .writing
+        if command == nil || command == .translate {
+            // You may have switched apps while talking. ⌘V lands wherever you are now,
+            // so that's the app to save in History and to pick the tone for.
+            targetApp = NSWorkspace.shared.frontmostApplication
+            field = FocusedField.current()
+        }
+        let field = self.field
+        let app = targetApp
+        let audio = Clip.boost(samples)
+        if command == .rewrite || command == .action, let selection {
+            job = Task { [weak self] in
+                await self?.runCommand(samples: audio, selection: await selection.value, field: field, app: app)
+            }
+        } else {
+            job = Task { [weak self] in
+                // The take stays on disk unless it was pasted or copied: a failed transcription can be recovered.
+                if await self?.process(samples: audio, seconds: seconds, stoppedAt: stoppedAt, field: field, app: app,
+                                       sent: sent) == true { TakeSpool.discard() }
+            }
+        }
+    }
+
+    // MARK: Not losing a take
+
+    private func startSpool(isCommand: Bool) {
+        stopSpool()
+        // A command makes no sense run later, without its selection; dictations and translations are kept.
+        guard !isCommand else { return }
+        TakeSpool.open()
+        spoolTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.phase == .listening else { return }
+                TakeSpool.append(self.recorder.samples(from: TakeSpool.written, to: self.recorder.sampleCount))
+            }
+        }
+    }
+
+    private func stopSpool() {
+        spoolTask?.cancel()
+        spoolTask = nil
+    }
+
+    /// A take the app didn't get to finish last time (it crashed or was force quit): write it now, copy it
+    /// and keep it in History. Not pasted, since you're somewhere else by now.
+    private func recoverLeftover() {
+        guard let (samples, date) = TakeSpool.leftover() else { return }
+        let seconds = Double(samples.count) / Clip.sampleRate
+        // Nothing said, or tried for two days without luck: there's nothing worth keeping.
+        guard seconds >= 0.3, Clip.speechSeconds(samples) >= 0.15, date > .now.addingTimeInterval(-2 * 86_400) else {
+            TakeSpool.discardRecovered()
+            return
+        }
+        log.info("recovering an unfinished dictation of \(seconds, format: .fixed(precision: 1)) s")
+        Task { [weak self] in
+            // Give the connection and the models a moment to come up after launch.
+            try? await Task.sleep(for: .seconds(2))
+            // If you're already dictating, wait your turn: the take stays on disk until it's in History.
+            while let self, self.phase.isBusy { try? await Task.sleep(for: .seconds(2)) }
+            guard let self else { return }
+            self.writingNote = "your last dictation"
+            self.phase = .writing
+            self.job = Task { [weak self] in
+                if await self?.process(samples: Clip.boost(samples), seconds: seconds, stoppedAt: .now, field: nil, app: nil,
+                                       recovered: date) == true { TakeSpool.discardRecovered() }
+            }
+        }
+    }
+
+    /// Quitting while you talk, or while it's being written: finish it first, so what you said isn't lost.
+    /// Gives up after 20 s; the take is still on disk then, for the next launch.
+    func finishBeforeQuit() async {
+        if phase == .listening { finish() }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while phase == .writing, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    // MARK: Pipeline
+
+    /// True once the text has been pasted or copied (and is in History), so the take on disk can go.
+    @discardableResult
+    private func process(samples: [Float], seconds: Double, stoppedAt: ContinuousClock.Instant,
+                         field: FocusedField?, app: NSRunningApplication?,
+                         sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = [],
+                         recovered: Date? = nil) async -> Bool {
+        let entries = Vocabulary.all()
+        let translating = command == .translate
+        defer { if translating, !phase.isBusy { command = nil } }
+        guard let (transcript, engine) = await transcribe(samples, entries, sent: sent) else { return false }
+        let sttMs = stoppedAt.duration(to: .now).ms
+        guard !Task.isCancelled else { return false }
+
+        // Nothing heard is an answer too: there's nothing on disk worth trying again.
+        guard !Cleanup.isHallucination(transcript.text, speech: Clip.speechSeconds(samples)) else { show(.notice(.nothingHeard)); return true }
+        let translate: ((String) async throws -> (text: String, language: String))? = translating ? { text in
+            let target = Groq.italianShare(text) >= 0.5 ? "English" : "Italian"
+            return (try await Commands.translate(text, to: target), target)
+        } : nil
+        let written: Dictate.Written
+        do {
+            let cl = signposter.beginInterval("cleanup")
+            defer { signposter.endInterval("cleanup", cl) }
+            written = try await Dictate.write(transcript.text, tone: Styles.tone(for: app?.bundleIdentifier),
+                                              appName: app?.localizedName, entries: entries,
+                                              online: connectivity.isOnline, translate: translate)
+        } catch is Dictate.EmptyTranslation {
+            // A cancelled job must not touch the pill: a new dictation may be listening by now.
+            if !Task.isCancelled { show(.notice(.failed("Got nothing back, try again"))) }
+            return false
+        } catch {
+            if !Task.isCancelled { show(.notice(.failed("Couldn't translate: \(error.localizedDescription)"))) }
+            return false
+        }
+        let send = written.send
+        let translatedTo = written.translatedTo
+        // "…see you tomorrow, send" with nothing before it: just press Return.
+        if send, written.text.isEmpty {
+            guard !Task.isCancelled else { return false }
+            if field != nil { Paster.pressReturn() }
+            show(.done(symbol: "return", title: "Sent", detail: nil))
+            return true
+        }
+        var text = written.text
+        guard !Task.isCancelled else { return false }
+
+        if let c = field?.characterBeforeCursor, !c.isWhitespace, !"([{\"'“‘/`".contains(c),
+           let first = text.first, !",.;:!?\n".contains(first) {
+            text = " " + text
+        }
+        // With no text box in focus, ⌘V would go nowhere (or paste into the wrong thing), so just copy.
+        if field == nil { Paster.copy(text.trimmingCharacters(in: .whitespaces)) }
+        else {
+            Paster.paste(text, keep: Prefs.keepOnClipboard)
+            if send {
+                // After the paste has landed, or some apps send the message before the text is in.
+                Task { try? await Task.sleep(for: .milliseconds(150)); if !Task.isCancelled { Paster.pressReturn() } }
+            }
+        }
+        let latency = stoppedAt.duration(to: .now).ms
+        log.info("pasted \(text.count) chars: speech \(sttMs) ms, total \(latency) ms, engine \(engine, privacy: .public)")
+
+        let pasted = text.trimmingCharacters(in: .whitespaces)
+        let d = Dictation(text: pasted, raw: transcript.text, audioSeconds: seconds, latencyMs: latency,
+                          appName: app?.localizedName, appBundleID: app?.bundleIdentifier,
+                          engine: engine, language: transcript.language ?? (engine == "apple" ? Dictate.offlineLanguage : nil))
+        Store.context.insert(d)
+        try? Store.context.save()
+
+        if let recovered {
+            d.date = recovered
+            try? Store.context.save()
+            show(.done(symbol: "arrow.counterclockwise", title: "Recovered your last dictation", detail: "copied, and in History"),
+                 for: 6)
+        } else if let translatedTo {
+            show(.done(symbol: "globe", title: field == nil ? "Copied" : "Translated", detail: "in \(translatedTo)"))
+        } else {
+            show(field == nil ? .copied(words: d.words) : .pasted(words: d.words, latencyMs: latency, offline: engine == "apple"))
+        }
+
+        if Prefs.learnFromCorrections, let field, !field.isSecure {
+            watcher.watch(pasted: pasted, in: field)
+        }
+        return true
+    }
+
+    /// Speech to text: Groq when there's a key and a connection, the Mac otherwise. With a speech model
+    /// on this Mac, a Groq that's slow to answer gets the Mac running alongside it, and the first one done
+    /// wins. nil means it failed and the pill already says so.
+    private func transcribe(_ samples: [Float], _ entries: [VocabEntry],
+                            sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)] = []) async -> (Groq.Transcript, String)? {
+        let local = LocalModels.shared.active
+        // The chosen service, or Groq; none when Groq turned Whisper away a moment ago (the free plan's limits),
+        // so the Mac does it, no race.
+        let cloud = connectivity.isOnline && !(Prefs.localOnly && local != nil) ? SpeechService.cloud : nil
+
+        #if DEBUG
+        DebugAudio.save(samples)
+        #endif
+
+        let stt = signposter.beginInterval("transcribe")
+        defer { signposter.endInterval("transcribe", stt) }
+        do {
+            guard let cloud else { return try await Dictate.onDevice(samples, entries) }
+            let words = Vocabulary.promptWords(entries)
+            let ask: @Sendable () async throws -> (Groq.Transcript, String) = { [weak self] in
+                guard let self else { throw CancellationError() }
+                return (try await self.groqTranscript(samples, sent: sent, cloud, words: words), cloud.service.rawValue)
+            }
+            guard local != nil else {
+                // Only Apple's engine to fall back on: slower and worse, so give the service until its timeout.
+                do { return try await ask() } catch {
+                    if Task.isCancelled { return nil }
+                    writingNote = "\(cloud.service.name) is slow, using this Mac"
+                    LocalText.prewarm()
+                    return try await Dictate.onDevice(samples, entries)
+                }
+            }
+            // Groq answers in about a second nearly every time (95% of dictations were done, cleanup included,
+            // within 2.3 s). Still nothing after 1.5 s means it's probably stuck, so the Mac starts too.
+            // The paid services take a little longer (AssemblyAI much longer: it uploads, then waits for the job).
+            let wait = Dictate.backupAfter(cloud.service, seconds: Double(samples.count) / Clip.sampleRate)
+            let result = try await hedge(after: .seconds(wait), ask) { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.onDeviceBackup(samples, cloud.service)
+            }
+            if cloud.service == .groq, result.1 != "groq" { Groq.dropConnection() }
+            return result
+        } catch {
+            if !Task.isCancelled { show(.notice(.failed(error.localizedDescription))) }
+            return nil
+        }
+    }
+
+    /// Groq's transcript: the parts sent while you talked plus the rest, or the whole clip.
+    private func groqTranscript(_ samples: [Float], sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)],
+                                _ cloud: SpeechCloud, words: [String]) async throws -> Groq.Transcript {
+        do {
+            let transcript: Groq.Transcript
+            if let joined = await joinParts(sent, samples: samples, cloud, words: words) {
+                transcript = joined
+            } else if sent.isEmpty {
+                transcript = try await Dictate.cloudTranscript(samples, cloud, words: words)
+            } else {
+                // A part sent while you talked failed. Usually a one-off (the next dictation is fine), so send the
+                // whole clip; the Mac is racing it anyway. Giving up on Groq here sent the cleanup to the Mac too.
+                log.error("an early part didn't come back, sending the whole clip")
+                transcript = try await Dictate.cloudTranscript(samples, cloud, words: words)
+            }
+            keyRejected = nil
+            return transcript
+        } catch {
+            if let g = error as? ServiceError, g.isAuth { keyRejected = cloud.service.name }
+            if !Task.isCancelled { log.error("\(cloud.service.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)") }
+            throw error
+        }
+    }
+
+    /// The Mac's side of the race with Groq.
+    private func onDeviceBackup(_ samples: [Float], _ service: SpeechService) async throws -> (Groq.Transcript, String) {
+        writingNote = "\(service.name) is slow, trying this Mac too"
+        LocalText.prewarm()   // if the Mac wins, the cleanup is done here as well
+        return try await Dictate.onDevice(samples, Vocabulary.all())
+    }
+
+    /// The parts sent early plus the rest, as one transcript. nil if there were no parts or one failed,
+    /// and then the whole clip goes in one go instead.
+    private func joinParts(_ sent: [(end: Int, task: Task<Groq.Transcript?, Never>?)], samples: [Float],
+                           _ cloud: SpeechCloud, words: [String]) async -> Groq.Transcript? {
+        guard let last = sent.last else { return nil }
+        let rest = Array(samples[min(last.end, samples.count)...])
+        async let tail: Groq.Transcript? = Clip.speechSeconds(rest) >= 0.15
+            ? try? await Dictate.cloudTranscript(rest, cloud, words: words)
+            : Groq.Transcript(text: "", language: nil)
+        var texts: [String] = []
+        var languages: [String: Int] = [:]
+        for p in sent {
+            guard let task = p.task else { continue }
+            guard let t = await task.value else { _ = await tail; return nil }
+            texts.append(t.text)
+            if let l = t.language { languages[l, default: 0] += t.text.count }
+        }
+        guard let end = await tail else { return nil }
+        texts.append(end.text)
+        if let l = end.language { languages[l, default: 0] += end.text.count }
+        let text = texts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+        log.info("joined \(sent.count) early parts with the rest")
+        return Groq.Transcript(text: text, language: languages.max { $0.value < $1.value }?.key)
+    }
+
+    // MARK: Commands
+
+    private func runCommand(samples: [Float], selection: String?, field: FocusedField?, app: NSRunningApplication?) async {
+        defer { if !phase.isBusy { command = nil } }
+        // With nothing selected it may be for the assistant, so read the screen while the speech is transcribed.
+        let screen = selection == nil ? Task { await ScreenContext.capture(app: app, field: field) } : nil
+        let entries = Vocabulary.all()
+        guard let (transcript, _) = await transcribe(samples, entries), !Task.isCancelled else { return }
+        guard !Cleanup.isHallucination(transcript.text, speech: Clip.speechSeconds(samples)) else { show(.notice(.nothingHeard)); return }
+        let said = Vocabulary.applyReplacements(transcript.text, entries)
+        log.info("command: \(said, privacy: .private)")
+
+        do {
+            let mine = UserCommands.match(said)
+            if let selection {
+                command = .rewrite
+                let instruction = mine.map { $0.extra.isEmpty ? $0.command.instruction : "\($0.command.instruction)\nAlso: \($0.extra)" } ?? said
+                let result = try await Commands.rewrite(selection, instruction: instruction)
+                guard !Task.isCancelled else { return }
+                guard !result.isEmpty else { show(.notice(.failed("Got nothing back, try again"))); return }
+                if let field, !field.isSecure, Commands.isEditable(field) {
+                    Paster.paste(result, keep: Prefs.keepOnClipboard)
+                    show(.done(symbol: "checkmark", title: "Rewrote", detail: said), for: 2.4)
+                } else {
+                    Paster.copy(result)
+                    show(.done(symbol: "doc.on.clipboard", title: "Copied", detail: "can't edit here, press ⌘V to paste"), for: 3.5)
+                }
+            } else {
+                var action: Commands.Action
+                if let mine { action = .custom(name: mine.command.name, extra: mine.extra) }
+                else { action = try await Commands.parse(said) }
+                guard !Task.isCancelled else { return }
+                if case let .custom(name, extra) = action, let cmd = UserCommands.find(name) {
+                    await write(cmd, extra: extra, field: field)
+                } else if case let .brief(when, about, italian) = action {
+                    command = .assistant
+                    let card = await MeetingBrief.onRequest(said, when: when, about: about, italian: italian)
+                    guard !Task.isCancelled else { return }
+                    dismissTask?.cancel()
+                    phase = .idle
+                    onBrief?(card)
+                } else if let done = Commands.perform(action) {
+                    show(.done(symbol: "arrow.up.right", title: done.title, detail: done.detail), for: 2.4)
+                } else if case .none = action, let screen {
+                    await assist(said, screen: await screen.value, field: field)
+                } else if case let .open(target, _, _) = action {
+                    show(.notice(.failed("Couldn't find \(target) on this Mac")))
+                } else {
+                    show(.notice(.failed("Not sure what to do with “\(said)”")))
+                }
+            }
+        } catch {
+            if !Task.isCancelled { show(.notice(.failed(error.localizedDescription))) }
+        }
+    }
+
+    /// Writes at the cursor ("reply that I'll be there at 5") or answers in a panel ("what does this error mean").
+    private func assist(_ said: String, screen: ScreenContext.Snapshot, field: FocusedField?) async {
+        command = .assistant
+        let canWrite = field.map { !$0.isSecure && Commands.isEditable($0) } ?? false
+        do {
+            let reply = try await Assistant.run(said, screen: screen, canWrite: canWrite)
+            guard !Task.isCancelled else { return }
+            guard !reply.text.isEmpty else { show(.notice(.failed("Got nothing back, try again"))); return }
+            if reply.writes {
+                Paster.paste(reply.text, keep: Prefs.keepOnClipboard)
+                show(.done(symbol: "checkmark", title: "Wrote", detail: said), for: 2.4)
+            } else {
+                dismissTask?.cancel()
+                phase = .idle
+                onAnswer?(said, reply.text)
+            }
+        } catch {
+            if !Task.isCancelled { show(.notice(.failed(error.localizedDescription))) }
+        }
+    }
+
+    /// A saved command with nothing selected writes new text at the cursor.
+    private func write(_ cmd: UserCommand, extra: String, field: FocusedField?) async {
+        command = .rewrite
+        do {
+            let text = try await Commands.write(instruction: cmd.instruction, said: extra)
+            guard !Task.isCancelled else { return }
+            guard !text.isEmpty else { show(.notice(.failed("Got nothing back, try again"))); return }
+            if let field, !field.isSecure, Commands.isEditable(field) {
+                Paster.paste(text, keep: Prefs.keepOnClipboard)
+                show(.done(symbol: "checkmark", title: "Wrote", detail: cmd.name), for: 2.4)
+            } else {
+                Paster.copy(text)
+                show(.done(symbol: "doc.on.clipboard", title: "Copied", detail: "no text field here, press ⌘V to paste"), for: 3.5)
+            }
+        } catch {
+            if !Task.isCancelled { show(.notice(.failed(error.localizedDescription))) }
+        }
+    }
+
+    // MARK: Learning
+
+    private func learn(_ fixes: [CorrectionWatcher.Fix]) {
+        guard let fix = fixes.first, !phase.isBusy else { return }
+        for f in fixes.dropFirst() { Vocabulary.add(word: f.word, heardAs: f.heard, learned: true) }
+        guard let change = Vocabulary.add(word: fix.word, heardAs: fix.heard, learned: true) else { return }
+        lastLearned = change
+        show(.learned(word: change.entry.word), for: 5)
+    }
+
+    func undoLearned() {
+        if let c = lastLearned { Vocabulary.undo(c) }
+        lastLearned = nil
+        dismiss()
+    }
+
+    // MARK: Pill timing
+
+    private func show(_ p: Phase, for seconds: Double? = nil) {
+        phase = p
+        dismissTask?.cancel()
+        let duration: Double = seconds ?? {
+            switch p {
+            case .pasted: 1.4
+            case .copied: 3
+            case .notice(.failed), .notice(.needsAccessibility), .notice(.micDenied): 4
+            default: 2.2
+            }
+        }()
+        dismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, let self, self.phase == p else { return }
+            self.phase = .idle
+        }
+    }
+
+    func dismiss() {
+        dismissTask?.cancel()
+        if !phase.isBusy { phase = .idle }
+    }
+
+    func showMeeting(_ pill: MeetingPill) {
+        let seconds: Double = switch pill {
+        // Stays until answered or the call ends: a 12 s offer was easy to miss while talking.
+        case .offer: 4 * 3600
+        case .started: 4
+        case .stopped: 2.5
+        case .cantHear: 10
+        // Telling voices apart and a recap on this Mac can take a few minutes on a long call.
+        case .writingNotes: 900
+        case .saved: 10
+        case .failed: 5
+        // On its way in and waiting to be let in: until that changes, which can take minutes.
+        case .bot(.joining), .bot(.waiting): 30 * 60
+        case .bot(.inCall): 6
+        case .bot(.out): 12
+        }
+        meetingPill = pill
+        meetingDismiss?.cancel()
+        meetingDismiss = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, self.meetingPill == pill else { return }
+            self.meetingPill = nil
+        }
+    }
+
+    #if DEBUG
+    /// For screenshots of a phase without dictating.
+    func demoPhase(_ p: Phase) {
+        startedAt = Date()
+        show(p, for: 30)
+    }
+    #endif
+
+    func dismissMeeting() {
+        meetingDismiss?.cancel()
+        meetingPill = nil
+    }
+
+    /// The call ended before anyone answered the offer.
+    func dismissMeetingOffer() {
+        if case .offer = meetingPill { dismissMeeting() }
+    }
+
+    // MARK: Other actions
+
+    func pasteLast() {
+        var fd = FetchDescriptor<Dictation>(sortBy: [SortDescriptor(\.date, order: .reverse)])
+        fd.fetchLimit = 1
+        guard let last = try? Store.context.fetch(fd).first else { return }
+        let text = last.text
+        if NSApp.isActive {
+            NSApp.hide(nil)
+            Task { try? await Task.sleep(for: .milliseconds(220)); Paster.paste(text) }
+        } else {
+            Paster.paste(text)
+        }
+    }
+
+    #if DEBUG
+    /// For previews and screenshots.
+    func preview(_ p: Phase, levels: [Float]? = nil, command: CommandKind? = nil) {
+        phase = p
+        self.command = command
+        if p == .listening { startedAt = .now.addingTimeInterval(-14) }
+        if let levels { self.levels = levels }
+    }
+    #endif
+}
+
+private extension Duration {
+    var ms: Int { Int(components.seconds * 1000 + components.attoseconds / 1_000_000_000_000_000) }
+}
+
+enum Sound {
+    enum Cue { case start, stop }
+
+    static func play(_ cue: Cue) {
+        guard Prefs.sounds else { return }
+        // Our own soft tones: the system ones (Tink, Pop...) double as alert sounds and read as errors.
+        let s = NSSound(named: cue == .start ? "LapisStart" : "LapisStop")
+        s?.volume = 0.6
+        s?.play()
+    }
+}

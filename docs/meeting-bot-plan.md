@@ -4,9 +4,9 @@ Scritto il 4 dicembre 2026, per riprendere in una nuova chat.
 
 ## Aggiornamento, 4 dicembre: prima il bot sul Mac
 
-Abbiamo cambiato strada: **il primo bot gira sul Mac, dentro Verbatim, scritto da noi**. Niente Docker e niente server. Attendee su cappa resta l'opzione per quando il Mac è spento (sotto, il piano originale).
+Abbiamo cambiato strada: **il primo bot gira sul Mac, dentro Lapis, scritto da noi**. Niente Docker e niente server. Attendee su cappa resta l'opzione per quando il Mac è spento (sotto, il piano originale).
 
-- **Come funziona.** Verbatim apre il Google Chrome installato, con un profilo suo (`~/Library/Application Support/Verbatim/Bot Chrome`), e lo guida col Chrome DevTools Protocol (`Verbatim/Engine/Bot/ChromeDevTools.swift`). Lo stesso schema di Vexa, screenapp e Attendee, ma senza Node né Playwright.
+- **Come funziona.** Lapis apre il Google Chrome installato, con un profilo suo (`~/Library/Application Support/Lapis/Bot Chrome`), e lo guida col Chrome DevTools Protocol (`Lapis/Engine/Bot/ChromeDevTools.swift`). Lo stesso schema di Vexa, screenapp e Attendee, ma senza Node né Playwright.
 - **L'audio** si prende dentro la pagina, agganciando `RTCPeerConnection`: un mix a 16 kHz che arriva a Swift a pezzi da 0,25 s (`Resources/Bot/bot-common.js`, `BotAudio.swift`). Il microfono e la videocamera della pagina sono finti e muti, così il Mac non apre i suoi.
 - **Chi parla** viene dai sottotitoli di Meet, accesi dal bot (`Resources/Bot/bot-meet.js`). Le righe vanno in `MeetingNotes.heard`, come quando sei in call tu.
 - **La nota**: `MeetingController.sendBot` / `startBotNotes`. Ha solo l'altra parte, senza "You", e nell'intestazione c'è `via=bot`. A fine call la scrive la pipeline di sempre (voci, nomi, riassunto).
@@ -40,7 +40,7 @@ Abbiamo cambiato strada: **il primo bot gira sul Mac, dentro Verbatim, scritto d
     - il link resta com'è, e si clicca "Continue on this browser";
     - prima di entrare: nome, camera off, mic off, audio "Computer audio" (con "Don't use audio" non sente niente), "Join now", e "Continue without audio or video" se compare;
     - chi parla viene dai sottotitoli live, che il bot accende da More → Captions (oppure Language and speech → Live captions);
-    - il nome accetta solo lettere, cifre, spazi e `- ' . _ @`, quindi "Verbatim (Filippo)" diventa "Verbatim - Filippo";
+    - il nome accetta solo lettere, cifre, spazi e `- ' . _ @`, quindi "Lapis (Filippo)" diventa "Lapis - Filippo";
     - se Teams rimanda al login Microsoft, la riunione non accetta ospiti anonimi.
 - **Da fare:**
   - la prova dal vivo con l'account (ammissione, sottotitoli, chat, memoria sotto 1 GB);
@@ -48,9 +48,9 @@ Abbiamo cambiato strada: **il primo bot gira sul Mac, dentro Verbatim, scritto d
 
 ## L'idea in breve
 
-Accanto agli appunti senza bot di oggi, Verbatim può **mandare un bot nella call**. È una scelta, non un obbligo: un interruttore per riunione.
+Accanto agli appunti senza bot di oggi, Lapis può **mandare un bot nella call**. È una scelta, non un obbligo: un interruttore per riunione.
 
-- **Bot passivo** (si fa per primo): entra, ascolta, e a fine call Verbatim scrive la nota come sempre. Ma con **i nomi veri e chi parlava quando**, presi dalla piattaforma: niente più voci da indovinare. Può anche andare **al posto tuo**, alle riunioni a cui non puoi andare.
+- **Bot passivo** (si fa per primo): entra, ascolta, e a fine call Lapis scrive la nota come sempre. Ma con **i nomi veri e chi parlava quando**, presi dalla piattaforma: niente più voci da indovinare. Può anche andare **al posto tuo**, alle riunioni a cui non puoi andare.
 - **Bot attivo** (dopo): una "persona" che segue la riunione e fa domande. Prima in chat, poi forse a voce.
 
 Cosa ci serve davvero dal bot: **il file audio** e **chi parlava quando, con i timestamp**. La trascrizione la facciamo noi, con Parakeet.
@@ -113,7 +113,7 @@ Cosa ci serve davvero dal bot: **il file audio** e **chi parlava quando, con i t
 - [ ] Scaricare registrazione e `participant_events`, e controllare che "chi parlava quando" torni con l'audio (allineamento dei timestamp).
 - **Fatto quando:** da registrazione ed eventi si ricostruisce a mano chi ha detto cosa.
 
-### 3. Verbatim usa il bot
+### 3. Lapis usa il bot
 - [ ] **Impostazioni → Bot** (Mac e iPhone): indirizzo del server, chiave (nel portachiavi iCloud), nome del bot, immagine, messaggio in chat. Pulsante "Prova" come per le altre chiavi.
 - [ ] **"Manda il bot"** su una riunione del Calendario (usa il link della call e l'ora, con `join_at`) o incollando un link. Scelta: "vieni con me" o "vai al posto mio".
 - [ ] Stato del bot nell'app: programmato, in attesa di essere ammesso, in call, finito. Le app interrogano il server; il server non chiama mai il Mac.
@@ -140,7 +140,7 @@ Cosa ci serve davvero dal bot: **il file audio** e **chi parlava quando, con i t
 - [ ] Installazione sul proprio server, passo per passo.
 - [ ] Il clic sull'hosting.
 - [ ] L'app Zoom, passo per passo, con il limite on-behalf spiegato.
-- [ ] Il collegamento di Verbatim al server: indirizzo, chiave, Tailscale o HTTPS.
+- [ ] Il collegamento di Lapis al server: indirizzo, chiave, Tailscale o HTTPS.
 
 ### 8. Più avanti
 - [ ] **Audio separato per persona:** un piccolo programma sul server riceve il websocket e salva un file per persona. Sovrapposizioni perfette, e la base per il bot attivo.

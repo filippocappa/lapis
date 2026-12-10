@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src=".github/icon.png" width="128" height="128" alt="Verbatim app icon">
+<img src=".github/icon.png" width="128" height="128" alt="Lapis app icon">
 
-# Verbatim
+# Lapis
 
 **Talk anywhere on your Mac. The text lands where you're typing.**
 
@@ -18,7 +18,7 @@ and an iPhone app (beta) has the same notes, takes them in the room, and adds a 
 </div>
 
 <p align="center">
-  <img src=".github/screens/home.png" width="860" alt="Verbatim's Home page: words dictated today, speed against typing, time saved and the apps you talk in">
+  <img src=".github/screens/home.png" width="860" alt="Lapis's Home page: words dictated today, speed against typing, time saved and the apps you talk in">
 </p>
 
 ---
@@ -39,10 +39,10 @@ and an iPhone app (beta) has the same notes, takes them in the room, and adds a 
 - **Send the bot** *(alpha)*. Can't make a call, or don't want to sit through it? **Send Bot**, next to Join, sends a bot from this Mac in your place: its own Chrome joins with the mic and camera off, says in the chat that it's taking notes, and leaves when the call ends. You get the same notes, with names from Meet's or Teams' captions, or from Zoom's speaker tile. Zoom and Teams calls it joins in the browser, as a guest *(not yet tried on a live call)*. For a meeting later on, it joins by itself when it starts. Needs Google Chrome; for Google Meet, also a Google account for the bot (Meet doesn't let in bots that aren't signed in): Settings → Meetings → Meeting bot.
 - **Your notes in the recap** *(beta)*. Type a few words while the meeting is recorded ("pricing: Q2?", "Luca sends deck"), on its page, on the iPhone, or in a floating panel above the call with ⌥⌘N. The recap is built on them: each note comes back in the right section, filled in from what was said, and they stay under the recap.
 - **Who's talking, live.** While the notes are taken, a one-line Live panel at the bottom of the meeting shows who's talking and their newest words, and the transcript is already split by voice ("Voice 2", in the same colour, which stays that person's colour once they have a name). The page follows the newest line like a chat until you scroll up. Italian and English can be mixed in the same meeting: each stretch between pauses is written in the language it sounds surer in.
-- **Calls without headphones** *(beta: tried on one test call)*. On a call through the Mac's speakers, the mic hears the other side too. Verbatim compares the mic with the call audio and silences the echo before transcribing, so their words don't come back as yours.
+- **Calls without headphones** *(beta: tried on one test call)*. On a call through the Mac's speakers, the mic hears the other side too. Lapis compares the mic with the call audio and silences the echo before transcribing, so their words don't come back as yours.
 - **Meetings in the room.** For a meeting that isn't on the Mac (the office, a talk, a client's place), start **In Person** and leave the Mac on the table. It listens through the mic, tells the voices apart at the end (Person 1, Person 2…, or the names of voices it has met before) and writes the same transcript and recap as for a call.
 - **Transcribe a recording.** Drop an audio or video file on Meetings and it becomes a meeting with a transcript, speakers and a recap.
-- **Notes in iCloud, and only there.** Each meeting is a plain Markdown file in the **Verbatim** folder of iCloud Drive, so the iPhone app has it too. There's no other folder to pick: no vault, no Dropbox. Signed out of iCloud, the notes wait in Documents → Verbatim Meetings and move to iCloud when you sign in.
+- **Notes in iCloud, and only there.** Each meeting is a plain Markdown file in the **Lapis** folder of iCloud Drive, so the iPhone app has it too. There's no other folder to pick: no vault, no Dropbox. Signed out of iCloud, the notes wait in Documents → Lapis Meetings and move to iCloud when you sign in.
 - **Ask your meetings.** "What did we decide about pricing?" Claude reads your notes and transcripts and answers with links to the meetings. Inside a meeting, Ask answers about that one only, with the minute each thing was said: click a time to see that line in the transcript.
 - **Upcoming meetings.** With Calendar on, the next meeting is at the top of Meetings and in the menu bar, with **Join** for Zoom, Meet and Teams links.
 - **Before a meeting.** Five minutes before a meeting in Calendar, a notification says what you talked about last time with the same people (or the last meeting with the same name) and what was left open. Click it to open those notes.
@@ -88,7 +88,7 @@ The screens use sample data. `make shots` makes them again.
 | Take meeting notes | **Take Notes** on the call pill, or from the menu bar |
 | Type a note during a meeting | `⌥⌘N` (with the floating panel on) |
 | Notes for a meeting in the room | **In Person** in the menu bar, or **Take Notes → In Person** in Meetings |
-| Open Verbatim | Menu bar icon. Pages are `⌘1` to `⌘8`. |
+| Open Lapis | Menu bar icon. Pages are `⌘1` to `⌘8`. |
 | Settings | `⌘,` |
 
 ## Pages
@@ -106,12 +106,12 @@ The screens use sample data. `make shots` makes them again.
 
 ## iPhone
 
-*Beta.* The iPhone app reads the same Verbatim folder in iCloud Drive, so every meeting taken on the Mac is there, and the other way round.
+*Beta.* The iPhone app reads the same Lapis folder in iCloud Drive, so every meeting taken on the Mac is there, and the other way round.
 
 - **Meetings, History, Stats and Settings** tabs, with the same meeting page as the Mac: recap, transcript, names, the recording, Ask.
 - **Take notes in the room.** Record a meeting with the phone on the table. The words show up as they're said, a new line each time the voice changes, in Italian and English at once. The newest line is on the Lock Screen and in the Dynamic Island, with Stop. A recording cut off by closing the app comes back on the next launch, to be written or thrown away.
 - **Transcribe a recording** picked from Files, one or several at once.
-- **The Verbatim keyboard** *(very beta)*. Talk in any app: the text is cleaned up as on the Mac and goes in where you're typing. Tap a wrong word to fix it, or switch to the letters. The first tap opens Verbatim to start the mic, which then stays ready in the background for five minutes. Turn it on from Settings → Keyboard. It's new and still rough in places.
+- **The Lapis keyboard** *(very beta)*. Talk in any app: the text is cleaned up as on the Mac and goes in where you're typing. Tap a wrong word to fix it, or switch to the letters. The first tap opens Lapis to start the mic, which then stays ready in the background for five minutes. Turn it on from Settings → Keyboard. It's new and still rough in places.
 - **Edit by voice** *(alpha, off unless you turn it on)*. With Settings → Keyboard → Edit by Voice on, the wand on the keyboard changes the last dictation by what you say: "more formal", "in English", "drop the last sentence". Undo puts it back. It needs a text service (Groq, Claude…).
 - **Ask** opens out of its button at the top into a bar at the bottom.
 - **Milestones** as cards that tilt with the phone.
@@ -163,21 +163,21 @@ With an online service chosen, the Mac takes over when you're offline or the ser
 
 ## Install
 
-Verbatim uses [XcodeGen](https://github.com/yonaskolb/XcodeGen), so the `.xcodeproj` isn't in the repo.
+Lapis uses [XcodeGen](https://github.com/yonaskolb/XcodeGen), so the `.xcodeproj` isn't in the repo.
 
 ```bash
 brew install xcodegen
-git clone https://github.com/filippocappa/verbatim.git
-cd verbatim
+git clone https://github.com/filippocappa/lapis.git
+cd lapis
 make install      # Release build into /Applications, then launch
 ```
 
-`make run` builds and launches a Debug copy instead. The iPhone app is the `VerbatimPhone` scheme in Xcode.
+`make run` builds and launches a Debug copy instead. The iPhone app is the `LapisPhone` scheme in Xcode.
 
 Add your [Groq](https://console.groq.com/keys) key in **Settings → Speech** (or pick another service there and add its key: **Save and test** checks it). For name fixes in meeting notes, add an [Anthropic](https://console.anthropic.com/settings/keys) key in **Settings → Meetings**. Keys are stored in iCloud Keychain, so the iPhone app has them too.
 
 > [!IMPORTANT]
-> On first launch Verbatim asks for **Microphone** and **Accessibility** (to paste and read the selection). Meeting notes also need **Screen & System Audio Recording**, only to hear the call app.
+> On first launch Lapis asks for **Microphone** and **Accessibility** (to paste and read the selection). Meeting notes also need **Screen & System Audio Recording**, only to hear the call app.
 
 > [!TIP]
 > Build with your **Apple Development** identity (set in `project.yml`). With ad-hoc signing, macOS treats every rebuild as a new app and asks for the permissions again.
@@ -204,26 +204,26 @@ right ⌘ ×2 ──▶ mic ──▶ compress ──▶ Groq Whisper ──▶ 
 3. **Clean up.** The text goes to a Groq language model with the tone set for the app you're in and your Dictionary. If Groq is slow the text model on the Mac (Apple Intelligence or your own) starts too after about a second; offline or with *Only this Mac*, it does it alone.
 4. **Paste.** It's pasted at your cursor and saved to History.
 
-Meetings use a Core Audio process tap to hear only the call app, plus the mic. Each piece of the mic is compared with the call audio at the same moment, and what is only the speakers' echo is silenced, so a call without headphones doesn't put the other side's words under "You". Both sides are transcribed about every 25 seconds, with Parakeet on the Mac when it's downloaded (Groq otherwise), into a Markdown file in the Verbatim folder in iCloud Drive. In person there's no call app: only the mic, and every voice it hears goes through the same telling apart. A small CTC model checks the names from the Dictionary and Calendar against the audio of each piece. While it records, FluidAudio's streaming Sortformer guesses who's talking, about a second behind, for the Live panel and the first split of the transcript. When the call ends, FluidAudio's offline speaker models tell apart the voices on the other side again from a temporary file, which is more accurate: they look for at least as many voices as were heard live, and as were invited in Calendar. Short replies and stretches the voice turns miss are matched to the voice they sound like. Voices you've named are kept as voice prints (numbers, not audio) and matched in later meetings. With an Anthropic key, Claude then fixes misheard names in the transcript and says who Person 1, Person 2… are when the conversation makes it clear (someone is called by name, or introduces themselves). Then the recap is written from the named transcript, by Groq, your own model or Apple Intelligence. With *Keep the recording* on (Settings → Meetings), the two sides are mixed into one AAC file in `Recordings` next to the notes, named by the meeting's start time; with it off, no audio is saved.
+Meetings use a Core Audio process tap to hear only the call app, plus the mic. Each piece of the mic is compared with the call audio at the same moment, and what is only the speakers' echo is silenced, so a call without headphones doesn't put the other side's words under "You". Both sides are transcribed about every 25 seconds, with Parakeet on the Mac when it's downloaded (Groq otherwise), into a Markdown file in the Lapis folder in iCloud Drive. In person there's no call app: only the mic, and every voice it hears goes through the same telling apart. A small CTC model checks the names from the Dictionary and Calendar against the audio of each piece. While it records, FluidAudio's streaming Sortformer guesses who's talking, about a second behind, for the Live panel and the first split of the transcript. When the call ends, FluidAudio's offline speaker models tell apart the voices on the other side again from a temporary file, which is more accurate: they look for at least as many voices as were heard live, and as were invited in Calendar. Short replies and stretches the voice turns miss are matched to the voice they sound like. Voices you've named are kept as voice prints (numbers, not audio) and matched in later meetings. With an Anthropic key, Claude then fixes misheard names in the transcript and says who Person 1, Person 2… are when the conversation makes it clear (someone is called by name, or introduces themselves). Then the recap is written from the named transcript, by Groq, your own model or Apple Intelligence. With *Keep the recording* on (Settings → Meetings), the two sides are mixed into one AAC file in `Recordings` next to the notes, named by the meeting's start time; with it off, no audio is saved.
 
 ## Project structure
 
-`Shared/` is compiled into both the Mac app and the iPhone app; everything under `Verbatim/` is the Mac app only.
+`Shared/` is compiled into both the Mac app and the iPhone app; everything under `Lapis/` is the Mac app only.
 
 | Folder | Responsibility |
 |---|---|
 | `Shared/Core/` | Meeting notes, imports, Ask, follow-up, the meeting file format, live words, spoken formatting, settings, stats, styles, History's data |
 | `Shared/Engine/` | Groq, Claude, the other services (`Providers`, `CloudSpeech`), local speech (Parakeet, Whisper), Apple speech, Apple Intelligence, audio files and 16 kHz clips, Calendar, voices |
-| `Verbatim/App/` | Entry point, menu bar and window setup |
-| `Verbatim/Core/` | Dictation and meeting controllers, backup, permissions, the pre-meeting notice |
-| `Verbatim/Engine/` | Hotkeys, the mic, system audio tap, call detection, people on the call, screen reading, pasting, commands |
-| `VerbatimPhone/` | The iPhone app: tabs, recording in the room, iCloud files, Face ID lock |
-| `VerbatimKeys/` | The iPhone keyboard, and `KeyLink`, how it asks the app to listen |
-| `VerbatimLive/` | The iPhone's Lock Screen and Dynamic Island while recording |
-| `Verbatim/UI/Main/` | The main window pages |
-| `Verbatim/UI/Pill/` | The pill and the notch island |
-| `Verbatim/UI/Settings/` · `Onboarding/` · `MenuBar/` | Settings, first launch, menu bar menu |
-| `Verbatim/Resources/` | Info.plist, entitlements, app icon, start and stop sounds |
+| `Lapis/App/` | Entry point, menu bar and window setup |
+| `Lapis/Core/` | Dictation and meeting controllers, backup, permissions, the pre-meeting notice |
+| `Lapis/Engine/` | Hotkeys, the mic, system audio tap, call detection, people on the call, screen reading, pasting, commands |
+| `LapisPhone/` | The iPhone app: tabs, recording in the room, iCloud files, Face ID lock |
+| `LapisKeys/` | The iPhone keyboard, and `KeyLink`, how it asks the app to listen |
+| `LapisLive/` | The iPhone's Lock Screen and Dynamic Island while recording |
+| `Lapis/UI/Main/` | The main window pages |
+| `Lapis/UI/Pill/` | The pill and the notch island |
+| `Lapis/UI/Settings/` · `Onboarding/` · `MenuBar/` | Settings, first launch, menu bar menu |
+| `Lapis/Resources/` | Info.plist, entitlements, app icon, start and stop sounds |
 
 ## Dependencies
 

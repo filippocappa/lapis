@@ -4,8 +4,8 @@ import Security
 
 enum AppInfo {
     /// The name shown everywhere. Set once in project.yml (APP_DISPLAY_NAME).
-    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Verbatim"
-    static let bundleID = Bundle.main.bundleIdentifier ?? "com.fcappa.Verbatim"
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Lapis"
+    static let bundleID = Bundle.main.bundleIdentifier ?? "com.fcappa.Lapis"
 }
 
 /// User preferences, backed by UserDefaults. Read from anywhere; views bind via @AppStorage with the same keys.
@@ -129,7 +129,7 @@ enum Prefs {
         let n = d.string(forKey: Key.botName)?.trimmingCharacters(in: .whitespaces) ?? ""
         return n.isEmpty ? defaultBotName : n
     }
-    static var defaultBotName: String { MeetingNotes.myName.map { "Verbatim (\($0.components(separatedBy: " ").first ?? $0))" } ?? "Verbatim" }
+    static var defaultBotName: String { MeetingNotes.myName.map { "Lapis (\($0.components(separatedBy: " ").first ?? $0))" } ?? "Lapis" }
     /// What the bot writes in the call's chat when it's let in, so everyone knows it records.
     static var botChat: String {
         let m = d.string(forKey: Key.botChat)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -138,8 +138,8 @@ enum Prefs {
     static var defaultBotChat: String {
         let who = MeetingNotes.myName?.components(separatedBy: " ").first
         return Locale.preferredLanguages.first?.hasPrefix("it") == true
-            ? "Ciao! Sono Verbatim e prendo appunti\(who.map { " per \($0)" } ?? ""): questa call viene registrata."
-            : "Hi! I'm Verbatim, taking notes\(who.map { " for \($0)" } ?? ""). This call is being recorded."
+            ? "Ciao! Sono Lapis e prendo appunti\(who.map { " per \($0)" } ?? ""): questa call viene registrata."
+            : "Hi! I'm Lapis, taking notes\(who.map { " for \($0)" } ?? ""). This call is being recorded."
     }
     static var botWindow: Bool { d.bool(forKey: Key.botWindow) }
     static var useNotch: Bool { d.string(forKey: Key.pillPlace) == "notch" }
@@ -171,11 +171,16 @@ enum Keychain {
     static func key(_ account: String) -> String? { read(account) }
     static func setKey(_ value: String?, for account: String) { write(account, value) }
 
+    private static let service = "com.fcappa.Lapis"
+    /// Where the keys were before the app was renamed (Dec 2026). The entitlements keep Verbatim's keychain group
+    /// readable, so they're copied over the first time each one is asked for.
+    private static let verbatimService = "com.fcappa.Verbatim"
+
     /// The keys sync through iCloud Keychain (end-to-end encrypted), so the iPhone has them without typing them again.
     /// A build that can't use iCloud Keychain keeps them in this Mac's login keychain, as before.
-    private static func base(_ account: String, synced: Bool) -> [String: Any] {
+    private static func base(_ account: String, synced: Bool, service: String = service) -> [String: Any] {
         var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                kSecAttrService as String: "com.fcappa.Verbatim",
+                                kSecAttrService as String: service,
                                 kSecAttrAccount as String: account]
         if synced {
             q[kSecAttrSynchronizable as String] = true
@@ -203,8 +208,14 @@ enum Keychain {
             return s
         }
         // From before iCloud: move it over, once that works.
-        guard let old = read(account, synced: false) else { return nil }
-        if add(account, old, synced: true) { SecItemDelete(base(account, synced: false) as CFDictionary) }
+        if let old = read(account, synced: false) {
+            if add(account, old, synced: true) { SecItemDelete(base(account, synced: false) as CFDictionary) }
+            return old
+        }
+        // From before the rename: copied, not moved, so an iPhone still on Verbatim keeps working.
+        guard let old = read(account, synced: true, service: verbatimService)
+                ?? read(account, synced: false, service: verbatimService) else { return nil }
+        if !add(account, old, synced: true) { add(account, old, synced: false) }
         return old
     }
 
@@ -218,8 +229,8 @@ enum Keychain {
         }
     }
 
-    private static func read(_ account: String, synced: Bool) -> String? {
-        var query = base(account, synced: synced)
+    private static func read(_ account: String, synced: Bool, service: String = service) -> String? {
+        var query = base(account, synced: synced, service: service)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?

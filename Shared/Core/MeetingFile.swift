@@ -41,10 +41,15 @@ struct MeetingFile: Identifiable, Equatable {
         return out
     }
 
+    /// The hidden line at the top of a note, "<!-- lapis app=… -->". Notes written before the app was renamed
+    /// (Dec 2026) say "verbatim", and are read the same.
+    nonisolated static let metaPattern = #"<!-- (?:lapis|verbatim) [^\n]*-->"#
+    nonisolated static func isMeta(_ line: String) -> Bool { line.hasPrefix("<!-- lapis ") || line.hasPrefix("<!-- verbatim ") }
+
     /// The text with one person's colour moved to their new name. `number`: the colour of "Person 2" in a note
     /// written before colours were kept.
     static func recolor(_ text: String, from old: String, to new: String, number: Int? = nil) -> String {
-        guard let meta = text.range(of: #"<!-- verbatim[^\n]*-->"#, options: .regularExpression) else { return text }
+        guard let meta = text.range(of: Self.metaPattern, options: .regularExpression) else { return text }
         let field = text[meta].range(of: #" colors=\S*"#, options: .regularExpression)
         var colors = decode(colors: field.map { String(text[$0].dropFirst(8)) })
         guard let n = colors.removeValue(forKey: old) ?? number else { return text }
@@ -61,7 +66,7 @@ struct MeetingFile: Identifiable, Equatable {
         self.text = text
         let lines = text.components(separatedBy: "\n")
         title = lines.first { $0.hasPrefix("# ") }.map { String($0.dropFirst(2)) } ?? url.deletingPathExtension().lastPathComponent
-        let meta = lines.first { $0.hasPrefix("<!-- verbatim") } ?? ""
+        let meta = lines.first(where: Self.isMeta) ?? ""
         func field(_ k: String) -> String? {
             meta.components(separatedBy: " ").first { $0.hasPrefix(k + "=") }.map { String($0.dropFirst(k.count + 1)) }
         }
@@ -112,7 +117,7 @@ extension MeetingFile {
             .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The notes file without the hidden line Verbatim keeps for itself.
+    /// The notes file without the hidden line Lapis keeps for itself.
     var markdown: String {
         text.replacingOccurrences(of: #"<!--.*-->\n\n"#, with: "", options: .regularExpression)
     }

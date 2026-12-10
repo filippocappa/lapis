@@ -352,7 +352,7 @@ enum Chat {
                     payload["temperature"] = 0
                 }
                 if json { payload["response_format"] = ["type": "json_object"] }
-                let headers = service == .openrouter ? ["X-Title": AppInfo.name, "HTTP-Referer": "https://github.com/filippocappa/verbatim"] : [:]
+                let headers = service == .openrouter ? ["X-Title": AppInfo.name, "HTTP-Referer": "https://github.com/filippocappa/lapis"] : [:]
                 let started = Date()
                 let text = try await Groq.localChat(payload, key: key, server: base, headers: headers, name: service.name, timeout: timeout)
                 Chat.log.notice("\(service.rawValue, privacy: .public) \(what, privacy: .public): \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")

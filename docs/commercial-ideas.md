@@ -6,8 +6,8 @@ Researched 3 Dec 2026 from each app's site, changelog, pricing and 2026 reviews;
 
 1. **Notes you type during the call, merged into the recap.** Granola's whole product, also Anarlog's. Otter's and Fathom's highlights and a "mark this" key are the light version. `MeetingNotes.swift`, `MeetingPage.swift`, `MeetingFile.swift`.
 2. **Recap templates by meeting type**, a default per calendar series, and a recap language. Granola, Fathom, Fireflies, Wispr Notetaker (also Meetily, Anarlog). `MeetingNotes.swift`.
-3. **Edit the last dictation by voice on the iPhone keyboard** ("make it shorter", "translate it"), with undo. Aqua. `VerbatimKeys/`, `Dictate.swift`.
-4. **Names on screen as spelling hints in plain dictation.** Wispr, Aqua. Today Verbatim reads the screen only for the assistant (`DictationController.swift` line 638), not to help spell names in a normal take. `ScreenContext.swift`, `Groq.swift`.
+3. **Edit the last dictation by voice on the iPhone keyboard** ("make it shorter", "translate it"), with undo. Aqua. `LapisKeys/`, `Dictate.swift`.
+4. **Names on screen as spelling hints in plain dictation.** Wispr, Aqua. Today Lapis reads the screen only for the assistant (`DictationController.swift` line 638), not to help spell names in a normal take. `ScreenContext.swift`, `Groq.swift`.
 5. **Modes per app and website**, each with its own model, prompt and key. Superwhisper, Monologue, Wispr (also VoiceInk, OpenWhispr). `Styles.swift`.
 6. **A brief on request and a daily brief** from Calendar and open action items. Otter, Granola, Fireflies. `MeetingBrief.swift`.
 7. **Read-only MCP or CLI over the Markdown meetings**, so Claude Code can read them. Granola, Fireflies, Otter, Fathom, Aqua, Monologue (also FluidVoice, Anarlog).
@@ -15,7 +15,7 @@ Researched 3 Dec 2026 from each app's site, changelog, pricing and 2026 reviews;
 9. **Slide screenshots during a call.** Otter. `MeetingController.swift`.
 10. **Small ones:** mic-silent warning, "speaking another language?" card, text replacement on the keyboard with Space to expand and Backspace to undo, start and stop sounds (Wispr); import from Wispr, Aqua, Granola, Otter (Superwhisper); consent message in the call chat (Fathom, Anarlog); live text while you speak (Aqua, Superwhisper).
 
-Already in Verbatim, though one report counted it missing: plain-text search across all meetings (`MeetingsView.swift`, `filtered`), self-corrections in the cleanup prompt (`Groq.swift`), ask across meetings (`MeetingAsk.swift`).
+Already in Lapis, though one report counted it missing: plain-text search across all meetings (`MeetingsView.swift`, `filtered`), self-corrections in the cleanup prompt (`Groq.swift`), ask across meetings (`MeetingAsk.swift`).
 
 ## What users complain about everywhere
 
@@ -26,14 +26,14 @@ Already in Verbatim, though one report counted it missing: plain-text search acr
 - Weak on mixed languages.
 - Cleanup that silently changes meaning (Superwhisper).
 
-These are where Verbatim already stands: no bot, names from Calendar, tiles and voices, Italian and English per sentence, echo removal, cloud and on-device raced, no account and no subscription, notes as Markdown in iCloud.
+These are where Lapis already stands: no bot, names from Calendar, tiles and voices, Italian and English per sentence, echo removal, cloud and on-device raced, no account and no subscription, notes as Markdown in iCloud.
 
 
 ## Granola — granola.ai
 Bot-free AI meeting notepad: you jot rough notes in the call, and Granola merges them with the transcript into a clean note. Mac, Windows (Jun 2025), iPhone (Apr 2025), Android (Jul 2026), Apple Watch (Jul 2026). Free Basic (30 days of history), Business $14/user/month, Enterprise $35. People pick it for note quality, no visible bot, and no audio stored.
 
 ### Worth taking, in order
-1. **Typed notes during the call, merged into the recap.** Granola's core. You type bullets, it expands them using the transcript and weights your lines over its own guesses. For Verbatim this is the biggest gap (the open-source notes say the same: no typed notes today). Effort: medium. Touches `Shared/Core/MeetingNotes.swift` (prompt), `Shared/UI/MeetingPage.swift` (a text box, Mac and iPhone), `MeetingFile.swift` (a Notes section in the Markdown).
+1. **Typed notes during the call, merged into the recap.** Granola's core. You type bullets, it expands them using the transcript and weights your lines over its own guesses. For Lapis this is the biggest gap (the open-source notes say the same: no typed notes today). Effort: medium. Touches `Shared/Core/MeetingNotes.swift` (prompt), `Shared/UI/MeetingPage.swift` (a text box, Mac and iPhone), `MeetingFile.swift` (a Notes section in the Markdown).
 2. **Recap templates and Recipes.** Custom note templates are free; Recipes (Sep 2025, about 29 built in) are saved prompts you run with "/" in chat after a meeting. Gives us a standup, sales call, 1:1 and "my own" recap without code per case. Effort: small to medium. `MeetingNotes.swift`, `MeetingAsk.swift`, a picker on the meeting page.
 3. **Edit notes by asking** (Jul 2025: "make it shorter", change tone). Our Ask only answers. Effort: small to medium. `MeetingAsk.swift`, `MeetingPage.swift`.
 4. **MCP server and local access for your notes.** Feb 2026 MCP for Claude, ChatGPT, Cursor, Claude Code; later an API with note and transcript search. Our notes are plain Markdown in iCloud, so a small read-only MCP or CLI would be cheap and lets Claude Code read meetings. Effort: medium. New small target; reads the iCloud folder.
@@ -54,7 +54,7 @@ Bot-free AI meeting notepad: you jot rough notes in the call, and Granola merges
 - Occasional silent failures: app seems to capture, no notes appear.
 - Basic limited to 30 days; $14 a month seen as steep; no import of recorded files; capture starts by hand for each meeting (reviews; the changelog suggests calendar suggestions came Dec 2025).
 
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - Speaker names from Calendar, Zoom and Meet tiles and remembered voices, plus live lines per person in Italian and English mixed per sentence.
 - Echo removal on calls without headphones.
 - Dictation everywhere (hotkey, iPhone keyboard), which Granola lacks beyond "voice typing".
@@ -104,7 +104,7 @@ Cloud meeting assistant: a bot joins Zoom, Meet and Teams (since Nov 2025 also a
 - Privacy: two BIPA lawsuits (Dec 2025, Mar 2026) over voiceprints collected without consent. Ours are remembered locally, which is worth saying.
 - Interface mostly English; Italian is supported but not their main language.
 
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - No bot, no account, no credits; notes are plain Markdown in your own iCloud, free to export.
 - Speaker names from Calendar, Zoom and Meet tiles and remembered voices, with "Luca?" guesses to confirm; theirs mislabels.
 - Echo removal on calls without headphones; live lines per voice in mixed Italian and English.
@@ -150,7 +150,7 @@ Meeting assistant for web, iOS, Android, and since April 2026 a Mac and Windows 
 - Support redirects; Trustpilot about 3.3 to 3.8 against G2 4.4.
 - English-first: weak on mixed languages.
 
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - No bot, no consent friction for the other side; echo removal without headphones.
 - Speaker names from Calendar, Zoom and Meet tiles and remembered voices.
 - Live lines per voice with Italian and English mixed per sentence.
@@ -196,7 +196,7 @@ AI meeting notetaker (now fathom.ai, bought by Superhuman in Sept 2026). Mac, Wi
 - Speaker labels slip in big calls; accuracy drops on jargon.
 - Fewer integrations than Fireflies (about 30 against 200+).
 
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - No bot at all, and capture works on video-less calls and in the room.
 - Names from Calendar, Zoom and Meet tiles, and remembered voices, versus names from the invite.
 - Live per-speaker lines, Italian and English mixed per sentence.
@@ -220,10 +220,10 @@ Not verified: exact free-plan caps (sources disagree), whether a highlight butto
 Cloud dictation app for Mac, Windows, iPhone and Android, plus (since Aug 2026) a bot-free meeting Notetaker on Mac, Windows and iPhone. Free: weekly word cap (about 2,000 words) and a limited meeting allowance. Pro: $15 a month or $12 annual. Growth and Enterprise add SSO, admin controls, audit logs, HIPAA with a BAA. People pick it for clean, punctuated text in any app, 100+ languages, and the same product on every device.
 
 ### Worth taking, in order
-1. **A "Speaking a different language?" nudge and a quick language switch.** Flow notices dictation outside your chosen languages and shows a card (Nov 2026). Verbatim mixes Italian and English already, but a third language (a name, a quote, a call in French) is not offered. Small. Settings language list, `DictationController.swift`.
-2. **Spoken-name boost from the screen.** Flow reads the field text, on-screen names, conversation participants and coding file names, and feeds them to the model; Canto-2 claims 69% of hard names right. Verbatim has screen context for commands but check whether plain dictation also gets names from the window. Medium. `ScreenContext.swift`, `Groq.swift` cleanup message.
+1. **A "Speaking a different language?" nudge and a quick language switch.** Flow notices dictation outside your chosen languages and shows a card (Nov 2026). Lapis mixes Italian and English already, but a third language (a name, a quote, a call in French) is not offered. Small. Settings language list, `DictationController.swift`.
+2. **Spoken-name boost from the screen.** Flow reads the field text, on-screen names, conversation participants and coding file names, and feeds them to the model; Canto-2 claims 69% of hard names right. Lapis has screen context for commands but check whether plain dictation also gets names from the window. Medium. `ScreenContext.swift`, `Groq.swift` cleanup message.
 3. **Mic-silent warning during dictation.** Flow warns the moment the mic hears nothing (Oct 2026). Small. `AudioRecorder.swift`, `DictationController.swift`.
-4. **Keyboard polish on iPhone.** Start and stop sounds on keyboard dictation, and text replacement: a saved shortcut expands when you press Space, Backspace brings the abbreviation back (Nov 2026). Verbatim has snippets on Mac; the Space-expand and Backspace-undo on the keyboard would be new. Small to medium. `VerbatimKeys/`.
+4. **Keyboard polish on iPhone.** Start and stop sounds on keyboard dictation, and text replacement: a saved shortcut expands when you press Space, Backspace brings the abbreviation back (Nov 2026). Lapis has snippets on Mac; the Space-expand and Backspace-undo on the keyboard would be new. Small to medium. `LapisKeys/`.
 5. **Whisper mode.** Quiet speech close to the mic comes out clean (guides say 92 to 95% accuracy against 97%). Mostly a quiet-audio gain and a model that tolerates it. Medium, measure first. `AudioRecorder.swift`.
 6. **Hands-free with auto-segmentation and a wake word ("Hey Flow").** Sources disagree on exactly what the wake word does. Large, low priority. `Hotkey.swift`.
 7. **Meeting extras:** regenerate the recap in another language, reusable "skills" (type "/" for a saved prompt) across one or many meetings, @people with contact cards. Overlaps Meetily and Anarlog items already listed. Small to medium. `MeetingNotes.swift`, `MeetingAskView.swift`.
@@ -232,20 +232,20 @@ Cloud dictation app for Mac, Windows, iPhone and Android, plus (since Aug 2026) 
 - Android and Windows apps; shared team dictionary, snippets and billing; SSO, SCIM, audit logs, admin policy that locks Context Awareness off.
 - MCP and app connectors on Pro. Perplexity-style voice search when Command Mode has no selection.
 - Their own speech model (Canto, Sep 2026; Canto-2 error rate 9.9% to 6.3%, a third fewer errors across 14 languages). Dictionary terms are used only when spoken.
-- Website-aware styles (formal in Gmail, casual in WhatsApp) by app category and site. Verbatim styles are per app only.
+- Website-aware styles (formal in Gmail, casual in WhatsApp) by app category and site. Lapis styles are per app only.
 - Movable Flow Bar, dark mode, custom mouse and keyboard shortcuts, virtual mic selection.
 - Notetaker on iPhone: widgets, Control Center, Action Button, background recording, offline transcription, sync with desktop. Imports Otter transcripts.
 - SOC 2 Type II and ISO 27001 certificates, Privacy Mode on every plan.
 
 ### What users complain about
-- Latency: about 1 to 2 s after stop in reviews, 8 to 10 s startup in one 90-day review, multi-day incident 27 May to 3 June 2026. Chance: Verbatim races cloud and on-device and sends long takes in parts.
+- Latency: about 1 to 2 s after stop in reviews, 8 to 10 s startup in one 90-day review, multi-day incident 27 May to 3 June 2026. Chance: Lapis races cloud and on-device and sends long takes in parts.
 - Cloud only, no offline mode.
 - Heavy Windows app (Electron, around 800 MB idle), freezes in the target app.
 - iPhone: the app must be re-opened and you swipe back each time; breaks with the Apple or an external keyboard; long takes lost with AirPods; sessions capped near 5 minutes. Chance: our app holds the mic warm for 5 minutes. Check ours for long takes with AirPods.
 - Privacy worries: reads text around the cursor, early policy about training, app re-adding itself to startup. Trustpilot 2.7 against G2 4.5.
 - Weekly cap on free, $144 a year, slow support.
 
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - Runs on the Mac: on-device Parakeet or Whisper, and local cleanup, so it works offline and sends nothing if you choose.
 - Italian and English mixed in one take, with spoken formatting in both; Wispr is strong in English and broad elsewhere, but I found nothing on per-sentence mixing.
 - Meetings: speaker names from Calendar and Zoom or Meet tiles, voices remembered, live lines per person, echo removal without headphones, ask-the-meeting, follow-up email, Reminders. Wispr's Notetaker only recently added Teams and Meet speaker detection.
@@ -296,7 +296,7 @@ Dictation app for Mac, Windows, iOS, Android and Linux, with a Mac meeting recor
 - Meetings (before 3.0) had no speaker labels; one reviewer would not recommend it for meetings. iOS and Windows lag the Mac; price is high; the free trial is short.
 - Caveat: several reviews come from competitors.
 
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - Italian and English mixed, with spoken formatting in both; meetings handle the two languages per sentence.
 - Dictionary learned from your edits; Superwhisper's is typed in or imported.
 - Commands with screen context and "ask about the screen"; its context is selection and clipboard.
@@ -319,11 +319,11 @@ Dictation app for Mac, Windows, iOS, Android and Linux, with a Mac meeting recor
 Cloud dictation app with its own speech model, Avalon. Mac, Windows, iPhone keyboard (Apr 2026) and Android (Oct 2026). Free 2,000 words (reviews say 1,000, one time), Pro $10/month, Max $19/month, Business $19/seat, all billed yearly. People pick it for accuracy on names, code and technical words, and for how much it ships: edit by voice, Notetaker, MCP and CLI. Aqua is a major competitor, so Willow Voice is not covered here.
 
 ### Worth taking, in order
-1. **Edit your last dictation by voice, with undo and rerun.** Aqua's Voice Edit Mode (iPhone, Apr 2026) revises the last transcript or the selection ("remove the filler", "translate this"); a miss can be rerun or undone. Our commands rewrite a selection on the Mac only. For the keyboard, a "change what I just said" button on the keyboard would be the most useful thing a phone user could get. Medium. `VerbatimKeys/KeyboardView.swift`, `Shared/Core/Dictate.swift`, `DictationController.swift`.
+1. **Edit your last dictation by voice, with undo and rerun.** Aqua's Voice Edit Mode (iPhone, Apr 2026) revises the last transcript or the selection ("remove the filler", "translate this"); a miss can be rerun or undone. Our commands rewrite a selection on the Mac only. For the keyboard, a "change what I just said" button on the keyboard would be the most useful thing a phone user could get. Medium. `LapisKeys/KeyboardView.swift`, `Shared/Core/Dictate.swift`, `DictationController.swift`.
 2. **Words from the screen as spelling hints, per take.** Deep Context takes one screenshot when you start, picks words it could mishear (names, code) and feeds them to the speech model; nothing kept. Ours reads the window and adds a picture for commands, so check whether plain dictation passes those on-screen names to the speech hint and to the Dictionary pass. Small to medium. `ScreenContext.swift`, `Dictate.swift`.
 3. **Dictionary matched by sound.** Aqua (Oct 2026) matches terms by sound, with bulk add and replacements that expand short phrases. We have `soundKey` in `CorrectionWatcher`; a post-pass on the final text, plus bulk add and import, would help every engine, including Apple and Parakeet. Same idea as VoiceInk in open-source-ideas. Medium. `Shared/Core/Models.swift` (`Vocabulary`).
 4. **Words appear live as you speak.** Realtime Mode (Max) shows text streaming and "send it" presses Enter, with a choice of Enter, Cmd+Enter or Ctrl+Enter. We show nothing during a take. Parakeet partials exist. Medium to large. `DictationController.swift`, `PillView.swift`.
-5. **Draw on screen while dictating (Aqua Pen).** Circle part of the screen, and a screenshot is pasted after your words. Cute and useful for bug reports to a coding agent. Medium. New file in `Verbatim/Engine/`.
+5. **Draw on screen while dictating (Aqua Pen).** Circle part of the screen, and a screenshot is pasted after your words. Cute and useful for bug reports to a coding agent. Medium. New file in `Lapis/Engine/`.
 6. **Local MCP and CLI over dictations and meetings**, so Claude or Codex can read them. Already noted under FluidVoice; Aqua ships it free, which makes it a selling point. Medium. Meetings files are plain Markdown already, so a small CLI may be enough.
 
 ### What they do that we don't (the rest)
@@ -343,7 +343,7 @@ Cloud dictation app with its own speech model, Avalon. Mac, Windows, iPhone keyb
 - VoiceOver and accessibility trouble on iPhone.
 - Long dictation can come out wordy.
 
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - Italian and English mixed, spoken formatting in both, per-app tone chosen automatically.
 - Cloud and on-device speech raced, local cleanup through Ollama, bring your own key; no subscription.
 - Meetings: speaker names from Calendar and Zoom/Meet tiles, voices remembered, echo removal, live lines per person, follow-ups, Ask. Aqua only labels speakers.
@@ -364,8 +364,8 @@ Not verified: accuracy figures and the Voice Arena rank are Aqua's own claims; m
 ## Willow Voice — willowvoice.com
 Native dictation app for Mac, Windows, iPhone and Android (launched March 2025). Free tier is small; Pro is $12/mo annual or $15 monthly, Business $28 to $35. People pick it for speed (vendor claims about 200 ms), style memory and an auto-learning dictionary.
 ### Worth taking, in order
-1. **Reach for a one-key "write this for me" mode (Scribe).** You mumble rough notes and get a polished message. Verbatim's commands and screen-aware reply nearly do this but need the command key and a selection or screen. A tone-style "compose from rough notes" default on the normal dictation key is a prompt change. Small. `Shared/Core/Styles.swift`, `Dictate.swift`.
-2. **Show the iPhone keyboard with real editing.** Reviewers credit Willow's full keyboard (dictation plus quick text edits) because you don't switch keyboards to fix a word. Ours is voice-first only. Medium. `VerbatimKeys/`.
+1. **Reach for a one-key "write this for me" mode (Scribe).** You mumble rough notes and get a polished message. Lapis's commands and screen-aware reply nearly do this but need the command key and a selection or screen. A tone-style "compose from rough notes" default on the normal dictation key is a prompt change. Small. `Shared/Core/Styles.swift`, `Dictate.swift`.
+2. **Show the iPhone keyboard with real editing.** Reviewers credit Willow's full keyboard (dictation plus quick text edits) because you don't switch keyboards to fix a word. Ours is voice-first only. Medium. `LapisKeys/`.
 3. **Writing-style memory.** Willow keeps a persistent profile of how you write, beyond per-app tone. We learn words, not style. Medium. `Styles.swift`, `CorrectionWatcher.swift` (feed it edits, not just words).
 4. **Whisper mode.** Handles whispering and noisy rooms; useful for open offices. Unverified how it works. Medium. `AudioRecorder.swift`.
 ### What they do that we don't (the rest)
@@ -380,7 +380,7 @@ Native dictation app for Mac, Windows, iPhone and Android (launched March 2025).
 - Technical vocabulary and mid-sentence language switching are inconsistent.
 - Reports of it rewriting words like "delete" as commands, with no off switch (one source, unverified).
 - Subscription only, 3-seat team minimum, free tier used up in a session.
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - Meetings, speakers, recap (Willow has none, no diarization).
 - Italian and English mixed per sentence, spoken formatting in both.
 - Cloud and local raced; commands on a selection, screen context, translate.
@@ -396,7 +396,7 @@ Mac, iPhone, iPad and Apple Watch app (no Windows or Android). Pro is $15/mo or 
 ### Worth taking, in order
 1. **Modes by app and website, with custom instructions per mode.** Built-in and custom, triggered by app or site. We have tone per app only. Medium. `Styles.swift`, `ScreenContext.swift` (URL via accessibility). Already in our ideas file from VoiceInk.
 2. **Mid-sentence self-correction and spoken formatting handled by the model.** mono-1 is built for "Friday, actually Thursday", pauses, "new paragraph", lists. Check our cleanup prompt covers it. Small. `Shared/Engine/Groq.swift` (`cleanupMessages`).
-3. **Voice notes with search and summaries**, separate from dictation, plus Apple Watch capture. We have meetings but no quick personal voice notes. Medium. `VerbatimPhone/`, meeting file format.
+3. **Voice notes with search and summaries**, separate from dictation, plus Apple Watch capture. We have meetings but no quick personal voice notes. Medium. `LapisPhone/`, meeting file format.
 4. **Open access for agents: MCP, CLI, public API** over notes. Cheap to expose if wanted. Medium. Meetings folder is already Markdown.
 ### What they do that we don't (the rest)
 - Own dictation model, claimed 109 ms median, 7.22% WER on a public benchmark (vendor numbers).
@@ -408,7 +408,7 @@ Mac, iPhone, iPad and Apple Watch app (no Windows or Android). Pro is $15/mo or 
 - Screen reading is a privacy worry; audio goes to third-party providers.
 - Dictionary is manual per its own page (sources conflict); occasional multi-second delays in older reviews; settings clutter, resets, some apps not working (2-star App Store review).
 - Offline is Mac-only and loses smart formatting.
-### Where Verbatim is ahead
+### Where Lapis is ahead
 - Meetings with named speakers, live lines, echo removal, recap, ask-the-meeting.
 - Dictionary that learns from your edits.
 - Commands, translate, Italian and English.
@@ -419,6 +419,21 @@ Mac, iPhone, iPad and Apple Watch app (no Windows or Android). Pro is $15/mo or 
 - [Voibe review (competitor)](https://www.getvoibe.com/resources/monologue-review/)
 - [Willow's Monologue page (competitor)](https://willowvoice.com/blog/monologue-pricing-alternatives)
 - [Pocket-lint](https://www.pocket-lint.com/monologue-voice-typing/)
+
+## AirAss — airass.wtf
+Added 10 Dec 2026 from the site only. Invite-only, no download yet, no price, and the tone is half joke. It's a Mac menu bar app (macOS 14.4+) that hears both sides of any call, with no bot, and whispers an answer into your AirPods when you're stuck. Its example: a question about uptime answered with "99.95%, one outage in March." The panel shows the AirPods, recording on or off, a level meter for you and for them, and the last thing it whispered. It doesn't say how it knows you're stuck.
+
+### Worth taking
+1. **Ask during the call, with the call as context.** ⌥⌥ with nothing said, or "what do I say?", answers from the last couple of minutes of the live transcript plus past meetings with the same people. Today `MeetingAsk.swift` reads saved meetings only and `BriefOnRequest.swift` reads Calendar and old notes. Neither reads the call in progress. Answer in the notch panel. Effort: medium. `BriefOnRequest.swift`, `Assistant.swift`, `MeetingController.swift` (live turns).
+2. **Spoken answer in the headphones**, as a setting: `AVSpeechSynthesizer`, quiet, over the call. Only when the output is headphones, since through speakers the mic would send it to the other side (notch only then). Keep our own voice out of the system-audio tap, or the whisper lands in the transcript. Effort: small once 1 exists. `SystemAudio.swift`.
+
+### Cautions
+- Ask on request first. Guessing "stuck" (a question aimed at you, then silence) will fire wrongly, and a voice in your ear while you talk is worse than none. Automatic can come later as an option.
+- Only facts from the call or your notes. A made-up "99.95%" whispered in a sales call is the real risk: say "not in your notes" or mark a suggestion as one.
+- Speed: a fast model and a short window, since a whisper 3 seconds late is useless. On request fits the Groq free tier (10 a minute, 100 a day per model from 14 Dec); always listening wouldn't.
+
+### Sources
+- [AirAss home](https://www.airass.wtf/#1)
 
 ## Others worth knowing
 2026 roundups also name Typeless (many platforms, generous free tier), Spokenly (free local dictation, Mac, iPhone, Windows, Android), VoiceInk (one-time $25 local Mac app), MacWhisper (file transcription) and Dragon (long-time incumbent, one-time price). Wispr Flow is the usual cross-platform pick, Superwhisper the privacy and model-choice pick, Aqua Voice the technical-vocabulary pick. Most rankings are written by vendors, so each puts itself first.

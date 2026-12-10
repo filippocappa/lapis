@@ -978,7 +978,7 @@ struct MeetingDetail: View {
         let transcript = parts[1].replacingOccurrences(of: "(\\*\\*[0-9:]+ )\(escaped)(:\\*\\*)", with: "$1\(NSRegularExpression.escapedTemplate(for: new))$2",
                                                        options: .regularExpression)
         // The colour goes with the name. The meta line is put back as it was first: the recap's replace reaches it too.
-        let meta = #"<!-- verbatim[^\n]*-->"#
+        let meta = MeetingFile.metaPattern
         var head = recap
         if let was = parts[0].range(of: meta, options: .regularExpression), let now = head.range(of: meta, options: .regularExpression) {
             head.replaceSubrange(now, with: parts[0][was])
@@ -1016,7 +1016,7 @@ struct MeetingDetail: View {
 
     /// Puts the place in the note's header, where the list and the next launch read it. Empty takes it out.
     private func setLocation(_ place: String) {
-        guard let i = meeting.text.components(separatedBy: "\n").firstIndex(where: { $0.hasPrefix("<!-- verbatim ") }),
+        guard let i = meeting.text.components(separatedBy: "\n").firstIndex(where: MeetingFile.isMeta),
               var lines = current(i) else { return }
         var head = lines[i].replacingOccurrences(of: " location=[^ ]*", with: "", options: .regularExpression)
         let place = place.trimmingCharacters(in: .whitespaces)

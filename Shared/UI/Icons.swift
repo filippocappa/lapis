@@ -59,7 +59,7 @@ struct AppIconView: View {
     }
 }
 
-/// App icons kept in iCloud (Verbatim's container, outside the Documents folder people see), by bundle ID,
+/// App icons kept in iCloud (Lapis's container, outside the Documents folder people see), by bundle ID,
 /// so the iPhone can show the Mac's apps.
 enum SyncedIcons {
     static func folder() -> URL? {

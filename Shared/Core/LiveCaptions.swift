@@ -616,7 +616,7 @@ final class LiveCaptions {
             if error == nil, out.frameLength > 0 {
                 continuation.yield(AnalyzerInput(buffer: out))
             } else {
-                Logger(subsystem: "com.fcappa.Verbatim", category: "meetings").error("live captions: convert failed \(error?.localizedDescription ?? "empty", privacy: .public)")
+                Logger(subsystem: "com.fcappa.Lapis", category: "meetings").error("live captions: convert failed \(error?.localizedDescription ?? "empty", privacy: .public)")
             }
         }
 

@@ -127,6 +127,8 @@ enum Store {
     }()
 
     /// The iCloud container: CloudKit for History, the Dictionary and Snippets, iCloud Drive for the meetings.
+    /// Still Verbatim's, from before the app was renamed (Dec 2026): a new container would start empty, on the Mac
+    /// and on the iPhone. Nobody sees this ID; the folder in iCloud Drive is called Lapis (NSUbiquitousContainerName).
     nonisolated static let iCloudID = "iCloud.com.fcappa.Verbatim"
 
     /// History, the Dictionary and Snippets, synced through your private iCloud database so the iPhone has them.
