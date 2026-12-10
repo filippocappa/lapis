@@ -173,6 +173,7 @@ final class MeetingController {
         let notes = MeetingNotes(title: title,
                                  bundleID: call.app.bundleID, service: call.service, started: startDate,
                                  people: phone ? [] : MeetingCalendar.attendees(at: startDate),
+                                 companies: phone ? [] : MeetingCalendar.companies(at: startDate),
                                  location: phone ? nil : MeetingCalendar.location(at: startDate))
         self.notes = notes
         typed = ""
@@ -254,6 +255,7 @@ final class MeetingController {
         let notes = MeetingNotes(title: title, bundleID: "",
                                  service: MeetingNotes.inPersonService, started: startDate,
                                  people: MeetingCalendar.attendees(at: startDate),
+                                 companies: MeetingCalendar.companies(at: startDate),
                                  location: MeetingCalendar.location(at: startDate))
         self.notes = notes
         typed = ""
@@ -500,7 +502,8 @@ final class MeetingController {
         // Not the meeting on now in Calendar: the bot went to a link that isn't in it, so it's another call.
         let title = event?.title ?? bot.platform.name
         let notes = MeetingNotes(title: title, bundleID: "", service: service, started: startDate,
-                                 people: event?.people ?? [], location: event?.location, via: "bot")
+                                 people: event?.people ?? [], companies: event?.companies ?? [],
+                                 location: event?.location, via: "bot")
         self.notes = notes
         typed = ""
         notes.liveVoice = { [theirsLive] in theirsLive.voice(from: $0, to: $1) }

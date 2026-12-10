@@ -67,6 +67,46 @@ enum MeetingCalendar {
         return names
     }
 
+    /// The companies of the other people in the event that's on now, from their addresses ("anna@roen.com" is
+    /// "Roen"): spelled right, they help the speech model and the recap the way names do. Not from mail
+    /// providers (Gmail, iCloud…) and never more than 5.
+    static func companies(at date: Date = Date()) -> [String] {
+        guard let event = event(at: date, people: true) else { return [] }
+        return companies(of: others(event).compactMap(\.email))
+    }
+
+    static func companies(of emails: [String]) -> [String] {
+        var out: [String] = []
+        for e in emails {
+            if let c = company(of: e), !out.contains(c) { out.append(c) }
+        }
+        return Array(out.prefix(5))
+    }
+
+    /// Mail providers: an address there says nothing about where the person works.
+    private static let mailProviders: Set<String> = [
+        "gmail", "googlemail", "google", "outlook", "hotmail", "live", "msn", "yahoo", "ymail", "icloud", "me", "mac",
+        "aol", "proton", "protonmail", "pm", "gmx", "libero", "virgilio", "tiscali", "alice", "tim", "fastwebnet",
+        "fastweb", "tin", "inwind", "iol", "hey", "zoho", "yandex", "mail", "email", "pec", "legalmail", "aruba",
+        "web", "t-online", "orange", "wanadoo", "free", "sfr", "laposte", "btinternet", "comcast", "verizon",
+        "att", "sbcglobal", "qq", "163", "126", "naver", "fastmail", "tutanota", "tuta", "duck", "mailbox",
+        "privaterelay", "example",
+    ]
+    /// The level under a country's own: "co.uk", "com.au".
+    private static let secondLevels: Set<String> = ["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc", "gv", "or", "ne"]
+
+    /// "anna@mail.roen.com" → "Roen", "luca@acme-studio.co.uk" → "Acme Studio"; nil for a mail provider.
+    static func company(of email: String) -> String? {
+        guard let at = email.lastIndex(of: "@") else { return nil }
+        var labels = email[email.index(after: at)...].lowercased().split(separator: ".").map(String.init)
+        guard labels.count >= 2 else { return nil }
+        labels.removeLast()
+        if labels.count >= 2, let last = labels.last, secondLevels.contains(last) { labels.removeLast() }
+        guard let name = labels.last, name.count >= 2, !mailProviders.contains(name),
+              !name.allSatisfy(\.isNumber) else { return nil }
+        return name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+    }
+
     /// Email addresses of the other people in the event at that time, for a follow-up email.
     static func emails(at date: Date) -> [String] {
         guard let event = event(at: date, people: true) else { return [] }
@@ -110,6 +150,8 @@ enum MeetingCalendar {
         var people: [String] = []
         /// On all day (a birthday, a trip). Only the brief lists these.
         var allDay = false
+        /// Where the people invited work, from their addresses (see `companies(at:)`).
+        var companies: [String] = []
     }
 
     /// Hosts of call links, and the service each one is.
@@ -162,7 +204,8 @@ enum MeetingCalendar {
                                 title: title?.isEmpty == false ? title! : "Meeting",
                                 start: e.startDate, end: e.endDate, link: call?.url, service: call?.service,
                                 location: place(e),
-                                people: others(e).compactMap { $0.name ?? $0.email }, allDay: e.isAllDay)
+                                people: others(e).compactMap { $0.name ?? $0.email }, allDay: e.isAllDay,
+                                companies: companies(of: others(e).compactMap(\.email)))
             }
     }
 

@@ -206,6 +206,9 @@ struct MeetingDetail: View {
     /// The Improve and ⋯ panels, and where their buttons are.
     @State private var improving = false
     @State private var more = false
+    /// The iPhone's box for saying how to write the recap again.
+    @State private var askingRecap = false
+    @State private var recapWish = ""
     @State private var actionsFrame: CGRect = .zero
 
     /// The transcript's newest line, by its line in the file (each line's id on the page).
@@ -382,6 +385,17 @@ struct MeetingDetail: View {
         .coordinateSpace(.named("detail"))
         #if os(iOS)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
+        .alert("Recap Again, Your Way", isPresented: $askingRecap) {
+            TextField("Only what Marco has to do…", text: $recapWish)
+            Button("Cancel", role: .cancel) { recapWish = "" }
+            Button("Write") {
+                let wish = recapWish.trimmingCharacters(in: .whitespacesAndNewlines)
+                recapWish = ""
+                if !wish.isEmpty { MeetingImport.shared.improve(meeting, with: nil, instruction: wish) }
+            }
+        } message: {
+            Text("Same names and transcript, a new recap written as you ask.")
+        }
         #endif
         #if os(macOS)
         .dropdown(isPresented: $improving, anchor: actionsFrame) { improvePanel }
@@ -547,6 +561,7 @@ struct MeetingDetail: View {
                     detail: "Same transcript: who said what, and a new recap.") {
                 MeetingImport.shared.improve(meeting, with: nil)
             }
+            RecapYourWay { MeetingImport.shared.improve(meeting, with: nil, instruction: $0) }
             if let r = recording {
                 // Two voices alike can come out as one person: told how many there were, it finds them.
                 VStack(alignment: .leading, spacing: 5) {
@@ -628,6 +643,16 @@ struct MeetingDetail: View {
             .disabled(todo.isEmpty || working || live)
             Button { MeetingImport.shared.improve(meeting, with: nil) } label: {
                 Label("Names and Recap Again", systemImage: "wand.and.stars")
+            }
+            .disabled(live)
+            Menu {
+                ForEach([("Shorter", "Shorter"), ("Longer", "Longer, with more detail"), ("In English", "In English"),
+                         ("In Italian", "In Italian")], id: \.0) { q in
+                    Button(q.0) { MeetingImport.shared.improve(meeting, with: nil, instruction: q.1) }
+                }
+                Button("Your Own Words…") { askingRecap = true }
+            } label: {
+                Label("Recap Again, Your Way", systemImage: "text.badge.star")
             }
             .disabled(live)
             if let r = recording {
@@ -1098,6 +1123,60 @@ private struct ActionIcon: View {
     }
 }
 
+#if os(macOS)
+/// In the Improve panel: the recap written again the way you ask, from a few quick choices or your own words.
+/// The names and the transcript stay as they are.
+private struct RecapYourWay: View {
+    let write: (String) -> Void
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+    @Environment(\.closeDropdown) private var close
+
+    /// What each quick choice asks for.
+    static let quick: [(title: String, ask: String)] = [
+        ("Shorter", "Shorter"), ("Longer", "Longer, with more detail"), ("English", "In English"), ("Italiano", "In Italian"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 11) {
+                Image(systemName: "text.badge.star")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Color(nsColor: .systemTeal).gradient, in: .rect(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Recap Again, Your Way").font(.system(size: 13, weight: .medium))
+                    Text("Same names and transcript, a new recap written as you ask.")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 5) {
+                ForEach(Self.quick, id: \.title) { q in
+                    SaveChip(title: q.title) { send(q.ask) }
+                }
+            }
+            TextField("", text: $draft, prompt: Text("Or your own words: only Marco's tasks…"))
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($focused)
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(Color.primary.opacity(focused ? 0.1 : 0.06), in: .rect(cornerRadius: 8))
+                .onSubmit { send(draft) }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+    }
+
+    private func send(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        close()
+        write(t)
+    }
+}
+#endif
+
 /// "Markdown", "PDF"…: a small button in the ⋯ panel.
 private struct SaveChip: View {
     let title: String
@@ -1107,6 +1186,7 @@ private struct SaveChip: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1).fixedSize()
                 .padding(.horizontal, 9).padding(.vertical, 4)
                 .background(Color.primary.opacity(hover ? 0.14 : 0.07), in: .capsule)
         }

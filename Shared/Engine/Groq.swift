@@ -1,4 +1,5 @@
 import Foundation
+import os
 import NaturalLanguage
 import Synchronization
 
@@ -156,13 +157,26 @@ nonisolated enum Groq {
             throw ServiceError(message: errorMessage(data) ?? "Transcription failed (\(code))", status: code)
         }
         struct R: Decodable {
-            struct S: Decodable { let start: Double; let end: Double; let text: String }
+            struct S: Decodable {
+                let start: Double; let end: Double; let text: String
+                let no_speech_prob: Double?; let avg_logprob: Double?
+            }
             let text: String; let language: String?; let segments: [S]?
         }
         let r = try JSONDecoder().decode(R.self, from: data)
-        return Transcript(text: r.text.trimmingCharacters(in: .whitespacesAndNewlines),
+        let all = r.segments ?? []
+        // Whisper's own rule for a sentence it made up on silence: it thinks nothing was said, and isn't sure of
+        // the words either. Kept apart from the phrase list (Cleanup.isHallucination), which knows its favourites.
+        let kept = all.filter { !Cleanup.isSilence(noSpeech: $0.no_speech_prob, logprob: $0.avg_logprob) }
+        var text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kept.count < all.count {
+            text = kept.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+            Logger(subsystem: "com.fcappa.Lapis", category: "speech")
+                .notice("dropped \(all.count - kept.count) of \(all.count) sentences Whisper heard as silence")
+        }
+        return Transcript(text: text,
                           language: languageCode(r.language) ?? (language == "auto" ? nil : language),
-                          segments: (r.segments ?? []).map { Segment(start: $0.start, end: $0.end, text: $0.text.trimmingCharacters(in: .whitespaces)) })
+                          segments: kept.map { Segment(start: $0.start, end: $0.end, text: $0.text.trimmingCharacters(in: .whitespaces)) })
     }
 
     /// For "English and Italian": sends the clip twice in parallel, with and without the bilingual
@@ -452,6 +466,30 @@ nonisolated enum Cleanup {
         func matches(_ list: [String]) -> Bool { list.contains { $0.trimmingCharacters(in: .punctuationCharacters) == t } }
         if matches(creditHallucinations) || t.contains("amara.org") || t.contains("qtss") || t.hasPrefix("sottotitoli") { return true }
         return speech < 0.4 && matches(shortHallucinations)
+    }
+
+    /// Whisper thinks nothing was said (`no_speech_prob` over 0.6) and isn't sure of the words it wrote
+    /// (`avg_logprob` -1 or lower): the rule Whisper itself uses to skip a stretch of silence.
+    static func isSilence(noSpeech: Double?, logprob: Double?) -> Bool {
+        guard let noSpeech, let logprob else { return false }
+        return noSpeech > 0.6 && logprob <= -1
+    }
+
+    /// On a stretch with little talk, Whisper reads back the words it was given to listen for: a line made only of
+    /// them, from two or more of them ("Roen, SaaS, Pia."), is that, not something anyone said. One name alone
+    /// ("Filippo Cappa.") can be someone saying who they are.
+    static func isPromptEcho(_ text: String, words: [String]) -> Bool {
+        func tokens(_ s: String) -> [String] {
+            s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        }
+        let said = tokens(text)
+        guard said.count >= 2, !words.isEmpty else { return false }
+        let entries = words.map { Set(tokens($0)) }
+        let given = entries.reduce(into: Set<String>()) { $0.formUnion($1) }
+        guard said.allSatisfy(given.contains) else { return false }
+        let heard = Set(said)
+        return entries.filter { !$0.isDisjoint(with: heard) }.count >= 2
     }
 
     /// Strips wrappers some models add, and rejects outputs that clearly aren't a cleanup

@@ -94,7 +94,8 @@ final class PhoneMeeting {
         title = MeetingCalendar.title(at: now) ?? "In person"
         place = MeetingCalendar.location(at: now)
         let notes = MeetingNotes(title: title, bundleID: "", service: MeetingNotes.inPersonService, started: now,
-                                 people: MeetingCalendar.attendees(at: now), location: place)
+                                 people: MeetingCalendar.attendees(at: now), companies: MeetingCalendar.companies(at: now),
+                                 location: place)
         self.notes = notes
         typed = ""
         notes.liveVoice = { [captions] in captions.voice(from: $0, to: $1) }

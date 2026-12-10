@@ -171,16 +171,18 @@ final class MeetingImport {
     /// note's names offered to Claude, and the times lined up with the old note's. Without one: the names and
     /// the recap done again on the transcript as it is. The note as it was goes to the Trash first.
     /// `people`: how many talked, you included, when you said so: the voices are told apart into that many.
-    func improve(_ meeting: MeetingFile, with recording: URL?, people: Int? = nil) {
+    /// `instruction`: only the recap is written again, the way you asked ("shorter", "in English"); the names
+    /// and the transcript stay as they are.
+    func improve(_ meeting: MeetingFile, with recording: URL?, people: Int? = nil, instruction: String? = nil) {
         guard !running else { lastError = "Wait for the recording being transcribed now to finish."; return }
         running = true
         job = Task {
-            await redo(meeting, from: recording, people: people)
+            await redo(meeting, from: recording, people: people, instruction: instruction)
             running = false
         }
     }
 
-    private func redo(_ m: MeetingFile, from recording: URL?, people: Int? = nil) async {
+    private func redo(_ m: MeetingFile, from recording: URL?, people: Int? = nil, instruction: String? = nil) async {
         let old = Self.transcript(of: m.text)
         guard recording != nil || !old.isEmpty else { fail("This meeting has no transcript to work from."); return }
         guard keepCopy(of: m) else { fail("Couldn't put a copy of the note in the Trash, so it was left as it was."); return }
@@ -211,6 +213,10 @@ final class MeetingImport {
                                  via: m.via, replacing: m.url, hold: true)
         notes.speakers = people
         notes.typed = m.typed
+        if let instruction, recording == nil {
+            notes.instruction = instruction
+            notes.recapOnly = true
+        }
         if samples.isEmpty {
             notes.load(old, colors: m.colors)
         } else {
@@ -242,7 +248,8 @@ final class MeetingImport {
         if notes.file.standardizedFileURL != m.url.standardizedFileURL { try? FileManager.default.removeItem(at: m.url) }
         log.notice("meeting improved, recap written: \(ok)")
         let new = (try? String(contentsOf: notes.file, encoding: .utf8)).map(Self.transcript(of:)) ?? []
-        improved = (notes.file, Self.describe(old), Self.describe(new))
+        // Only the recap changed: the transcript's numbers would read the same before and after.
+        if !notes.recapOnly { improved = (notes.file, Self.describe(old), Self.describe(new)) }
         file = nil
         status = ""
         lastFile = notes.file

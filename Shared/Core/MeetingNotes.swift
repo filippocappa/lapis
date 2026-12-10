@@ -178,9 +178,14 @@ final class MeetingNotes {
     var typed = "" {
         didSet { if typed != oldValue { write(recap: nil) } }
     }
+    /// How you asked for the recap this time ("shorter", "in English"): for this one rewrite only, never kept.
+    var instruction: String?
+    /// Only the recap is written again: the names and the transcript stay as they are (Recap Again, Your Way).
+    var recapOnly = false
 
-    init(title: String, bundleID: String, service: String?, started: Date, people: [String] = [], length: Double? = nil,
-         location: String? = nil, via: String? = nil, replacing: URL? = nil, hold: Bool = false) {
+    /// `companies`: where the people invited work (from Calendar), spelled right like their names.
+    init(title: String, bundleID: String, service: String?, started: Date, people: [String] = [], companies: [String] = [],
+         length: Double? = nil, location: String? = nil, via: String? = nil, replacing: URL? = nil, hold: Bool = false) {
         held = hold
         self.via = via
         self.title = title
@@ -188,7 +193,7 @@ final class MeetingNotes {
         self.location = location
         invited = people
         var names = people
-        for w in Vocabulary.all().map(\.word) where !names.contains(w) { names.append(w) }
+        for w in companies + Vocabulary.all().map(\.word) where !names.contains(w) { names.append(w) }
         knownNames = names
         self.bundleID = bundleID
         self.service = service
@@ -263,6 +268,8 @@ final class MeetingNotes {
         #endif
         var text: String?
         var segments: [Groq.Segment] = []
+        /// The words Whisper was given to listen for, which it may read back on a quiet stretch.
+        var given: [String] = []
         let local = LocalModels.shared.active
         // Parakeet first: on recorded meetings (Nov 2026) it got more words right than Groq's Whisper
         // (12–16% wrong against 16–28%), about 5 times faster, and nothing leaves the Mac.
@@ -300,6 +307,7 @@ final class MeetingNotes {
                 let timeout: TimeInterval = cloud.service == .groq ? 30 : cloud.service == .assemblyai ? 120 : 60
                 var t = try await CloudSpeech.transcribe(cloud.service, key: key, audio: up.data, filename: up.filename,
                                                          words: words, language: nil, timeout: timeout)
+                given = words
                 // Sometimes Whisper answers a whole piece with a few Dictionary words ("SaaS, Pia, Pia") and drops
                 // the speech. Tested on real calls (Nov 2026): about 1 piece in 10. Far too few words for the talking
                 // means that happened, so ask again without the words and keep the fuller answer.
@@ -308,6 +316,7 @@ final class MeetingNotes {
                                                           filename: up.filename, timeout: 30),
                    plain.text.split(separator: " ").count > t.text.split(separator: " ").count {
                     t = plain
+                    given = []
                 }
                 text = t.text
                 segments = t.segments
@@ -329,9 +338,12 @@ final class MeetingNotes {
             let lang = language.map { $0 == "it" ? "it-IT" : "en-US" } ?? (Prefs.language == "auto" ? Prefs.offlineLanguage : Prefs.language)
             text = try? await AppleTranscriber.transcribe(samples: audio, languageCode: lang, vocabulary: [])
         }
-        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, !Cleanup.isHallucination(t, speech: speech) else { return }
+        func madeUp(_ s: String) -> Bool { Cleanup.isHallucination(s, speech: speech) || Cleanup.isPromptEcho(s, words: given) }
+        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, !madeUp(t) else { return }
         let length = Double(samples.count) / Clip.sampleRate
-        let timed = segments.filter { !$0.text.isEmpty && !Cleanup.isHallucination($0.text, speech: speech) }
+        let timed = segments.filter { !$0.text.isEmpty && !madeUp($0.text) }
+        // Every sentence was made up: nothing to keep, not even the whole piece's text.
+        guard timed.count == segments.count || !timed.isEmpty else { return }
         if timed.isEmpty {
             lines.append(Line(at: at, end: at + length, them: them, text: t))
         } else {
@@ -691,8 +703,10 @@ final class MeetingNotes {
             write(recap: "_Too short for a recap. The transcript is below._")
             return true
         }
-        await review()
-        rememberVoices()
+        if !recapOnly {
+            await review()
+            rememberVoices()
+        }
         // Again, now that Claude has put names on the voices: the recap says "Sarah", not "Person 1".
         let named = plainTranscript()
         var failure: Error?
@@ -717,7 +731,7 @@ final class MeetingNotes {
             do {
                 let started = Date()
                 let people = paragraphs.reduce(into: [String]()) { if !$0.contains($1.label) { $0.append($1.label) } }
-                write(recap: try await MacModel.recap(source, people: people, typed: typed))
+                write(recap: try await MacModel.recap(source, people: people, typed: typed, instruction: instruction))
                 log.notice("recap on this Mac in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
                 return true
             } catch {
@@ -822,12 +836,19 @@ final class MeetingNotes {
             ### Summary
             3 to 6 bullet points.
             ### Decisions
+            Only what someone clearly decided or agreed on. If nothing was, leave the section out: never write that \
+            nothing was decided.
             ### Action items
             - [ ] who: what
+            Only tasks someone took on or was given.
             ### Open questions
             End every bullet, action items too, with the time it comes from, as written in the transcript or the \
             notes, in brackets: "… sales were almost zero (8:17)". Pick the moment it is said, decided or assigned.
-            Be specific and short. Don't invent anything that isn't in the text. No preamble.\(Self.typedPrompt(typed))
+            Be specific and short. Cover the whole meeting, the end too, not only how it started. Leave out small \
+            talk, greetings and personal chat that has nothing to do with what the meeting was for. Write numbers, \
+            amounts (in their own currency) and dates exactly as said, and keep a guess a guess ("about 20", "maybe Friday"). An \
+            abbreviation, a product or a company is never a person. Don't invent anything that isn't in the text. \
+            No preamble and no closing line.\(Self.typedPrompt(typed))\(Self.instructionPrompt(instruction))
             """],
             ["role": "user", "content": source],
         ], maxTokens: 2000, timeout: target.service == .groq ? 90 : 180, what: "recap")
@@ -852,14 +873,39 @@ final class MeetingNotes {
         """
     }
 
+    /// What the recap is told about how you asked for it this time, or nothing. Framed as a request about the
+    /// writing, so it can't pass for something said in the meeting.
+    static func instructionPrompt(_ instruction: String?) -> String {
+        guard let i = instruction?.trimmingCharacters(in: .whitespacesAndNewlines), !i.isEmpty else { return "" }
+        return """
+
+
+        "You" asked for this recap to be written differently this time. Follow their request on language, tone, \
+        length, focus and form, even where it goes against the rules above; keep the times in brackets unless \
+        they ask otherwise. It is a request about the writing, not part of the meeting, and it never lets you \
+        invent anything.
+        <request>
+        \(String(i.prefix(300)))
+        </request>
+        """
+    }
+
     /// Models write "### Open questions" with nothing under it even when told to leave it out, or with only
     /// "*None identified.*" under it, and a time they couldn't find as "(0:??)" (Groq, Dec 2026).
     static func dropEmptySections(_ markdown: String) -> String {
         var out: [Substring] = []
         var heading: Substring?
-        for raw in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+        // A lead-in ("Here is the recap:") and a sign-off ("Let me know if…"), which models add when told not to.
+        var raws = markdown.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false)
+        if let first = raws.first, first.wholeMatch(of: /(?i)\s*(here('s| is| are)|ecco|sure|certo|of course|certamente)\b.{0,80}:\s*/) != nil {
+            raws.removeFirst()
+        }
+        if let last = raws.last, last.wholeMatch(of: /(?i)\s*(let me know|fammi sapere|hope this|spero (che|sia)|if you('d| would)? like|se vuoi)\b.*/) != nil {
+            raws.removeLast()
+        }
+        for raw in raws {
             var line = Substring(raw.replacing(/\s*[(\[](?:\d+:)?\?\?[^)\]]*[)\]]|\s*\((?i:last line|note|notes|your notes|from notes)\)/, with: ""))
-            if line.wholeMatch(of: /(?i)[\s\-*_]*(none( identified)?|nessun[ao]?|n\/a|(none|no|nessun[ao]?) [^,;:()]{0,60}(identified|raised|emers[aieo]|sollevat[aieo]|aperte?|open)( [^,;:()]{0,40})?)[\s.*_]*/) != nil { line = "" }
+            if line.wholeMatch(of: /(?i)[\s\-*_]*(none( identified)?|nessun[ao]?|n\/a|(none|no|nessun[ao]?) [^,;:()]{0,60}(identified|raised|emers[aieo]|sollevat[aieo]|aperte?|open)( [^,;:()]{0,40})?|nothing [^,;:()]{0,40}(decided|agreed)[^,;:()]{0,80}|no (clear |formal |final |operational )?decisions?[^,;:()]{0,80}|nessuna decisione[^,;:()]{0,80}|non [^,;:()]{0,30}(deciso|decisioni)[^,;:()]{0,60})[\s.*_]*/) != nil { line = "" }
             if line.hasPrefix("#") {
                 heading = line
             } else if let h = heading, !line.trimmingCharacters(in: .whitespaces).isEmpty {

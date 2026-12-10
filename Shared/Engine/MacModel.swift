@@ -111,7 +111,7 @@ enum MacModel {
 
     /// The recap as Markdown, in the same sections Groq writes. Long calls are summarised in parts first.
     /// `people` are the labels that appear in the transcript, so tasks go to someone who was there.
-    static func recap(_ transcript: String, people: [String], typed: String = "") async throws -> String {
+    static func recap(_ transcript: String, people: [String], typed: String = "", instruction: String? = nil) async throws -> String {
         var source = transcript
         var rounds = 0
         while source.count > partSize, rounds < 3 {
@@ -126,7 +126,7 @@ enum MacModel {
         You write the recap of a meeting from its transcript, or from notes on its parts.\(you) \
         Each line starts with who said it; "I" in a line means that person. \
         Write in the language of the meeting. Be specific and short. Only use what is in the text; never invent names, dates or tasks.
-        The people in this meeting are: \(people.joined(separator: ", ")). For who will do a task, use exactly one of these.\(MeetingNotes.typedPrompt(typed))
+        The people in this meeting are: \(people.joined(separator: ", ")). For who will do a task, use exactly one of these.\(MeetingNotes.typedPrompt(typed))\(MeetingNotes.instructionPrompt(instruction))
         """)
         let r = try await session.respond(to: source, generating: Recap.self, options: GenerationOptions(samplingMode: .greedy)).content
         var md: [String] = []

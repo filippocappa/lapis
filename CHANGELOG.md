@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 10 December 2026 (night), better recaps
+
+- **Recap Again, Your Way.** Under Improve on a meeting (on the iPhone, in the ⋯ menu): a new recap written as you ask, with the same names and transcript. Pick Shorter, Longer, English or Italiano, or type your own words ("only Marco's tasks"). The request is for that one rewrite and is never kept. Like Improve, the note as it was goes to the Trash first. Debug: `-testRecap <note.md> -testInstruction "shorter"`.
+- **Tighter recaps.** The recap now leaves out small talk, covers the end of the meeting as well as the start, copies numbers, amounts and dates as said (in their own currency), keeps a guess a guess, and never turns an abbreviation or a company into a person. "Decisions" only holds what someone clearly decided, and a line like "Nessuna decisione è stata presa" or "Here is the recap:" is taken out when a model writes it anyway.
+- **Company names spelled right.** The companies of the people invited, from their email addresses (anna@roen.com is Roen, not from Gmail, iCloud and the like), go to the speech model and the names check with the people's names.
+- **Fewer made-up lines.** Groq's Whisper says for each sentence how sure it is that nobody spoke. A sentence it thinks is silence and isn't sure of either is dropped, the rule Whisper itself uses. On a meeting, a line made only of the names it was told to listen for ("Roen, SaaS, Pia.") is dropped too: that's Whisper reading its hints back on a quiet stretch. One name alone stays. Debug: `-testFilters YES`.
+- **A word to the room on the iPhone.** For the first 15 seconds of a recording, the iPhone says "Let the others in the room know", as the Mac's pill already did.
+
 ## 10 December 2026 (evening), Ask cites the moment, phone calls ask first
 
 - **Ask cites the moment, not just the meeting.** Each point in an answer has a small raised number. Under it, **Sources** lists each number with the meeting, the date, the minute, who spoke and what they said there: the sentence of that line that backs the point, or the part of a long line that does. Click a number or a source and the meeting opens with that line in view, on the Mac and the iPhone. Each time the model gives is checked against the transcript: one that isn't in it (99:00 in a 64-minute meeting, or before the first line) never shows as a source. The idea comes from Yogurt. Debug: `-testCite "<answer>" -citeIn <note.md>` shows how an answer's links become sources without asking anything.

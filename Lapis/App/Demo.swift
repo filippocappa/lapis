@@ -515,8 +515,26 @@ enum Demo {
             }
             return
         }
-        // -testRecap <note.md> [-testTyped "line|line"] -meetingsFolder <tmp>: the recap of that note written again,
-        // with those typed notes (or the note's own), printed down to the transcript; the copy is deleted.
+        // -testFilters YES: companies from addresses, and the made-up line checks, on fixed examples.
+        if d.bool(forKey: "testFilters") {
+            for e in ["anna@roen.com", "luca@mail.acme-studio.co.uk", "x@gmail.com", "y@icloud.com", "z@bocconi.it",
+                      "p@studenti.unibocconi.it", "q@outlook.it", "r@calendar-resource.example.com", "s@123.com", "t@studio-legale-rossi.it"] {
+                print("company", e, "→", MeetingCalendar.company(of: e) ?? "nil")
+            }
+            let words = ["Roen", "SaaS", "Pia", "Filippo Cappa", "Lanieri"]
+            for t in ["Roen, SaaS, Pia.", "SaaS.", "Filippo Cappa", "Roen is a SaaS for runners.", "Pìa, Roen!", "Ok, Pia."] {
+                print("echo", "\"\(t)\"", "→", Cleanup.isPromptEcho(t, words: words))
+            }
+            for (n, l) in [(0.9, -1.2), (0.9, -0.5), (0.3, -1.5), (0.61, -1.0)] {
+                print("silence", n, l, "→", Cleanup.isSilence(noSpeech: n, logprob: l))
+            }
+            let md = "Here is the recap of the meeting:\n### Summary\n- A (1:00)\n### Decisions\n- Nothing was decided.\n- Nessuna decisione operativa è stata formalmente presa durante la sessione.\n### Action items\n- [ ] Marco: send the deck (2:00)\nLet me know if you need anything else."
+            print("tidy:\n" + MeetingNotes.dropEmptySections(md))
+            exit(0)
+        }
+        // -testRecap <note.md> [-testTyped "line|line"] [-testInstruction "shorter"] -meetingsFolder <tmp>: the recap of
+        // that note written again, with those typed notes (or the note's own), printed down to the transcript; the copy
+        // is deleted. With an instruction, only the recap, as Recap Again, Your Way does.
         if let path = d.string(forKey: "testRecap") {
             Task {
                 guard let m = MeetingFile(url: URL(fileURLWithPath: path)) else { print("no note"); exit(1) }
@@ -524,6 +542,7 @@ enum Demo {
                                          started: m.started, location: m.location)
                 notes.load(MeetingImport.transcript(of: m.text))
                 notes.typed = d.string(forKey: "testTyped").map { $0.replacingOccurrences(of: "|", with: "\n") } ?? m.typed
+                if let i = d.string(forKey: "testInstruction") { notes.instruction = i; notes.recapOnly = true }
                 let ok = await notes.finish()
                 let text = (try? String(contentsOf: notes.file, encoding: .utf8)) ?? ""
                 print("ok:", ok)

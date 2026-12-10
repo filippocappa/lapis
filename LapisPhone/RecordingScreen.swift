@@ -91,9 +91,19 @@ struct RecordingScreen: View {
 
             if let started = meeting.started {
                 TimelineView(.periodic(from: .now, by: 1)) { t in
-                    Text(clock(t.date.timeIntervalSince(started)))
-                        .font(.system(size: 54, weight: .thin, design: .rounded))
-                        .monospacedDigit()
+                    let elapsed = t.date.timeIntervalSince(started)
+                    VStack(spacing: 2) {
+                        Text(clock(elapsed))
+                            .font(.system(size: 54, weight: .thin, design: .rounded))
+                            .monospacedDigit()
+                        // Like the Mac's pill: a word to the others, while the recording is new.
+                        Text("Let the others in the room know")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .opacity(elapsed < 15 ? 1 : 0)
+                            .animation(.easeOut(duration: 0.6), value: elapsed < 15)
+                            .accessibilityHidden(elapsed >= 15)
+                    }
                 }
                 .padding(.top, 10)
             }
