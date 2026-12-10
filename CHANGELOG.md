@@ -2,6 +2,11 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 10 December 2026 (evening), Ask cites the moment, phone calls ask first
+
+- **Ask cites the moment, not just the meeting.** Each point in an answer has a small raised number. Under it, **Sources** lists each number with the meeting, the date, the minute, who spoke and what they said there: the sentence of that line that backs the point, or the part of a long line that does. Click a number or a source and the meeting opens with that line in view, on the Mac and the iPhone. Each time the model gives is checked against the transcript: one that isn't in it (99:00 in a 64-minute meeting, or before the first line) never shows as a source. The idea comes from Yogurt. Debug: `-testCite "<answer>" -citeIn <note.md>` shows how an answer's links become sources without asking anything.
+- **Phone and FaceTime calls ask first.** With *Take notes by itself* on, an iPhone call or a FaceTime call on the Mac started the notes too. They're personal, so now they always show Take Notes on the pill and wait for you. Zoom, Meet, Teams and the rest still start by themselves.
+
 ## 10 December 2026 (afternoon), Zoom calls end on time, a gentler formal tone
 
 - **Zoom calls end when the meeting does.** Zoom can keep the mic after you leave, so the notes kept going. Now a Zoom call is over once its meeting window has been gone for 8 s and nobody is talking, on the call or at the mic. Sharing your screen, a meeting window on another desktop or in full screen still count as the meeting. After that, Zoom holding the mic isn't a new call until a meeting window shows again. A browser call with a video still playing in another tab no longer counts as still on the call. The idea comes from Yogurt, an open-source app.

@@ -14,14 +14,17 @@ struct MeetingsTab: View {
     @State private var background: UIBackgroundTaskIdentifier?
     /// Where the Ask button is, for the bar to grow out of.
     @State private var askFrame: CGRect?
+    /// A meeting opened from a source in an Ask answer, and the moment to show.
+    @State private var openAt: (url: URL, time: String)?
     private let cloud = CloudFiles.shared
     private let meeting = PhoneMeeting.shared
     private let importer = MeetingImport.shared
 
     private var askOverlay: some View {
-        MeetingAskView(close: { asking = false }, from: askFrame) { m in
+        MeetingAskView(close: { asking = false }, from: askFrame) { m, time in
             asking = false
             search = ""
+            openAt = time.map { (m.url, $0) }
             path = [m.url]
         }
     }
@@ -84,9 +87,10 @@ struct MeetingsTab: View {
                 }
             }
             .navigationTitle("Meetings")
+            .onChange(of: path) { _, new in if new.isEmpty { openAt = nil } }
             .navigationDestination(for: URL.self) { url in
                 if let m = meetings.first(where: { $0.url == url }) {
-                    MeetingScreen(meeting: m, changed: reload, trash: { confirmDelete = m })
+                    MeetingScreen(meeting: m, startAt: openAt?.url == url ? openAt?.time : nil, changed: reload, trash: { confirmDelete = m })
                 }
             }
             .toolbarTitleDisplayMode(.inlineLarge)
@@ -249,6 +253,13 @@ private struct MeetingScreen: View {
     let trash: () -> Void
     @State private var find = ""
     @State private var seek: String?
+
+    init(meeting: MeetingFile, startAt: String? = nil, changed: @escaping () -> Void, trash: @escaping () -> Void) {
+        self.meeting = meeting
+        self.changed = changed
+        self.trash = trash
+        _seek = State(initialValue: startAt)
+    }
     @State private var asking = false
     @State private var askFrame: CGRect?
 
@@ -266,7 +277,7 @@ private struct MeetingScreen: View {
                     MeetingAskView(meeting: meeting, seek: { time in
                         asking = false
                         seek = time
-                    }, close: { asking = false }, from: askFrame) { _ in asking = false }
+                    }, close: { asking = false }, from: askFrame) { _, _ in asking = false }
                 }
             }
             .onDisappear { NotePlayer.shared.stop() }

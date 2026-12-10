@@ -9,24 +9,46 @@ import os
 /// those transcripts in full to answer.
 enum MeetingAsk {
     struct Answer {
-        /// Markdown. Links look like `meeting:3`, an index into `meetings`.
+        /// Markdown as the model wrote it. A moment is cited as `[12:34](meeting:3@12:34)`, a whole meeting as
+        /// `[Launch plan, 3 Nov](meeting:3)`: numbers index into `meetings`.
         let text: String
         let meetings: [MeetingFile]
         /// The meetings it read in full, in the order Claude picked them.
         let read: [MeetingFile]
+        /// `text` with each moment as a numbered mark, `[2](cite:2)`, after its fact.
+        let shown: String
+        /// The moments the marks stand for, by number.
+        let sources: [Source]
+        /// Meetings the answer names as a whole, not at a moment.
+        let named: [MeetingFile]
 
-        /// The meetings the answer links to, in the order they first come up.
+        init(text: String, meetings: [MeetingFile], read: [MeetingFile]) {
+            self.text = text
+            self.meetings = meetings
+            self.read = read
+            (shown, sources, named) = MeetingAsk.cite(text, meetings: meetings)
+        }
+
+        /// The meetings the answer comes from, in the order they first come up.
         var cited: [MeetingFile] {
-            let re = try? NSRegularExpression(pattern: "\\(meeting:(\\d+)\\)")
-            let ns = text as NSString
             var out: [MeetingFile] = []
-            for m in re?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
-                if let i = Int(ns.substring(with: m.range(at: 1))), meetings.indices.contains(i), !out.contains(meetings[i]) {
-                    out.append(meetings[i])
-                }
-            }
+            for m in sources.map(\.meeting) + named where !out.contains(m) { out.append(m) }
             return out
         }
+
+        func source(_ number: Int) -> Source? { sources.first { $0.number == number } }
+    }
+
+    /// A moment an answer comes from: the transcript line that was cited, with the sentence of it that backs the fact.
+    struct Source: Identifiable {
+        let number: Int
+        let meeting: MeetingFile
+        /// When the line starts, as the notes write it ("12:34"); nil when the moment couldn't be found and the
+        /// mark points at the whole meeting.
+        let time: String?
+        let speaker: String?
+        let quote: String?
+        var id: Int { number }
     }
 
     struct Failure: LocalizedError {
@@ -83,14 +105,17 @@ enum MeetingAsk {
         My question: \(question)
         """
         let one = meetings.count == 1
-        let cite = one
-            ? "When something comes from the transcript, put the time it was said in brackets right after, like (12:34)."
-            : "When something comes from a meeting, link to it right after, like [Launch plan, 3 Nov](meeting:12), using the meeting's number."
+        let example = one ? "0" : "12"
         let system = """
         You answer questions about the user's \(one ? "meeting" : "meetings"), from what's given. Be short and direct, like a \
         colleague who was there: the answer first, then only the details that matter. Use plain words, no \
         headings. Bullet points only for a list of several things.
-        \(cite) Say who said or decided it when the transcript shows it.
+        Back each fact with the moment it was said: right after it, a link whose text is the time and whose \
+        address is the meeting's number, @, and that time, like [12:34](meeting:\(example)@12:34). Use the time written \
+        at the start of the transcript line it comes from, never one you work out. Two moments are two links side \
+        by side. \(one ? "" : "When a fact comes only from a recap, with no transcript line to point at, link the meeting by name instead, like [Launch plan, 3 Nov](meeting:12). ")\
+        Don't list the sources at the end: the links are enough. Never write a meeting's number in the text (it's only \
+        for the links): call a meeting by its title or date. Say who said or decided it when the transcript shows it.
         If the \(one ? "meeting doesn't" : "meetings don't") answer the question, say so in one sentence; never guess. \
         Answer in the language of the question.
         """
@@ -162,6 +187,153 @@ enum MeetingAsk {
             out.append(entry)
         }
         return out.joined(separator: "\n\n")
+    }
+
+    // MARK: Citations
+
+    /// The model's links turned into numbered marks, each checked against the transcript: a time that isn't in
+    /// it points at the whole meeting, so a made-up moment never shows as a quote.
+    static func cite(_ text: String, meetings: [MeetingFile]) -> (shown: String, sources: [Source], named: [MeetingFile]) {
+        guard let re = try? NSRegularExpression(pattern: "\\[([^\\]]*)\\]\\(meeting:(\\d+)(?:@(\\d{1,2}:\\d{2}(?::\\d{2})?))?\\)")
+        else { return (text, [], []) }
+        let ns = text as NSString
+        var out = ""
+        var at = 0
+        var sources: [Source] = []
+        var named: [MeetingFile] = []
+        var numbers: [String: Int] = [:]
+        var parsed: [Int: [Line]] = [:]
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let before = ns.substring(with: NSRange(location: at, length: m.range.location - at))
+            at = m.range.location + m.range.length
+            let label = ns.substring(with: m.range(at: 1))
+            guard let i = Int(ns.substring(with: m.range(at: 2))), meetings.indices.contains(i) else {
+                // A meeting that isn't there: its name stays as words, a bare time goes.
+                out += seconds(label) == nil ? before + label : trimmed(before)
+                continue
+            }
+            let meeting = meetings[i]
+            guard m.range(at: 3).location != NSNotFound else {
+                // A meeting by name: stays a link in the sentence.
+                out += before + "[\(label)](meeting:\(i))"
+                if !named.contains(meeting) { named.append(meeting) }
+                continue
+            }
+            let lines = parsed[i] ?? Self.lines(meeting)
+            parsed[i] = lines
+            let line = Self.seconds(ns.substring(with: m.range(at: 3))).flatMap { Self.line(at: $0, in: lines) }
+            // About one meeting, a moment that isn't in it has nowhere to point.
+            if line == nil, meetings.count == 1 {
+                out += trimmed(before)
+                continue
+            }
+            let key = line.map { "\(i)@\($0.seconds)" } ?? "\(i)"
+            let n: Int
+            if let known = numbers[key] {
+                n = known
+            } else {
+                n = sources.count + 1
+                numbers[key] = n
+                let said = (out + before).components(separatedBy: CharacterSet(charactersIn: ".!?\n")).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+                sources.append(Source(number: n, meeting: meeting, time: line?.time, speaker: line?.speaker,
+                                      quote: line.map { Self.quote($0.text, backing: said) }))
+            }
+            // Close to the fact, a thin space before the mark.
+            out += trimmed(before) + "\u{2009}[\(n)](cite:\(n))"
+        }
+        out += ns.substring(from: at)
+        return (unwrapped(out), sources, named)
+    }
+
+    /// "fact (¹, ⁵)" → "fact ¹ ⁵": the marks out of the brackets and commas the model put round its links.
+    private static func unwrapped(_ text: String) -> String {
+        let mark = "\u{2009}?\\[\\d+\\]\\(cite:\\d+\\)"
+        guard let group = try? NSRegularExpression(pattern: "\\s*\\(\\s*(\(mark)(?:\\s*[,;]?\\s*\(mark))*)\\s*\\)"),
+              let one = try? NSRegularExpression(pattern: "\\[\\d+\\]\\(cite:\\d+\\)") else { return text }
+        let ns = text as NSString
+        var out = ""
+        var at = 0
+        for m in group.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: at, length: m.range.location - at))
+            let inside = ns.substring(with: m.range(at: 1)) as NSString
+            out += one.matches(in: inside as String, range: NSRange(location: 0, length: inside.length))
+                .map { "\u{2009}" + inside.substring(with: $0.range) }.joined()
+            at = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: at)
+    }
+
+    private static func trimmed(_ s: String) -> String {
+        var s = s
+        while s.last == " " { s.removeLast() }
+        return s
+    }
+
+    struct Line {
+        let seconds: Int
+        let time: String
+        let speaker: String
+        let text: String
+    }
+
+    /// The transcript's lines: `**12:34 Marco:** text`.
+    static func lines(_ m: MeetingFile) -> [Line] {
+        transcript(m).compactMap { raw in
+            guard let r = raw.range(of: "^\\*\\*(\\d{1,2}:\\d{2}(?::\\d{2})?) (.+?):\\*\\*", options: .regularExpression) else { return nil }
+            let head = raw[r].dropFirst(2).dropLast(3)
+            guard let space = head.firstIndex(of: " ") else { return nil }
+            let time = String(head[..<space])
+            guard let s = seconds(time) else { return nil }
+            return Line(seconds: s, time: time, speaker: String(head[head.index(after: space)...]),
+                        text: raw[r.upperBound...].trimmingCharacters(in: .whitespaces))
+        }
+    }
+
+    static func seconds(_ time: String) -> Int? {
+        let p = time.split(separator: ":").compactMap { Int($0) }
+        guard p.count == time.split(separator: ":").count, (2...3).contains(p.count) else { return nil }
+        return p.reduce(0) { $0 * 60 + $1 }
+    }
+
+    /// The line a time falls in: the last one that starts by then. Nil before the first line, or long after the
+    /// last one starts (a time the model made up).
+    static func line(at t: Int, in lines: [Line]) -> Line? {
+        guard let i = lines.lastIndex(where: { $0.seconds <= t }) else { return nil }
+        if i == lines.count - 1, t - lines[i].seconds > 600 { return nil }
+        return lines[i]
+    }
+
+    /// The sentence of a line that shares the most words with what the answer says there; the line's start when
+    /// none does. A line can run a minute or more, and the fact is often in the middle of it.
+    static func quote(_ line: String, backing said: String) -> String {
+        let sentences = line.components(separatedBy: CharacterSet(charactersIn: ".!?…"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.count > 2 }
+        let words = Set(keywords(said))
+        func score(_ s: String) -> Int { Set(keywords(s)).intersection(words).count }
+        var best = sentences.first ?? line
+        if let top = sentences.max(by: { score($0) < score($1) }), score(top) > 0 { best = top }
+        // Its own full stop back on, unless it's cut.
+        if let r = line.range(of: best), r.upperBound < line.endIndex, ".!?…".contains(line[r.upperBound]) {
+            best += String(line[r.upperBound])
+        }
+        return best.count > 220 ? window(best, words: words) : best
+    }
+
+    /// About 30 words of a long sentence: the stretch that shares the most words with the answer, "…" where it's cut.
+    /// Speech without full stops can run on for a minute.
+    private static func window(_ text: String, words: Set<String>) -> String {
+        let all = text.split(separator: " ").map(String.init)
+        let size = 30
+        guard all.count > size else { return String(text.prefix(219)) + "…" }
+        let hits = all.map { w in Set(keywords(w)).isDisjoint(with: words) ? 0 : 1 }
+        var best = 0, bestScore = -1, score = hits[0..<size].reduce(0, +)
+        for start in 0...(all.count - size) {
+            if start > 0 { score += hits[start + size - 1] - hits[start - 1] }
+            if score > bestScore { best = start; bestScore = score }
+        }
+        let piece = all[best..<(best + size)].joined(separator: " ")
+        return (best > 0 ? "…" : "") + piece + (best + size < all.count ? "…" : "")
     }
 
     // MARK: Reading the notes

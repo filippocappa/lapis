@@ -257,10 +257,11 @@ struct MeetingsView: View {
             MeetingAskView(meeting: opened, seek: { time in
                 asking = false
                 seek = time
-            }) { m in
+            }) { m, time in
                 search = ""
                 open = m.url
                 asking = false
+                if let time { seek = time }
             }
         }
         .dropDestination(for: URL.self) { urls, _ in

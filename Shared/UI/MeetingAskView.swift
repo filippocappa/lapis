@@ -10,7 +10,8 @@ struct MeetingAskView: View {
     var close: (() -> Void)? = nil
     /// Where the Ask button that opened it is on screen (iPhone): the bar grows out of it and goes back into it.
     var from: CGRect? = nil
-    let open: (MeetingFile) -> Void
+    /// A meeting to open, at a moment of it when one was cited.
+    let open: (MeetingFile, String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
     @State private var asked = ""
@@ -95,21 +96,7 @@ struct MeetingAskView: View {
                             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                         } else if let answer {
                             answerText(answer)
-                            if !answer.cited.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("From").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                    ForEach(answer.cited) { m in
-                                        Button { open(m) } label: {
-                                            HStack(spacing: 6) {
-                                                Text(m.title)
-                                                Text(m.started.formatted(date: .abbreviated, time: .omitted)).foregroundStyle(.secondary)
-                                            }
-                                        }
-                                        .buttonStyle(.link)
-                                    }
-                                }
-                                .padding(.top, 6)
-                            }
+                            if !answer.cited.isEmpty { sourceList(answer).padding(.top, 4) }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,7 +250,7 @@ struct MeetingAskView: View {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                 } else if let answer {
                     answerText(answer)
-                    if !answer.cited.isEmpty { sources(answer.cited) }
+                    if !answer.cited.isEmpty { sourceList(answer) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -274,20 +261,6 @@ struct MeetingAskView: View {
         .scrollBounceBehavior(.basedOnSize)
         .glassEffect(.regular, in: .rect(cornerRadius: 28))
         .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
-    /// The meetings the answer came from, as chips that open them.
-    private func sources(_ cited: [MeetingFile]) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(cited) { m in
-                    Button { open(m) } label: { SourceChip(meeting: m) }
-                        .buttonStyle(.plain)
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-        .padding(.top, 2)
     }
 
     /// Typed at the bottom, like Siri, the edge lit softly in Ask's colours.
@@ -348,17 +321,45 @@ struct MeetingAskView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// A time in the answer shows that moment; a meeting's name opens it.
+    /// A mark in the answer shows its moment; a meeting's name opens it.
     private var links: OpenURLAction {
         OpenURLAction { url in
-            if url.scheme == "seek" {
-                seek(String(url.absoluteString.dropFirst("seek:".count)))
-                return .handled
+            let target = String(url.absoluteString.drop { $0 != ":" }.dropFirst())
+            switch url.scheme {
+            case "seek":
+                seek(target)
+            case "cite":
+                guard let n = Int(target), let source = answer?.source(n) else { return .discarded }
+                go(source)
+            case "meeting":
+                guard let answer, let i = Int(target), answer.meetings.indices.contains(i) else { return .discarded }
+                open(answer.meetings[i], nil)
+            default:
+                return .systemAction
             }
-            guard url.scheme == "meeting", let answer, let i = Int(url.absoluteString.dropFirst("meeting:".count)),
-                  answer.meetings.indices.contains(i) else { return .systemAction }
-            open(answer.meetings[i])
             return .handled
+        }
+    }
+
+    private func go(_ source: MeetingAsk.Source) {
+        if meeting != nil, let time = source.time { seek(time) } else { open(source.meeting, source.time) }
+    }
+
+    /// Where the answer comes from: each numbered moment with the words said there, then the meetings it names
+    /// as a whole. Each one opens the meeting at that moment.
+    private func sourceList(_ answer: MeetingAsk.Answer) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Sources").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
+            ForEach(answer.sources) { source in
+                Button { go(source) } label: { SourceRow(source: source, inOne: meeting != nil) }
+                    .buttonStyle(.plain)
+            }
+            ForEach(answer.named.filter { m in !answer.sources.contains { $0.meeting == m } }) { m in
+                Button { open(m, nil) } label: {
+                    SourceRow(source: MeetingAsk.Source(number: 0, meeting: m, time: nil, speaker: nil, quote: nil), inOne: false)
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -398,15 +399,21 @@ struct MeetingAskView: View {
         }
     }
 
-    /// Markdown links and bold, with list dashes shown as bullets.
+    /// Markdown links and bold, with list dashes shown as bullets, and each cited moment a small raised number.
     private func styled(_ answer: MeetingAsk.Answer) -> AttributedString {
-        let text = answer.text.components(separatedBy: "\n").map { line -> String in
+        let text = answer.shown.components(separatedBy: "\n").map { line -> String in
             let t = line.trimmingCharacters(in: .whitespaces)
             return t.hasPrefix("- ") || t.hasPrefix("* ") ? "•  " + t.dropFirst(2) : line
         }.joined(separator: "\n")
+        // An answer that still writes "(12:34)" about the open meeting: those times link too.
         let linked = meeting == nil ? text : Self.linkTimes(text)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: linked, options: options)) ?? AttributedString(linked)
+        var out = (try? AttributedString(markdown: linked, options: options)) ?? AttributedString(linked)
+        for run in out.runs where run.link?.scheme == "cite" {
+            out[run.range].font = .caption.weight(.semibold)
+            out[run.range].baselineOffset = 5
+        }
+        return out
     }
 
     /// "(12:34)" and "(8:17, 58:24)" → each time a link to that moment of the meeting.
@@ -428,22 +435,51 @@ struct MeetingAskView: View {
     }
 }
 
-#if os(iOS)
-private struct SourceChip: View {
-    let meeting: MeetingFile
+/// One source under an answer: its number, the meeting and the moment, and the words said there.
+private struct SourceRow: View {
+    let source: MeetingAsk.Source
+    /// Asked about one meeting: no need to name it.
+    let inOne: Bool
+    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "doc.text")
-            Text(meeting.title).lineLimit(1)
-            Text(meeting.started.formatted(.dateTime.day().month(.abbreviated))).foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Group {
+                if source.number > 0 {
+                    Text("\(source.number)").font(.caption.weight(.bold).monospacedDigit())
+                } else {
+                    Image(systemName: "doc.text").font(.caption)
+                }
+            }
+            .foregroundStyle(Color.accentColor)
+            .frame(minWidth: 16)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(heading).font(.callout.weight(.medium)).lineLimit(1)
+                if let quote = source.quote {
+                    Text("“\(quote)”").font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                }
+            }
+            Spacer(minLength: 0)
         }
-        .font(.footnote.weight(.medium))
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.fill.tertiary, in: .capsule)
+        .padding(.vertical, 6).padding(.horizontal, 8)
+        .background(.fill.tertiary.opacity(hovering ? 1 : 0), in: .rect(cornerRadius: 8))
+        .contentShape(.rect)
+        .onHover { hovering = $0 }
+    }
+
+    private var heading: String {
+        var parts: [String] = []
+        if !inOne {
+            parts.append(source.meeting.title)
+            parts.append(source.meeting.started.formatted(.dateTime.day().month(.abbreviated)))
+        }
+        if let t = source.time { parts.append(t) }
+        if let s = source.speaker { parts.append(s) }
+        return parts.joined(separator: " · ")
     }
 }
 
+#if os(iOS)
 /// The glow round the screen's edge while Ask is open, as Siri does. Still while you type; it turns slowly
 /// only while the answer is being written, and stops with it.
 struct AskGlow: View {

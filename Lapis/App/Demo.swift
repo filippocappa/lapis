@@ -743,6 +743,14 @@ enum Demo {
             } else { print("no earlier meeting") }
             exit(0)
         }
+        // -testCite "answer text" -citeIn <note.md>: how an answer's links become numbered sources, without asking.
+        if let text = d.string(forKey: "testCite"), let path = d.string(forKey: "citeIn"),
+           let m = MeetingFile(url: URL(fileURLWithPath: path)) {
+            let a = MeetingAsk.Answer(text: text, meetings: [m], read: [m])
+            print(a.shown)
+            for src in a.sources { print("[\(src.number)] \(src.time ?? "(whole meeting)") \(src.speaker ?? ""): \(src.quote ?? "")") }
+            exit(0)
+        }
         // -testAsk "question" [-askFrom <folder>]: asks across the meetings (or the .md files in the folder).
         if let q = d.string(forKey: "testAsk") {
             Task {
@@ -756,6 +764,11 @@ enum Demo {
                     let a = try await MeetingAsk.answer(q, in: meetings)
                     print("read:", a.read.map(\.title), "cited:", a.cited.map(\.title), String(format: "%.1f s", Date().timeIntervalSince(t)))
                     print(a.text)
+                    print("\n--- shown\n" + a.shown)
+                    for src in a.sources {
+                        print("[\(src.number)] \(src.meeting.title) \(src.time ?? "(whole meeting)") \(src.speaker ?? ""): \(src.quote ?? "")")
+                    }
+                    if !a.named.isEmpty { print("named:", a.named.map(\.title)) }
                 } catch { print("failed:", error.localizedDescription) }
                 exit(0)
             }
