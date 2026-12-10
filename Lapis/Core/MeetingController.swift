@@ -110,13 +110,16 @@ final class MeetingController {
             log.notice("call started: \(call.title, privacy: .public)")
             // The bot is on a call for you: one call at a time.
             guard !isRecording, bot == nil, offered != call else { return }
-            if Prefs.meetingAutoStart {
+            // A phone or FaceTime call is personal: never taken by itself, always asked (an iPhone call on the
+            // Mac can show up as either, both go through avconferenced).
+            let personal = call.app == MeetingWatcher.phone || call.app.bundleID == "com.apple.FaceTime"
+            if Prefs.meetingAutoStart, !personal {
                 offered = call
                 start(call)
                 if Prefs.sounds { NSSound(named: "Tink")?.play() }
                 return
             }
-            guard Prefs.meetingOffer else { return }
+            guard Prefs.meetingOffer || Prefs.meetingAutoStart else { return }
             offered = call
             log.notice("offering notes, pill was: \(String(describing: DictationController.shared.phase), privacy: .public)")
             DictationController.shared.showMeeting(.offer(app: call.app.name, title: call.title, bundleID: call.app.bundleID, service: call.service))

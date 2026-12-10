@@ -934,7 +934,7 @@ private struct MeetingSettings: View {
 
             SettingsGroup(title: "When a call starts") {
                 SettingsRow(symbol: "play.circle", title: "Take notes by itself",
-                            detail: "Starts as soon as \(AppInfo.name) notices a call. Stop it from the pill or the menu bar.") {
+                            detail: "Starts as soon as \(AppInfo.name) notices a call. Stop it from the pill or the menu bar. Phone and FaceTime calls are still asked.") {
                     Switch(isOn: $autoStart)
                 }
                 if !autoStart {
