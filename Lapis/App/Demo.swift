@@ -1424,7 +1424,9 @@ enum Demo {
             // Behind the desktop picture: drawn and capturable, but never seen and never clicked.
             window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
             window.ignoresMouseEvents = true
-            if let screen = NSScreen.main?.visibleFrame { window.setFrameOrigin(NSPoint(x: screen.minX + 40, y: screen.minY + 40)) }
+            // On the sharpest screen, so the pictures are Retina even with a plain monitor plugged in.
+            let sharpest = NSScreen.screens.max { $0.backingScaleFactor < $1.backingScaleFactor } ?? NSScreen.main
+            if let screen = sharpest?.visibleFrame { window.setFrameOrigin(NSPoint(x: screen.minX + 40, y: screen.minY + 40)) }
             window.orderFront(nil)
             // -shotWait 20: longer, for something that takes a while to show (an answer from Claude).
             try? await Task.sleep(for: .seconds(max(2.5, UserDefaults.standard.double(forKey: "shotWait"))))
