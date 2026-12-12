@@ -1,5 +1,6 @@
 import Accelerate
 import AVFoundation
+import CoreML
 import FluidAudio
 import Foundation
 import os
@@ -8,6 +9,18 @@ import os
 /// FluidAudio's speaker models (downloaded the first time, about 30 MB).
 actor Voices {
     static let shared = Voices()
+
+    /// Where the speaker models run. iOS stops an app in the background (the iPhone locked during or after a meeting)
+    /// from sending work to the GPU, which FluidAudio's `.all` would use: there they keep to the Neural Engine and the
+    /// CPU. A Mac has no such rule.
+    #if os(iOS)
+    nonisolated static let units: MLComputeUnits? = .cpuAndNeuralEngine
+    #else
+    nonisolated static let units: MLComputeUnits? = nil
+    #endif
+    nonisolated static var modelConfiguration: MLModelConfiguration? {
+        units.map { MLModelConfigurationUtils.defaultConfiguration(computeUnits: $0) }
+    }
 
     struct Turn: Sendable {
         let start: Double
@@ -40,7 +53,7 @@ actor Voices {
         if let v = number("threshold") { config.clustering.threshold = v }
         #endif
         let manager = OfflineDiarizerManager(config: config)
-        try await manager.prepareModels(directory: Self.folder)
+        try await manager.prepareModels(directory: Self.folder, configuration: Self.modelConfiguration)
         let result = try await manager.process(file)
         let turns = result.segments.map { Turn(start: Double($0.startTimeSeconds), end: Double($0.endTimeSeconds), speaker: $0.speakerId) }
         log.notice("voices: \(Set(turns.map(\.speaker)).count) (at least \(atLeast ?? 0), exactly \(exactly ?? 0)) in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
@@ -85,7 +98,7 @@ actor Voices {
         }
         do {
             let manager = OfflineDiarizerManager(config: .default)
-            try await manager.prepareModels(directory: Self.folder)
+            try await manager.prepareModels(directory: Self.folder, configuration: Self.modelConfiguration)
             let found = try await manager.embedSpans(audioSource: ArrayAudioSampleSource(samples: samples), spans: local)
             return found.count == spans.count ? found : nil
         } catch {

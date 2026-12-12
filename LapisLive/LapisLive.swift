@@ -59,8 +59,8 @@ private struct Clock: View {
     let context: ActivityViewContext<RecordingAttributes>
 
     var body: some View {
-        if context.state.writing != nil || context.isStale {
-            Image(systemName: context.isStale ? "stop.circle" : "ellipsis")
+        if context.state.writing != nil {
+            Image(systemName: "ellipsis")
         } else {
             Text(timerInterval: context.attributes.started...Date.distantFuture, countsDown: false)
                 .monospacedDigit()
@@ -96,20 +96,18 @@ private struct Bottom: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        } else if context.isStale {
-            // The app stopped saying it's listening: it was ended.
-            Label("Stopped", systemImage: "stop.circle")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
+            // Stale: the app hasn't said it's listening for ten minutes. Most likely it was closed, but a phone that
+            // holds back updates can do it too (12 Dec 2026, "Stopped" on a meeting that went on fine), so it
+            // asks to look rather than saying it stopped. Stop stays: it does nothing if the app isn't recording.
+            let unsure = context.isStale
             HStack {
                 HStack(spacing: 6) {
-                    Circle().fill(context.state.paused ? .orange : .red).frame(width: 7, height: 7)
-                    Text(context.state.paused ? "Paused for the call" : "Listening to the room")
+                    Circle().fill(context.state.paused || unsure ? .orange : .red).frame(width: 7, height: 7)
+                    Text(unsure ? "Open Lapis to check" : context.state.paused ? "Paused for the call" : "Listening to the room")
                 }
                 .font(.subheadline)
-                .foregroundStyle(context.state.paused ? .orange : .secondary)
+                .foregroundStyle(context.state.paused || unsure ? .orange : .secondary)
                 Spacer()
                 Button(intent: StopRecordingIntent()) {
                     Label("Stop", systemImage: "stop.fill")

@@ -77,6 +77,12 @@ struct MeetingsView: View {
     @State private var seek: String?
     @State private var upcoming: [MeetingCalendar.Upcoming] = []
     @State private var sendingBot = false
+    /// Picking meetings to join into one: ⌘-click a card, or Select to Join in its menu.
+    @State private var picking = false
+    @State private var picked: Set<URL> = []
+    @State private var confirmJoin = false
+    /// Bringing the picked meetings' recordings down from iCloud, before they're joined.
+    @State private var preparingJoin: Task<Void, Never>?
     @AppStorage(Prefs.Key.meetingCalendar) private var calendarOn = false
     private var controller: MeetingController { .shared }
     private var importer: MeetingImport { .shared }
@@ -311,8 +317,13 @@ struct MeetingsView: View {
                     VStack(spacing: 0) {
                         ForEach(Array(section.items.enumerated()), id: \.element.id) { i, m in
                             if i > 0 { Divider().padding(.leading, 58) }
-                            MeetingCard(meeting: m, live: isLive(m), note: note(m)) { open = m.url }
+                            MeetingCard(meeting: m, live: isLive(m), note: note(m), selecting: picking, selected: picked.contains(m.url)) {
+                                if picking || NSEvent.modifierFlags.contains(.command) { pick(m) } else { open = m.url }
+                            }
                                 .contextMenu {
+                                    Button(picked.contains(m.url) ? "Deselect" : "Select to Join") { pick(m) }
+                                        .disabled(isLive(m))
+                                    Divider()
                                     Button("Open in Editor") { NSWorkspace.shared.open(m.url) }
                                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.url]) }
                                     Divider()
@@ -330,6 +341,52 @@ struct MeetingsView: View {
             .padding(.horizontal, 32)
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if picking {
+                JoinBar(count: picked.count, preparing: preparingJoin != nil, join: { confirmJoin = true }, cancel: stopPicking)
+                    .frame(maxWidth: 520)
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onExitCommand { if picking { stopPicking() } }
+        .confirmationDialog("Join \(picked.count) Meetings into One?", isPresented: $confirmJoin) {
+            Button("Join") { joinPicked() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(JoinBar.message(picked.count))
+        }
+    }
+
+    /// A meeting picked to join, or taken out again. One being written can't be.
+    private func pick(_ m: MeetingFile) {
+        guard !isLive(m) else { return }
+        withAnimation(.snappy) {
+            picking = true
+            if picked.contains(m.url) { picked.remove(m.url) } else { picked.insert(m.url) }
+        }
+    }
+
+    private func stopPicking() {
+        preparingJoin?.cancel()
+        preparingJoin = nil
+        withAnimation(.snappy) { picking = false; picked = [] }
+    }
+
+    /// The recordings are downloaded from iCloud first, so the joined one has them all.
+    private func joinPicked() {
+        let list = meetings.filter { picked.contains($0.url) }
+        preparingJoin = Task {
+            let recordings = await MeetingRecording.downloaded(for: list.map(\.started))
+            guard !Task.isCancelled else { return }
+            preparingJoin = nil
+            stopPicking()
+            guard let recordings else {
+                importer.lastError = "The recordings are still coming from iCloud: try again in a minute."
+                return
+            }
+            importer.join(list, recordings: recordings)
         }
     }
 

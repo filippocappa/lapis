@@ -64,12 +64,23 @@ struct MeetingCard: View {
     let meeting: MeetingFile
     let live: Bool
     var note: String?
+    /// Picking meetings to join: a tick in front of each, filled on the picked ones.
+    var selecting = false
+    var selected = false
     let open: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 14) {
+                if selecting {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        .frame(width: 30, height: 30)
+                        .contentTransition(.symbolEffect(.replace))
+                        .accessibilityHidden(true)
+                }
                 MeetingIcon(bundleID: meeting.bundleID, service: meeting.service, size: 30)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(meeting.title).font(.body.weight(.semibold)).lineLimit(1)
@@ -97,6 +108,7 @@ struct MeetingCard: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .accessibilityAddTraits(selecting && selected ? .isSelected : [])
     }
 
     private var meta: String {
@@ -104,6 +116,43 @@ struct MeetingCard: View {
         if let l = meeting.length { parts.append(l) }
         if meeting.actionItems > 0 { parts.append(meeting.actionItems == 1 ? "1 action item" : "\(meeting.actionItems) action items") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Under the list while meetings are being picked to join: how many, Join and Cancel.
+struct JoinBar: View {
+    let count: Int
+    /// The recordings are coming down from iCloud before the join starts.
+    var preparing = false
+    let join: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(count == 0 ? "Pick the parts" : count == 1 ? "1 meeting" : "\(count) meetings")
+                    .font(.headline)
+                Text(preparing ? "Downloading the recordings…" : "Joined in the order they were recorded.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Cancel", action: cancel)
+                .buttonStyle(.glass)
+            if preparing {
+                ProgressView().controlSize(.small).padding(.horizontal, 8)
+            } else {
+                Button("Join", action: join)
+                    .buttonStyle(.glassProminent)
+                    .disabled(count < 2)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    /// What the confirmation says before joining.
+    static func message(_ count: Int) -> String {
+        "One note with the \(count) transcripts one after the other, your notes, one recording, and a new recap with names. The notes as they are now go to the Trash."
     }
 }
 
@@ -209,6 +258,10 @@ struct MeetingDetail: View {
     /// The iPhone's box for saying how to write the recap again.
     @State private var askingRecap = false
     @State private var recapWish = ""
+    /// Your notes, changed after the meeting: the recap is written again on them.
+    @State private var editingNotes = false
+    /// A word fixed in one line that the rest of the note still has wrong: asked whether to fix it everywhere.
+    @State private var wordFix: WordFix?
     @State private var actionsFrame: CGRect = .zero
 
     /// The transcript's newest line, by its line in the file (each line's id on the page).
@@ -402,6 +455,20 @@ struct MeetingDetail: View {
         .dropdown(isPresented: $more, anchor: actionsFrame) { morePanel }
         #endif
         .environment(\.speakerColors, SpeakerColors(order: shares.map(\.name), slots: meeting.colors))
+        .alert(wordFix.map { "Change “\($0.old)” to “\($0.new)” Everywhere?" } ?? "",
+               isPresented: Binding(get: { wordFix != nil }, set: { if !$0 { wordFix = nil } }), presenting: wordFix) { fix in
+            Button("Change Everywhere") { fixEverywhere(fix) }
+            Button("Only This Line", role: .cancel) {}
+        } message: { fix in
+            Text((fix.count == 1 ? "It's in 1 more place in this meeting" : "It's in \(fix.count) more places in this meeting")
+                 + ", the recap included." + (fix.learnable ? " Lapis will also spell it this way from now on." : ""))
+        }
+        .sheet(isPresented: $editingNotes) {
+            YourNotesSheet(typed: meeting.typed) { new in
+                editingNotes = false
+                if let new { MeetingImport.shared.improve(meeting, with: nil, typed: new) }
+            }
+        }
         .onChange(of: seek, initial: true) { _, time in
             guard let time else { return }
             seek = nil
@@ -562,6 +629,10 @@ struct MeetingDetail: View {
                 MeetingImport.shared.improve(meeting, with: nil)
             }
             RecapYourWay { MeetingImport.shared.improve(meeting, with: nil, instruction: $0) }
+            DropRow(symbol: "pencil.line", tint: Color(nsColor: .systemOrange), title: meeting.typed.isEmpty ? "Add What's Missing…" : "Your Notes…",
+                    detail: "What the recording missed: what was said before it started, a name, a number. The recap takes it in.") {
+                editingNotes = true
+            }
             if let r = recording {
                 // Two voices alike can come out as one person: told how many there were, it finds them.
                 VStack(alignment: .leading, spacing: 5) {
@@ -653,6 +724,10 @@ struct MeetingDetail: View {
                 Button("Your Own Words…") { askingRecap = true }
             } label: {
                 Label("Recap Again, Your Way", systemImage: "text.badge.star")
+            }
+            .disabled(live)
+            Button { editingNotes = true } label: {
+                Label(meeting.typed.isEmpty ? "Add What's Missing" : "Your Notes", systemImage: "pencil.line")
             }
             .disabled(live)
             if let r = recording {
@@ -930,7 +1005,7 @@ struct MeetingDetail: View {
                                mentions: mentions.filter { !speaker.hasPrefix($0.name) }, key: keys[line], lit: lit == line,
                                rename: { rename(speaker, to: $0) },
                                about: { about(speaker) },
-                               edit: { setLine(line, text: $0) },
+                               edit: { lineEdited(line, was: text, now: $0) },
                                saidBy: { setSpeaker(line, time: time, to: $0) },
                                delete: { removeLine(line) },
                                play: recording.map { url in { NotePlayer.shared.play(url, at: Self.seconds(time).map(Double.init) ?? 0) } })
@@ -1074,6 +1149,27 @@ struct MeetingDetail: View {
         save(lines)
     }
 
+    /// A line fixed by hand. When it was a word or a name ("Luka" → "Luca") that's wrong elsewhere in the note too,
+    /// asks whether to fix it everywhere.
+    private func lineEdited(_ i: Int, was: String, now: String) {
+        setLine(i, text: now)
+        guard var fix = WordFix.between(was, now),
+              let note = try? String(contentsOf: meeting.url, encoding: .utf8) else { return }
+        fix.count = fix.occurrences(in: note)
+        if fix.count > 0 { wordFix = fix }
+    }
+
+    /// The word fixed in the rest of the note: the other lines, the recap and your notes. A name or a term is
+    /// learned too (the Dictionary), so the next meeting hears it right.
+    private func fixEverywhere(_ fix: WordFix) {
+        guard !live, let note = try? String(contentsOf: meeting.url, encoding: .utf8) else { return }
+        let fixed = fix.apply(to: note)
+        guard fixed != note else { return }
+        try? fixed.write(to: meeting.url, atomically: true, encoding: .utf8)
+        if fix.learnable { Vocabulary.add(word: fix.new, heardAs: fix.old) }
+        changed()
+    }
+
     /// One line was said by someone else. The voice book isn't taught from a single line.
     private func setSpeaker(_ i: Int, time: String, to name: String) {
         guard var lines = current(i), let end = lines[i].range(of: ":**") else { return }
@@ -1176,6 +1272,81 @@ private struct RecapYourWay: View {
     }
 }
 #endif
+
+/// Your notes on a meeting that's over: what the recording missed (what was said before it started, a name, a
+/// number). Saved, the recap is written again with them, the same names and transcript; they stay under the recap
+/// as "Your notes".
+private struct YourNotesSheet: View {
+    let typed: String
+    /// The new notes, or nil to leave them as they were.
+    let done: (String?) -> Void
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    private var changed: Bool {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines) != typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            editor
+                .padding(.horizontal, 16)
+                .navigationTitle("Your Notes")
+                .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom) {
+                    Text(Self.footnote).font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20).padding(.bottom, 8)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(role: .cancel) { done(nil) } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Write the Recap Again") { done(draft) }.disabled(!changed)
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .onAppear { draft = typed; focused = true }
+        #else
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Your Notes").font(.title3.weight(.semibold))
+            Text(Self.footnote).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            editor
+                .padding(8)
+                .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+                .frame(minHeight: 180)
+            HStack {
+                Spacer()
+                Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
+                Button("Write the Recap Again") { done(draft) }.keyboardShortcut(.defaultAction)
+                    .disabled(!changed)
+            }
+        }
+        .padding(18)
+        .frame(width: 460)
+        .onAppear { draft = typed; focused = true }
+        #endif
+    }
+
+    private static let footnote = "What the recording missed: what was said before you started it, a name, a number, a decision. The recap is written again with it, with the same names and transcript."
+
+    private var editor: some View {
+        ZStack(alignment: .topLeading) {
+            if draft.isEmpty {
+                Text("Before I started recording we'd agreed on the 15th. Marco is Marco Bianchi from Acme.")
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 5).padding(.top, 8)
+                    .allowsHitTesting(false)
+            }
+            TextEditor(text: $draft)
+                .scrollContentBackground(.hidden)
+                .focused($focused)
+                .accessibilityLabel("Your notes")
+        }
+    }
+}
 
 /// "Markdown", "PDF"…: a small button in the ⋯ panel.
 private struct SaveChip: View {

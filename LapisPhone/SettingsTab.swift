@@ -48,6 +48,10 @@ struct SettingsTab: View {
                     Toggle(isOn: $keepRecording) {
                         Item(symbol: "waveform", tint: .pink, title: "Keep the recording")
                     }
+                    NavigationLink { BatteryPage() } label: {
+                        Item(symbol: "battery.75percent", tint: .green, title: "Battery",
+                             detail: BatteryLog.perHour.map { String(format: "%.0f%% an hour", $0) })
+                    }
                 } header: {
                     Text("Taking notes")
                 } footer: {

@@ -63,7 +63,8 @@ nonisolated final class LiveVoices: @unchecked Sendable {
         loading = Task.detached(priority: .userInitiated) { [weak self] in
             let started = Date()
             do {
-                let models = try await SortformerModels.loadFromHuggingFace(config: Self.config, cacheDirectory: Self.folder)
+                let models = try await SortformerModels.loadFromHuggingFace(config: Self.config, cacheDirectory: Self.folder,
+                                                                          computeUnits: Voices.units)
                 let diarizer = SortformerDiarizer(config: Self.config)
                 diarizer.initialize(models: models)
                 guard let self else { return }

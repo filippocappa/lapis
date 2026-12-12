@@ -106,6 +106,33 @@ enum VoiceBook {
         }
     }
 
+    /// The voices kept with a meeting, by speaker label. Empty when none were kept (or on another device: prints
+    /// stay where the meeting was recorded).
+    static func prints(for meeting: URL) -> [String: [Float]] {
+        guard let data = try? Data(contentsOf: printsURL(meeting)) else { return [:] }
+        return (try? JSONDecoder().decode([String: [Float]].self, from: data)) ?? [:]
+    }
+
+    /// Meetings joined into one: which voice of a later part (by its label) is a voice already heard in an earlier
+    /// part. Recorded on the same device the same day, the same person scores well above the bar between calls; each
+    /// voice goes to at most one, best pairs first, and only with a clear gap to the next best.
+    static func sameVoices(_ new: [String: [Float]], in known: [String: [Float]], at bar: Float = 0.72) -> [String: String] {
+        var pairs: [(new: String, old: String, score: Float)] = []
+        for (n, p) in new {
+            let scores = known.map { (old: $0.key, score: similarity(p, $0.value)) }.sorted { $0.score > $1.score }
+            guard let best = scores.first, best.score >= bar else { continue }
+            if scores.count > 1, best.score - scores[1].score < gap { continue }
+            pairs.append((n, best.old, best.score))
+        }
+        var out: [String: String] = [:]
+        var taken: Set<String> = []
+        for p in pairs.sorted(by: { $0.score > $1.score }) where out[p.new] == nil && !taken.contains(p.old) {
+            out[p.new] = p.old
+            taken.insert(p.old)
+        }
+        return out
+    }
+
     /// You renamed a speaker in a meeting: that voice is that person from now on.
     static func renamed(_ old: String, to new: String, in meeting: URL) {
         guard let data = try? Data(contentsOf: printsURL(meeting)),

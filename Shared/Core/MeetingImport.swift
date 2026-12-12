@@ -173,16 +173,18 @@ final class MeetingImport {
     /// `people`: how many talked, you included, when you said so: the voices are told apart into that many.
     /// `instruction`: only the recap is written again, the way you asked ("shorter", "in English"); the names
     /// and the transcript stay as they are.
-    func improve(_ meeting: MeetingFile, with recording: URL?, people: Int? = nil, instruction: String? = nil) {
+    /// `typed`: your notes, changed after the meeting (what was said before the recording started, a name, a number):
+    /// the recap is written again on them, with the same names and transcript.
+    func improve(_ meeting: MeetingFile, with recording: URL?, people: Int? = nil, instruction: String? = nil, typed: String? = nil) {
         guard !running else { lastError = "Wait for the recording being transcribed now to finish."; return }
         running = true
         job = Task {
-            await redo(meeting, from: recording, people: people, instruction: instruction)
+            await redo(meeting, from: recording, people: people, instruction: instruction, typed: typed)
             running = false
         }
     }
 
-    private func redo(_ m: MeetingFile, from recording: URL?, people: Int? = nil, instruction: String? = nil) async {
+    private func redo(_ m: MeetingFile, from recording: URL?, people: Int? = nil, instruction: String? = nil, typed: String? = nil) async {
         let old = Self.transcript(of: m.text)
         guard recording != nil || !old.isEmpty else { fail("This meeting has no transcript to work from."); return }
         guard keepCopy(of: m) else { fail("Couldn't put a copy of the note in the Trash, so it was left as it was."); return }
@@ -212,8 +214,8 @@ final class MeetingImport {
                                  people: names, length: length > 0 ? length : nil, location: m.location,
                                  via: m.via, replacing: m.url, hold: true)
         notes.speakers = people
-        notes.typed = m.typed
-        if let instruction, recording == nil {
+        notes.typed = typed ?? m.typed
+        if recording == nil, instruction != nil || typed != nil {
             notes.instruction = instruction
             notes.recapOnly = true
         }
@@ -258,14 +260,147 @@ final class MeetingImport {
         #endif
     }
 
+    // MARK: Joining
+
+    /// Meetings picked in the list made into one: the transcripts one after the other in the order they were
+    /// recorded, your notes together, the recordings joined into one, then names and a recap on the whole. The
+    /// notes as they were go to the Trash (on the iPhone, the app's own folder). `recordings`: each meeting's
+    /// recording when there is one, in the same order, already downloaded from iCloud.
+    func join(_ meetings: [MeetingFile], recordings: [URL?]) {
+        guard meetings.count >= 2, meetings.count == recordings.count else { return }
+        guard !running else { lastError = "Wait for the recording being transcribed now to finish."; return }
+        running = true
+        job = Task {
+            await joinNow(meetings, recordings: recordings)
+            running = false
+        }
+    }
+
+    /// The gap left between two parts, so the last line of one and the first of the next don't run together.
+    static let joinGap = 2.0
+
+    private func joinNow(_ meetings: [MeetingFile], recordings: [URL?]) async {
+        let parts = zip(meetings, recordings).sorted { $0.0.started < $1.0.started }
+        guard let first = parts.first?.0 else { return }
+        guard parts.contains(where: { !Self.transcript(of: $0.0.text).isEmpty }) else {
+            fail("These meetings have no transcript to join."); return
+        }
+        for (m, _) in parts { guard keepCopy(of: m, as: "before joining") else { fail("Couldn't put a copy of “\(m.title)” in the Trash, so nothing was joined."); return } }
+        file = first.url
+        status = "Joining \(parts.count) meetings"
+        log.notice("joining \(parts.count) meetings")
+
+        var lines: [(at: Double, speaker: String, text: String)] = []
+        var colors: [String: Int] = [:]
+        var names: [String] = []
+        var typed: [String] = []
+        var audio: [(url: URL?, at: Double)] = []
+        var offset = 0.0
+        // "Person 1" in one part and "Person 1" in another needn't be the same person. A later part's voice without a
+        // name is someone from an earlier part when their voice prints match (kept on the device that recorded both);
+        // otherwise it gets a number of its own, and the review puts names on them all.
+        var lastNumber = 0
+        var heardBefore: [String: [Float]] = [:]
+        for (k, (m, recording)) in parts.enumerated() {
+            let old = Self.transcript(of: m.text)
+            let heard = await Task.detached { recording.flatMap(MeetingRecording.seconds(of:)) }.value
+            let length = max(m.seconds ?? 0, (old.last?.at ?? -10) + 10, heard ?? 0)
+            let prints = VoiceBook.prints(for: m.url)
+            var renamed: [String: String] = k == 0 ? [:] : VoiceBook.sameVoices(
+                prints.filter { name, _ in name == "Them" || SpeakerColors.unnamed(name) }, in: heardBefore)
+            if !renamed.isEmpty { log.notice("joining: \(renamed.count) voices heard in an earlier part") }
+            for l in old where l.speaker != "You" && renamed[l.speaker] == nil {
+                if k > 0, l.speaker == "Them" || SpeakerColors.unnamed(l.speaker) {
+                    lastNumber += 1
+                    renamed[l.speaker] = "Person \(lastNumber)"
+                } else {
+                    renamed[l.speaker] = l.speaker
+                    if let n = SpeakerColors.number(l.speaker) { lastNumber = max(lastNumber, n) }
+                }
+            }
+            for l in old { lines.append((l.at + offset, renamed[l.speaker] ?? l.speaker, l.text)) }
+            for (name, n) in m.colors where k == 0 || !SpeakerColors.unnamed(name) { if colors[name] == nil { colors[name] = n } }
+            for name in renamed.values where !SpeakerColors.unnamed(name) && name != "Them" && !name.hasSuffix("?") && !names.contains(name) {
+                names.append(name)
+            }
+            for (label, p) in prints { if let to = renamed[label], heardBefore[to] == nil { heardBefore[to] = p } }
+            let t = m.typed
+            if !t.isEmpty { typed.append(t) }
+            audio.append((recording, offset))
+            offset += length + Self.joinGap
+        }
+        let total = max(offset - Self.joinGap, 0)
+
+        // The recordings first, into a file of its own, before the note is touched: if they can't be joined (one
+        // still in iCloud, one that won't open), nothing is joined and the meetings stay as they were.
+        var joined: URL?
+        if audio.contains(where: { $0.url != nil }) {
+            status = "Joining the recordings"
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("joined-\(UUID().uuidString).m4a")
+            do {
+                try await Task.detached(priority: .utility) { try MeetingRecording.join(audio, length: total, into: out) }.value
+                joined = out
+            } catch {
+                log.error("couldn't join the recordings: \(error.localizedDescription, privacy: .public)")
+                fail("One of the recordings couldn't be read, so nothing was joined. The meetings are as they were.")
+                return
+            }
+        }
+
+        let services = Set(parts.map { $0.0.service ?? "" })
+        let notes = MeetingNotes(title: first.title, bundleID: first.bundleID ?? "",
+                                 service: services.count == 1 ? first.service : MeetingNotes.recordingService,
+                                 started: first.started, people: names, length: total,
+                                 location: parts.lazy.compactMap { $0.0.location }.first, via: first.via,
+                                 replacing: first.url, hold: true)
+        notes.load(lines, colors: colors)
+        notes.typed = typed.joined(separator: "\n\n")
+
+        status = "Writing the recap"
+        let ok = await notes.finish()
+        await LocalSpeech.shared.listen(for: [])
+        log.notice("meetings joined, recap written: \(ok)")
+        // The joined note keeps the parts' voices, so a rename later still teaches the voice book. Labels the review
+        // changed aren't followed; the rest are.
+        if !heardBefore.isEmpty { VoiceBook.keep(heardBefore, for: notes.file) }
+
+        // The parts go; their copies are in the Trash. The first part's file is the new note's, unless it was renamed.
+        let fm = FileManager.default
+        for (k, (m, _)) in parts.enumerated() where k > 0 || notes.file.standardizedFileURL != m.url.standardizedFileURL {
+            try? fm.removeItem(at: m.url)
+        }
+        if let joined {
+            for (m, _) in parts {
+                guard let r = MeetingRecording.existing(for: m.started) else { continue }
+                #if os(macOS)
+                try? fm.trashItem(at: r, resultingItemURL: nil)
+                #else
+                try? fm.removeItem(at: r)
+                #endif
+            }
+            let out = MeetingRecording.url(for: first.started)
+            try? fm.createDirectory(at: MeetingRecording.folder, withIntermediateDirectories: true)
+            try? fm.removeItem(at: out)
+            do { try fm.moveItem(at: joined, to: out) } catch {
+                log.error("couldn't keep the joined recording: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        file = nil
+        status = ""
+        lastFile = notes.file
+        #if os(macOS)
+        DictationController.shared.showMeeting(.saved(notes.file))
+        #endif
+    }
+
     /// A copy of the note in the Trash, "… (before Improve)", so nothing is lost if the new one is worse.
-    private func keepCopy(of m: MeetingFile) -> Bool {
+    private func keepCopy(of m: MeetingFile, as why: String = "before Improve") -> Bool {
         #if os(iOS)
         // No Trash on the iPhone: the copy goes in the app's own folder instead.
         do {
             let dir = URL.applicationSupportDirectory.appending(path: "Before Improve")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let copy = dir.appending(path: m.url.deletingPathExtension().lastPathComponent + " (before Improve).md")
+            let copy = dir.appending(path: m.url.deletingPathExtension().lastPathComponent + " (\(why)).md")
             try? FileManager.default.removeItem(at: copy)
             try FileManager.default.copyItem(at: m.url, to: copy)
             return true
@@ -275,7 +410,7 @@ final class MeetingImport {
         }
         #else
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let copy = dir.appending(path: m.url.deletingPathExtension().lastPathComponent + " (before Improve).md")
+        let copy = dir.appending(path: m.url.deletingPathExtension().lastPathComponent + " (\(why)).md")
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: m.url, to: copy)

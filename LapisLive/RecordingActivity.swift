@@ -12,6 +12,8 @@ nonisolated struct RecordingAttributes: ActivityAttributes {
         var writing: String?
         /// The newest thing said, when the phone can follow the words live.
         var line: String?
+        /// Counts the app's pushes: nothing shows it, it only makes each one new.
+        var beat = 0
     }
 
     var title: String

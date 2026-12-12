@@ -535,6 +535,54 @@ enum Demo {
         // -testRecap <note.md> [-testTyped "line|line"] [-testInstruction "shorter"] -meetingsFolder <tmp>: the recap of
         // that note written again, with those typed notes (or the note's own), printed down to the transcript; the copy
         // is deleted. With an instruction, only the recap, as Recap Again, Your Way does.
+        // -testSameVoices "a.m4a|b.m4a": the voices of two recordings, and which of b's are a's by their prints, as
+        // joining matches them (VoiceBook.sameVoices), with each voice's talk time and best likeness.
+        if let pair = d.string(forKey: "testSameVoices") {
+            Task {
+                let files = pair.split(separator: "|").map { URL(fileURLWithPath: String($0)) }
+                guard files.count == 2 else { print("give two files"); exit(1) }
+                var found: [(talk: [String: Double], prints: [String: [Float]])] = []
+                for f in files {
+                    guard let r = try? await Voices.shared.turns(in: f) else { print("no voices in", f.lastPathComponent); exit(1) }
+                    var talk: [String: Double] = [:]
+                    for t in r.turns { talk[t.speaker, default: 0] += t.end - t.start }
+                    found.append((talk, r.prints))
+                    print(f.lastPathComponent, talk.sorted { $0.value > $1.value }.map { "\($0.key) \(Int($0.value / 60)) min" })
+                }
+                let (a, b) = (found[0], found[1])
+                for (n, p) in b.prints.sorted(by: { (b.talk[$0.key] ?? 0) > (b.talk[$1.key] ?? 0) }) {
+                    let best = a.prints.map { ($0.key, VoiceBook.similarity(p, $0.value)) }.sorted { $0.1 > $1.1 }.prefix(2)
+                    print(n, Int((b.talk[n] ?? 0) / 60), "min → best", best.map { "\($0.0) \(String(format: "%.2f", $0.1))" })
+                }
+                print("matched:", VoiceBook.sameVoices(b.prints, in: a.prints))
+                exit(0)
+            }
+        }
+        // -testJoin YES -meetingsFolder <folder>: joins every note in that folder (and its Recordings) into one, as
+        // Select to Join would, and prints what came out. Copies of the parts go to the Trash, as in the app.
+        if d.bool(forKey: "testJoin") {
+            Task {
+                let all = MeetingFile.all()
+                guard all.count >= 2 else { print("need 2 notes in", MeetingNotes.folder.path); exit(1) }
+                for m in all { print("part:", m.title, m.started, MeetingImport.transcript(of: m.text).count, "lines,", m.seconds ?? -1, "s") }
+                let importer = MeetingImport.shared
+                guard let recordings = await MeetingRecording.downloaded(for: all.map(\.started)) else { print("recordings not here"); exit(1) }
+                importer.join(all, recordings: recordings)
+                while importer.running { try? await Task.sleep(for: .milliseconds(500)) }
+                if let e = importer.lastError { print("error:", e); exit(1) }
+                guard let url = importer.lastFile, let m = MeetingFile(url: url) else { print("no note"); exit(1) }
+                let lines = MeetingImport.transcript(of: m.text)
+                print("notes left:", MeetingFile.all().map(\.url.lastPathComponent))
+                print("joined:", url.lastPathComponent, "length", m.seconds ?? -1, "lines", lines.count)
+                print("speakers:", Set(lines.map(\.speaker)).sorted(), "colors:", m.colors)
+                print("typed:", m.typed)
+                if let r = MeetingRecording.existing(for: m.started) { print("recording:", MeetingRecording.seconds(of: r) ?? -1, "s") }
+                print("recordings left:", (try? FileManager.default.contentsOfDirectory(atPath: MeetingRecording.folder.path)) ?? [])
+                print(m.text.components(separatedBy: "## Transcript").first ?? "")
+                exit(0)
+            }
+            return
+        }
         if let path = d.string(forKey: "testRecap") {
             Task {
                 guard let m = MeetingFile(url: URL(fileURLWithPath: path)) else { print("no note"); exit(1) }

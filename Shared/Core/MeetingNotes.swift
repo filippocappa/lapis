@@ -862,11 +862,12 @@ final class MeetingNotes {
         return """
 
 
-        "You" typed these notes during the meeting. They are what mattered to them: every point in them must be in \
-        the recap, in the section it belongs to, filled in from the transcript (who, what, numbers, the time). \
-        Spell names and terms as the notes do, but write each point in your own words like the rest: never copy a \
-        note in brackets or quotes. A note the transcript says nothing about goes in as a point of its own, with no \
-        time. Don't add a section for the notes or say they were typed.
+        "You" typed these notes during the meeting or after it. They are what mattered to them: every point in them \
+        must be in the recap, in the section it belongs to, filled in from the transcript (who, what, numbers, the \
+        time). Spell names and terms as the notes do, but write each point in your own words like the rest: never \
+        copy a note in brackets or quotes. A note the transcript says nothing about (something said before the \
+        recording started) goes in as a point of its own, with no time. Where a note corrects the transcript (a \
+        name, a number), the note is right. Don't add a section for the notes or say they were typed.
         <notes>
         \(typed)
         </notes>

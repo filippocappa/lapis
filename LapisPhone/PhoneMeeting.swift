@@ -62,6 +62,10 @@ final class PhoneMeeting {
     @ObservationIgnored private var activity: Activity<RecordingAttributes>?
     /// What the Live Activity shows now, to say it again with a later stale date.
     @ObservationIgnored private var lastState = RecordingAttributes.ContentState()
+    /// When the Live Activity was last told anything.
+    @ObservationIgnored private var lastPush = Date.distantPast
+    /// Logs what the system does with the Live Activity (stale, ended), to tell a missed update from a closed app.
+    @ObservationIgnored private var activityWatch: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: AppInfo.bundleID, category: "meetings")
 
     private init() {}
@@ -126,6 +130,7 @@ final class PhoneMeeting {
         // Where this recording and its note are, in case the app is closed before it stops.
         if let audio { UserDefaults.standard.set([audio.url.path, notes.file.path, title], forKey: Self.inProgressKey) }
         log.notice("taking notes in person on iPhone")
+        BatteryLog.shared.begin()
         chunker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
@@ -140,9 +145,11 @@ final class PhoneMeeting {
                 guard let self, self.isRecording, let r = self.recorder else { return }
                 tick += 1
                 // Still here: the keyboard stops believing "busy" if this stops (the app was ended), and the
-                // Lock Screen card goes stale instead of saying "Listening" for ever.
+                // Lock Screen card goes stale instead of saying "Listening" for ever. Timed by the clock, not by
+                // ticks: in the background the sleeps can run long.
                 if tick % 40 == 0 { KeyLink.refreshBusy() }
-                if tick % 240 == 0 { self.updateActivity(self.lastState) }
+                BatteryLog.shared.tick()
+                if Date().timeIntervalSince(self.lastPush) >= Self.pushEvery { self.updateActivity(self.lastState) }
                 if self.paused == r.listening {
                     self.paused = !r.listening
                     self.updateActivity(.init(paused: self.paused))
@@ -163,6 +170,7 @@ final class PhoneMeeting {
         notes.liveTalkers = captions.talkers
         cut(final: true)
         recorder.stop()
+        BatteryLog.shared.end()
         KeyLink.setBusy(nil)
         self.recorder = nil
         self.notes = nil
@@ -256,19 +264,46 @@ final class PhoneMeeting {
         endActivity()
         UserDefaults.standard.removeObject(forKey: Self.inProgressKey)
         phase = .idle
+        BatteryLog.shared.end()
         log.notice("recording in person cancelled on iPhone")
     }
 
     // MARK: Live Activity
 
-    /// Two minutes ahead; the meter pushes it on every minute while recording.
-    private static var staleDate: Date { Date().addingTimeInterval(120) }
+    /// Ten minutes ahead, pushed on every half minute while recording. It used to be two minutes and every minute:
+    /// one or two updates the system held back were enough for the card to say "Stopped" while it was recording
+    /// (12 Dec 2026). Stale now only happens when the app is really gone, or nearly.
+    private static var staleDate: Date { Date().addingTimeInterval(600) }
+    private static let pushEvery: TimeInterval = 30
 
     private func showActivity(title: String, started: Date) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        activity = try? Activity.request(attributes: RecordingAttributes(title: title, started: started),
-                                         content: .init(state: .init(), staleDate: Self.staleDate))
+        do {
+            activity = try Activity.request(attributes: RecordingAttributes(title: title, started: started),
+                                            content: .init(state: .init(), staleDate: Self.staleDate))
+        } catch {
+            log.error("no Live Activity: \(error.localizedDescription, privacy: .public)")
+        }
         lastState = .init()
+        lastPush = Date()
+        watchActivity()
+    }
+
+    private func watchActivity() {
+        activityWatch?.cancel()
+        guard let activity else { return }
+        nonisolated(unsafe) let a = activity
+        let log = log
+        activityWatch = Task { [weak self] in
+            for await state in a.activityStateUpdates {
+                let recording = self?.isRecording == true
+                switch state {
+                case .stale: log.error("Live Activity went stale (recording: \(recording, privacy: .public)); last push \(Int(Date().timeIntervalSince(self?.lastPush ?? .distantPast)), privacy: .public) s ago")
+                case .dismissed, .ended: log.notice("Live Activity \(String(describing: state), privacy: .public) (recording: \(recording, privacy: .public))")
+                default: break
+                }
+            }
+        }
     }
 
     /// The newest thing said, on the Lock Screen and in the Dynamic Island, at most every few seconds.
@@ -282,13 +317,19 @@ final class PhoneMeeting {
         // Activity isn't Sendable, but its methods are safe from any thread.
         guard let activity else { return }
         nonisolated(unsafe) let a = activity
+        var state = state
+        // Different every time, so the system never takes a push for one it already has and drops it.
+        state.beat = lastState.beat &+ 1
         lastState = state
+        lastPush = Date()
         // While writing the notes the app is busy and awake, and it may take a while: no stale date then.
         let stale = state.writing == nil ? Self.staleDate : nil
         Task { await a.update(.init(state: state, staleDate: stale)) }
     }
 
     private func endActivity() {
+        activityWatch?.cancel()
+        activityWatch = nil
         guard let activity else { return }
         self.activity = nil
         nonisolated(unsafe) let a = activity

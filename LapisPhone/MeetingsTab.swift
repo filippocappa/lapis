@@ -16,6 +16,12 @@ struct MeetingsTab: View {
     @State private var askFrame: CGRect?
     /// A meeting opened from a source in an Ask answer, and the moment to show.
     @State private var openAt: (url: URL, time: String)?
+    /// Picking meetings to join into one: Select to Join in a card's menu, then tap the others.
+    @State private var picking = false
+    @State private var picked: Set<URL> = []
+    @State private var confirmJoin = false
+    /// Bringing the picked meetings' recordings down from iCloud, before they're joined.
+    @State private var preparingJoin: Task<Void, Never>?
     private let cloud = CloudFiles.shared
     private let meeting = PhoneMeeting.shared
     private let importer = MeetingImport.shared
@@ -58,13 +64,7 @@ struct MeetingsTab: View {
                         VStack(spacing: 0) {
                             ForEach(Array(section.items.enumerated()), id: \.element.id) { i, m in
                                 if i > 0 { Divider().padding(.leading, 58) }
-                                MeetingCard(meeting: m, live: false) { path.append(m.url) }
-                                    .contextMenu {
-                                        ShareLink(item: m.markdown, subject: Text(m.title)) { Label("Share", systemImage: "square.and.arrow.up") }
-                                        Button { Clipboard.copy(m.markdown) } label: { Label("Copy Notes", systemImage: "doc.on.doc") }
-                                        Divider()
-                                        Button(role: .destructive) { confirmDelete = m } label: { Label("Delete", systemImage: "trash") }
-                                    }
+                                card(m)
                             }
                         }
                         .boxed()
@@ -73,6 +73,8 @@ struct MeetingsTab: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
+            .modifier(Joining(picking: picking, picked: picked, preparing: preparingJoin != nil, confirm: $confirmJoin,
+                              join: joinPicked, cancel: stopPicking))
             .overlay {
                 if meetings.isEmpty, importer.file == nil {
                     ContentUnavailableView {
@@ -194,7 +196,7 @@ struct MeetingsTab: View {
                     if let b = background { UIApplication.shared.endBackgroundTask(b); background = nil }
                 }
             }
-            .alert("Couldn't transcribe it", isPresented: Binding(get: { importer.lastError != nil },
+            .alert("Couldn't finish it", isPresented: Binding(get: { importer.lastError != nil },
                                                                  set: { if !$0 { importer.lastError = nil } })) {
                 Button("OK") {}
             } message: {
@@ -231,6 +233,54 @@ struct MeetingsTab: View {
             #endif
         }
         .overlay { if asking { askOverlay } }
+    }
+
+    /// One meeting in the list: opens it, or picks it while picking meetings to join.
+    private func card(_ m: MeetingFile) -> some View {
+        MeetingCard(meeting: m, live: false, selecting: picking, selected: picked.contains(m.url)) {
+            if picking { pick(m) } else { path.append(m.url) }
+        }
+        .contextMenu {
+            Button { pick(m) } label: {
+                Label(picked.contains(m.url) ? "Deselect" : "Select to Join", systemImage: "rectangle.stack.badge.plus")
+            }
+            .disabled(importer.file == m.url)
+            ShareLink(item: m.markdown, subject: Text(m.title)) { Label("Share", systemImage: "square.and.arrow.up") }
+            Button { Clipboard.copy(m.markdown) } label: { Label("Copy Notes", systemImage: "doc.on.doc") }
+            Divider()
+            Button(role: .destructive) { confirmDelete = m } label: { Label("Delete", systemImage: "trash") }
+        }
+    }
+
+    /// A meeting picked to join, or taken out again. One being written can't be.
+    private func pick(_ m: MeetingFile) {
+        guard importer.file != m.url else { return }
+        withAnimation(.snappy) {
+            picking = true
+            if picked.contains(m.url) { picked.remove(m.url) } else { picked.insert(m.url) }
+        }
+    }
+
+    private func stopPicking() {
+        preparingJoin?.cancel()
+        preparingJoin = nil
+        withAnimation(.snappy) { picking = false; picked = [] }
+    }
+
+    /// The recordings are downloaded from iCloud first, so the joined one has them all.
+    private func joinPicked() {
+        let list = meetings.filter { picked.contains($0.url) }
+        preparingJoin = Task {
+            let recordings = await MeetingRecording.downloaded(for: list.map(\.started))
+            guard !Task.isCancelled else { return }
+            preparingJoin = nil
+            stopPicking()
+            guard let recordings else {
+                importer.lastError = "The recordings are still coming from iCloud: try again in a minute."
+                return
+            }
+            importer.join(list, recordings: recordings)
+        }
     }
 
     private func reload() {
@@ -342,5 +392,33 @@ private struct CutOffAlert: ViewModifier {
         } message: {
             Text("Lapis was closed while it was recording, \(meeting.cutOff?.minutes ?? 0) min in. Make the notes from what it heard?")
         }
+    }
+}
+
+/// The Join bar under the list while meetings are being picked, and the question before joining them.
+private struct Joining: ViewModifier {
+    let picking: Bool
+    let picked: Set<URL>
+    let preparing: Bool
+    @Binding var confirm: Bool
+    let join: () -> Void
+    let cancel: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom) {
+                if picking {
+                    JoinBar(count: picked.count, preparing: preparing, join: { confirm = true }, cancel: cancel)
+                        .padding(.horizontal, 16).padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .sensoryFeedback(.selection, trigger: picked)
+            .confirmationDialog("Join \(picked.count) Meetings into One?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Join", action: join)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(JoinBar.message(picked.count))
+            }
     }
 }
