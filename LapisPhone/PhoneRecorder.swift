@@ -30,7 +30,29 @@ nonisolated final class PhoneRecorder: LiveSource, @unchecked Sendable {
 
     /// `alongside`: for the keyboard, which keeps the mic open for minutes: music and videos keep playing
     /// (on AirPods too), and the phone's own mic hears you. A meeting takes the audio to itself.
-    func start(alongside: Bool = false) throws {
+    func start(alongside: Bool = false) async throws {
+        // Off the main thread: switching the session on waits for the audio server and the engine for the mic
+        // (about 75 ms each on an iPhone 15 Pro, longer when AirPods have to give the mic back). On the main
+        // thread it was the tap on Record stalling (13 Dec 2026).
+        try await Task.detached(priority: .userInitiated) { [self] in
+            try Self.activate(alongside: alongside)
+            try open()
+        }.value
+        isRunning = true
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] note in
+                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+                self?.interrupted(began: type == .began)
+            },
+            // A different mic (a headset plugged in, the route changed): the format may change with it.
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+                self?.reopen()
+            },
+        ]
+    }
+
+    nonisolated private static func activate(alongside: Bool) throws {
         let session = AVAudioSession.sharedInstance()
         if alongside {
             try session.setCategory(.playAndRecord, mode: .default,
@@ -40,19 +62,6 @@ nonisolated final class PhoneRecorder: LiveSource, @unchecked Sendable {
             try session.setCategory(.record, mode: .default)
         }
         try session.setActive(true)
-        try open()
-        isRunning = true
-        let center = NotificationCenter.default
-        observers = [
-            center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
-                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-                self?.interrupted(began: type == .began)
-            },
-            // A different mic (a headset plugged in, the route changed): the format may change with it.
-            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-                self?.reopen()
-            },
-        ]
     }
 
     /// Installs the tap at the mic's own format and starts the engine.

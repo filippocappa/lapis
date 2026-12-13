@@ -3,6 +3,9 @@ import SwiftUI
 /// The Mac's Meetings page on the iPhone: the notes in Lapis's iCloud folder by day, as the same cards,
 /// opening the same page. Ask and search work across all of them.
 struct MeetingsTab: View {
+    #if DEBUG
+    private static var autoRecorded = false
+    #endif
     @State private var meetings: [MeetingFile] = []
     @State private var search = ""
     @State private var path: [URL] = []
@@ -126,10 +129,9 @@ struct MeetingsTab: View {
                         .tint(.red.opacity(0.75))
                         .confirmationDialog("Take Notes", isPresented: $choosing) {
                             Button("Record in the Room") {
-                                Task {
-                                    await meeting.start()
-                                    showRecorder = true
-                                }
+                                // The screen first, then the mic: it comes on while the screen slides up.
+                                showRecorder = true
+                                Task { await meeting.start() }
                             }
                             Button("Transcribe a Recording…") { importing = true }
                         } message: {
@@ -162,7 +164,9 @@ struct MeetingsTab: View {
                 // -recoverCutOff YES: writes the notes of a cut-off recording without asking.
                 if UserDefaults.standard.bool(forKey: "recoverCutOff"), meeting.cutOff != nil { meeting.recoverCutOff(true) }
                 // -autoRecord YES: starts recording in the room straight away, for testing with real sound.
-                if UserDefaults.standard.bool(forKey: "autoRecord") {
+                // Once a launch: this runs again each time the list shows, after every meeting too.
+                if UserDefaults.standard.bool(forKey: "autoRecord"), !Self.autoRecorded {
+                    Self.autoRecorded = true
                     await meeting.start()
                     showRecorder = true
                     // -cancelAfter 50: and throws it away after that many seconds, so a test leaves nothing behind.
@@ -170,6 +174,13 @@ struct MeetingsTab: View {
                     if after > 0 {
                         try? await Task.sleep(for: .seconds(after))
                         meeting.cancel()
+                    }
+                    // -stopAfter 150: or stops it then, as the Live Activity's Stop does, and the notes get written.
+                    let stop = UserDefaults.standard.integer(forKey: "stopAfter")
+                    if after == 0, stop > 0 {
+                        try? await Task.sleep(for: .seconds(stop))
+                        print("stopAfter: stopping")
+                        meeting.stop()
                     }
                 }
             }

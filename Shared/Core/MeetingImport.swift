@@ -289,6 +289,8 @@ final class MeetingImport {
         file = first.url
         status = "Joining \(parts.count) meetings"
         log.notice("joining \(parts.count) meetings")
+        // Each part's voices, to give the same person one label: from iCloud if they were kept on another device.
+        await VoiceBook.download(for: parts.map(\.0.url))
 
         var lines: [(at: Double, speaker: String, text: String)] = []
         var colors: [String: Int] = [:]

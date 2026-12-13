@@ -23,32 +23,16 @@ enum MeetingRecording {
     /// first. nil when one of them hasn't come down within `wait` seconds. A meeting with no recording gives nil in
     /// the list, not a failure.
     static func downloaded(for meetings: [Date], wait: Double = 120) async -> [URL?]? {
-        let fm = FileManager.default
         var out: [URL?] = []
         for started in meetings {
             let u = url(for: started)
-            // Not downloaded, a recording is either a file with no data yet or a ".name.icloud" stand-in.
-            let standIn = u.deletingLastPathComponent().appendingPathComponent("." + u.lastPathComponent + ".icloud")
-            guard fm.fileExists(atPath: u.path) || fm.fileExists(atPath: standIn.path) else { out.append(nil); continue }
-            func here() -> Bool {
-                var fresh = u
-                fresh.removeAllCachedResourceValues()
-                guard let v = try? fresh.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
-                      v.isUbiquitousItem == true else { return fm.fileExists(atPath: u.path) }
-                return v.ubiquitousItemDownloadingStatus == .current
+            switch await CloudFile.download(u, wait: wait) {
+            case nil: out.append(nil)
+            case true?: out.append(u)
+            case false?:
+                log.error("recording \(u.lastPathComponent, privacy: .public) didn't come down from iCloud")
+                return nil
             }
-            if !here() {
-                try? fm.startDownloadingUbiquitousItem(at: u)
-                let until = Date().addingTimeInterval(wait)
-                while !here() {
-                    guard Date() < until, !Task.isCancelled else {
-                        log.error("recording \(u.lastPathComponent, privacy: .public) didn't come down from iCloud")
-                        return nil
-                    }
-                    try? await Task.sleep(for: .milliseconds(500))
-                }
-            }
-            out.append(u)
         }
         return out
     }

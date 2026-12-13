@@ -48,6 +48,8 @@ final class PhoneMeeting {
     }
     @ObservationIgnored private var typedSave: Task<Void, Never>?
     var isRecording: Bool { phase == .recording }
+    /// Between Record and the mic being on (a fraction of a second): the screen is already up, in red.
+    private(set) var starting = false
     var busy: Bool { if case .writing = phase { true } else { isRecording } }
 
     /// The mic while recording; the waveform reads its loudness straight, without going through here.
@@ -71,7 +73,9 @@ final class PhoneMeeting {
     private init() {}
 
     func start() async {
-        guard !busy else { return }
+        guard !busy, !starting else { return }
+        starting = true
+        defer { starting = false }
         guard await AVAudioApplication.requestRecordPermission() else {
             phase = .failed("Lapis can't hear the room. Allow the microphone in Settings → Apps → Lapis.")
             return
@@ -84,7 +88,7 @@ final class PhoneMeeting {
         if Prefs.meetingLocation { _ = await MeetingPlace.shared.requestAccess() }
         let recorder = PhoneRecorder()
         do {
-            try recorder.start()
+            try await recorder.start()
         } catch {
             recorder.stop()
             KeyLink.setBusy(nil)

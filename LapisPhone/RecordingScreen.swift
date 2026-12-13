@@ -57,7 +57,7 @@ struct RecordingScreen: View {
             case .saved, .idle: Spacer()
             }
         }
-        .background { Backdrop(paused: meeting.paused, recording: meeting.isRecording) }
+        .background { Backdrop(paused: meeting.paused, recording: meeting.isRecording || meeting.starting) }
         .sheet(isPresented: $typing) { TypedNotes(meeting: meeting) }
     }
 

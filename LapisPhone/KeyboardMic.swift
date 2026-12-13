@@ -73,13 +73,15 @@ final class KeyboardMic {
         if recorder == nil {
             let r = PhoneRecorder()
             do {
-                try r.start(alongside: true)
+                try await r.start(alongside: true)
             } catch {
                 r.stop()
                 log.error("couldn't open the mic for the keyboard: \(error.localizedDescription, privacy: .public)")
                 KeyLink.setNote("Couldn't start the microphone")
                 return
             }
+            // Opened twice while the mic was coming on: keep the first.
+            guard recorder == nil else { r.stop(); return }
             recorder = r
             state = .ready
             KeyLink.setNote(nil)

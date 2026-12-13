@@ -63,7 +63,10 @@ final class MeetingNotes {
                 let was = cloudFolder
                 cloudFolder = docs
                 Logger(subsystem: AppInfo.bundleID, category: "meetings").info("meetings folder: \(folder.path, privacy: .public)")
-                if let docs { moveIn(to: docs) }
+                if let docs {
+                    moveIn(to: docs)
+                    VoiceBook.moveToCloud()
+                }
                 if was != docs { NotificationCenter.default.post(name: folderChanged, object: nil) }
             }
         }

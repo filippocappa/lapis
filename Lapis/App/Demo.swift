@@ -591,6 +591,8 @@ enum Demo {
                 notes.load(MeetingImport.transcript(of: m.text))
                 notes.typed = d.string(forKey: "testTyped").map { $0.replacingOccurrences(of: "|", with: "\n") } ?? m.typed
                 if let i = d.string(forKey: "testInstruction") { notes.instruction = i; notes.recapOnly = true }
+                // -testRecapOnly YES: as "Your Notes…" → Done does, only the recap, with the typed notes.
+                if d.bool(forKey: "testRecapOnly") { notes.recapOnly = true }
                 let ok = await notes.finish()
                 let text = (try? String(contentsOf: notes.file, encoding: .utf8)) ?? ""
                 print("ok:", ok)
@@ -1572,8 +1574,12 @@ enum Demo {
                 comps.hour = Int.random(in: 0...6, using: &rng) == 0 ? Int.random(in: 7...8, using: &rng) : Int.random(in: 9...23, using: &rng)
                 comps.minute = Int.random(in: 0...59, using: &rng)
                 var date = cal.date(from: comps)!
-                if dayOffset == 0 && date > now { date = now.addingTimeInterval(-Double(i) * 600) }
-                let text = lines.randomElement(using: &rng)!
+                var text = lines.randomElement(using: &rng)!
+                if dayOffset == 0 {
+                    // Today spread evenly up to now, each line in turn: Recent on Home never shows the same one twice.
+                    date = now.addingTimeInterval(-now.timeIntervalSince(cal.startOfDay(for: now)) / Double(count + 1) * Double(i))
+                    text = lines[i % lines.count]
+                }
                 let app = apps[min(apps.count - 1, Int(Double.random(in: 0...1, using: &rng).squareRoot() * Double(apps.count)) )]
                 let it = text.contains("domani") || text.contains("Scrivi")
                 let filler = Int.random(in: 0...3, using: &rng) == 0 ? "um, " : ""

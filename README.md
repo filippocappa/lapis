@@ -18,7 +18,7 @@ and an iPhone app (beta) has the same notes, takes them in the room, and adds a 
 </div>
 
 <p align="center">
-  <img src=".github/screens/home.png" width="860" alt="Lapis's Home page: words dictated today, speed against typing, time saved and the apps you talk in">
+  <img src="brand/promo/mac.png" width="860" alt="Lapis on the Mac: dictation, with what you said and the clean text that got pasted, next to a meeting's notes">
 </p>
 
 ---
@@ -61,6 +61,10 @@ and an iPhone app (beta) has the same notes, takes them in the room, and adds a 
 
 ## Screens
 
+**Home.** Words today, speed against typing, time saved and the apps you talk in.
+
+<img src=".github/screens/home.png" width="860" alt="Lapis's Home page: words dictated today, speed against typing, time saved and the apps you talk in">
+
 **Meetings.** The recap and the transcript, with names, after a call.
 
 <img src=".github/screens/meetings.png" width="860" alt="A meeting with its summary, decisions, action items and a transcript split by speaker">
@@ -73,7 +77,7 @@ and an iPhone app (beta) has the same notes, takes them in the room, and adds a 
 
 <img src=".github/screens/stats.png" width="860" alt="The Stats page: time talking, time saved, words per minute and streaks">
 
-The screens use sample data. `make shots` makes them again.
+The screens use sample data. `make shots` makes them again, `make promo` the images in [`brand/`](brand).
 
 ## Usage
 
@@ -107,6 +111,8 @@ The screens use sample data. `make shots` makes them again.
 ## iPhone
 
 *Beta.* The iPhone app reads the same Lapis folder in iCloud Drive, so every meeting taken on the Mac is there, and the other way round.
+
+<img src="brand/promo/iphone.png" width="860" alt="Lapis on the iPhone: a meeting, the list, recording in the room, another meeting and Ask">
 
 - **Meetings, History, Stats and Settings** tabs, with the same meeting page as the Mac: recap, transcript, names, the recording, Ask.
 - **Take notes in the room.** Record a meeting with the phone on the table. The words show up as they're said, a new line each time the voice changes, in Italian and English at once. The newest line is on the Lock Screen and in the Dynamic Island, with Stop. A recording cut off by closing the app comes back on the next launch, to be written or thrown away.
@@ -224,6 +230,7 @@ Meetings use a Core Audio process tap to hear only the call app, plus the mic. E
 | `Lapis/UI/Pill/` | The pill and the notch island |
 | `Lapis/UI/Settings/` · `Onboarding/` · `MenuBar/` | Settings, first launch, menu bar menu |
 | `Lapis/Resources/` | Info.plist, entitlements, app icon, start and stop sounds |
+| `brand/` | The promo images and the script that draws them |
 
 ## Dependencies
 

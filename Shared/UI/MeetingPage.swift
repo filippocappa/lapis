@@ -1302,11 +1302,13 @@ private struct YourNotesSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(role: .cancel) { done(nil) } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Write the Recap Again") { done(draft) }.disabled(!changed)
+                        Button("Done") { done(changed ? draft : nil) }
                     }
                 }
         }
         .presentationDetents([.medium, .large])
+        // Swiped away by mistake, the notes would be lost: Cancel or Done.
+        .interactiveDismissDisabled(changed)
         .onAppear { draft = typed; focused = true }
         #else
         VStack(alignment: .leading, spacing: 12) {
@@ -1320,8 +1322,7 @@ private struct YourNotesSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
-                Button("Write the Recap Again") { done(draft) }.keyboardShortcut(.defaultAction)
-                    .disabled(!changed)
+                Button("Done") { done(changed ? draft : nil) }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(18)
@@ -1330,7 +1331,7 @@ private struct YourNotesSheet: View {
         #endif
     }
 
-    private static let footnote = "What the recording missed: what was said before you started it, a name, a number, a decision. The recap is written again with it, with the same names and transcript."
+    private static let footnote = "What the recording missed: what was said before you started it, a name, a number, a decision. When you're done, the recap is written again with it, with the same names and transcript."
 
     private var editor: some View {
         ZStack(alignment: .topLeading) {

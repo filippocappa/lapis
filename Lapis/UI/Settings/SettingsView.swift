@@ -1037,7 +1037,7 @@ private struct MeetingSettings: View {
             }
 
             SettingsGroup(title: "Voices",
-                          footer: "When you click a speaker in a transcript and name them, or Meet's captions do, the voice is remembered and named in the next meetings. A voice print is a few numbers, not a recording, and stays on this Mac.") {
+                          footer: "When you click a speaker in a transcript and name them, or Meet's captions do, the voice is remembered and named in the next meetings. A voice print is a few numbers, not a recording. It's kept with your notes, in iCloud when they are, so your iPhone knows the same voices.") {
                 SettingsRow(symbol: "person.wave.2", title: "Remember voices",
                             detail: voices.isEmpty ? "No voices yet." : "Knows " + ListFormatter.localizedString(byJoining: voices.map(\.name)) + ".") {
                     Switch(isOn: $rememberVoices)

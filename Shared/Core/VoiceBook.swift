@@ -5,7 +5,9 @@ import os
 /// Voices you've put a name on, remembered across meetings, so the next call says "Sara" instead of "Person 2".
 ///
 /// A voice print is 256 numbers the speaker model gives for each voice; it can't be turned back into sound.
-/// Prints stay on this Mac, in Application Support, and aren't in backups.
+/// Prints are kept in your iCloud with the notes (Lapis's container, outside the folder you see), so the Mac and
+/// the iPhone know the same voices and a meeting's prints are there for a rename or a join on either; on this
+/// device, in Application Support, when iCloud is off.
 ///
 /// A name is learned only when it's sure: you renamed the speaker, Meet's captions named them, or the call
 /// showed just one other person. Claude's guesses aren't learned, so a wrong guess can't spread.
@@ -25,12 +27,18 @@ enum VoiceBook {
     static let matchAt: Float = 0.65
     static let gap: Float = 0.08
 
+    /// This device's folder (Application Support).
     private static var folder: URL { Store.url.deletingLastPathComponent() }
-    /// Test runs with -demoData keep their own, so test voices never mix with yours.
+    /// Test runs with -demoData keep their own, on this device, so test voices never mix with yours.
     private static var prefix: String { Store.url.lastPathComponent == "Demo.store" ? "Demo " : "" }
-    private static var bookURL: URL { folder.appending(path: prefix + "Voices.json") }
+    /// In iCloud when the notes are, else on this device.
+    private static var home: URL { prefix.isEmpty ? (cloudHome ?? folder) : folder }
+    private static var cloudHome: URL? {
+        MeetingNotes.cloudFolder?.deletingLastPathComponent().appending(path: "Voices", directoryHint: .isDirectory)
+    }
+    private static var bookURL: URL { home.appending(path: prefix + "Voices.json") }
     /// Each meeting's prints, by speaker label, so a rename later can still teach the voice.
-    private static var printsFolder: URL { folder.appending(path: prefix + "Voice Prints") }
+    private static var printsFolder: URL { home.appending(path: prefix + "Voice Prints") }
 
     // MARK: The book
 
@@ -39,8 +47,18 @@ enum VoiceBook {
         return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }
 
+    /// The book can be changed: it's on this device, or there's none yet. One still only in iCloud isn't
+    /// written over with what this device knows; it's asked for instead.
+    private static var bookIsHere: Bool {
+        guard CloudFile.exists(bookURL), !CloudFile.isHere(bookURL) else { return true }
+        try? FileManager.default.startDownloadingUbiquitousItem(at: bookURL)
+        log.notice("voices not down from iCloud yet: not changed")
+        return false
+    }
+
     private static func save(_ entries: [Entry]) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard bookIsHere else { return }
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(entries.sorted { $0.name < $1.name }) {
             try? data.write(to: bookURL, options: .atomic)
         }
@@ -72,6 +90,54 @@ enum VoiceBook {
     static func forgetAll() {
         save([])
         try? FileManager.default.removeItem(at: printsFolder)
+        try? FileManager.default.removeItem(at: folder.appending(path: prefix + "Voice Prints"))
+        try? FileManager.default.removeItem(at: folder.appending(path: prefix + "Voices.json"))
+    }
+
+    // MARK: iCloud
+
+    /// iCloud is on: the voices kept on this device go there, merged with the ones the other devices put there,
+    /// and what's only in iCloud is asked for. A book iCloud hasn't brought down yet is merged at the next launch.
+    static func moveToCloud() {
+        guard prefix.isEmpty, let cloud = cloudHome else { return }
+        let fm = FileManager.default
+        let prints = cloud.appending(path: "Voice Prints")
+        CloudFile.fetchAll(in: cloud)
+        CloudFile.fetchAll(in: prints)
+        let localBook = folder.appending(path: "Voices.json")
+        if let data = try? Data(contentsOf: localBook), let mine = try? JSONDecoder().decode([Entry].self, from: data) {
+            if CloudFile.isHere(bookURL) || !CloudFile.exists(bookURL) {
+                var entries = all()
+                for e in mine {
+                    if let i = entries.firstIndex(where: { $0.name.lowercased() == e.name.lowercased() }) {
+                        if e.meetings > entries[i].meetings { entries[i] = e }
+                    } else {
+                        entries.append(e)
+                    }
+                }
+                save(entries)
+                try? fm.removeItem(at: localBook)
+                log.notice("voices moved to iCloud: \(entries.count) known")
+            }
+        }
+        let localPrints = folder.appending(path: "Voice Prints")
+        let names = ((try? fm.contentsOfDirectory(atPath: localPrints.path)) ?? []).filter { $0.hasSuffix(".json") }
+        guard !names.isEmpty else { return }
+        try? fm.createDirectory(at: prints, withIntermediateDirectories: true)
+        for name in names {
+            let target = prints.appending(path: name)
+            if CloudFile.exists(target) { try? fm.removeItem(at: localPrints.appending(path: name)) }
+            else { try? fm.moveItem(at: localPrints.appending(path: name), to: target) }
+        }
+        if ((try? fm.contentsOfDirectory(atPath: localPrints.path)) ?? []).allSatisfy({ $0 == ".DS_Store" }) {
+            try? fm.removeItem(at: localPrints)
+        }
+        log.notice("\(names.count) meetings' voice prints moved to iCloud")
+    }
+
+    /// These meetings' prints brought down from iCloud, for a join: a few seconds each at most.
+    static func download(for meetings: [URL]) async {
+        for m in meetings { _ = await CloudFile.download(printsURL(m), wait: 15) }
     }
 
     /// Each print's name, when one stands out. Two voices never get the same name: the closer one wins.
@@ -106,8 +172,8 @@ enum VoiceBook {
         }
     }
 
-    /// The voices kept with a meeting, by speaker label. Empty when none were kept (or on another device: prints
-    /// stay where the meeting was recorded).
+    /// The voices kept with a meeting, by speaker label. Empty when none were kept, or iCloud is off and it was
+    /// recorded on another device.
     static func prints(for meeting: URL) -> [String: [Float]] {
         guard let data = try? Data(contentsOf: printsURL(meeting)) else { return [:] }
         return (try? JSONDecoder().decode([String: [Float]].self, from: data)) ?? [:]

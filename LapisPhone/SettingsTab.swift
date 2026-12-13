@@ -83,7 +83,7 @@ struct SettingsTab: View {
             .navigationTitle("Settings")
             .toolbarTitleDisplayMode(.inlineLarge)
             #if DEBUG
-            // -settingsPage style|snippets|dictionary|sync: opens that page, for checking it.
+            // -settingsPage style|snippets|dictionary|sync|battery: opens that page, for checking it.
             .navigationDestination(item: $debugPage) { p in
                 switch p {
                 case "style": StyleView()
@@ -91,6 +91,7 @@ struct SettingsTab: View {
                 case "sync": SyncPage(inCloud: inCloud)
                 case "services": ServicesPage()
                 case "keyboard": KeyboardPage()
+                case "battery": BatteryPage()
                 default: DictionaryView()
                 }
             }

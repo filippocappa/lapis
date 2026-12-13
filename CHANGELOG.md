@@ -2,6 +2,13 @@
 
 Newest first. Each entry says what changed and where to find it.
 
+## 13 December 2026, voices on both devices, a quicker Record, new pictures
+
+- **Voice prints follow your notes.** A named voice is now kept next to the meetings, in iCloud when they are (`Voices/Voice Prints/`), so the iPhone knows the voices you named on the Mac and the other way round. The prints already on the Mac move there when iCloud is on. Joining meetings fetches their prints first.
+- **Your Notes: Done.** The sheet for what the recording missed now ends with Done, and the recap is written again by itself when you changed something. With unsaved notes it can't be swiped away by mistake.
+- **Record answers at once on the iPhone.** Turning the mic on took about a fifth of a second on the main thread, longer with AirPods: the tap on Record stuck. Now the recording screen comes up straight away and the mic comes on while it slides in.
+- **Promo images.** `brand/promo` has a Mac picture with both halves of Lapis (what you said against what got pasted, and a meeting's notes), the iPhone app, and a social preview for GitHub. `make promo` draws them again from the screenshots. `make shots` now makes the sample data again, so "today" and the streak are about today, and uses sample tones and Groq for the run only.
+
 ## 10 December 2026 (night), better recaps
 
 - **Recap Again, Your Way.** Under Improve on a meeting (on the iPhone, in the ⋯ menu): a new recap written as you ask, with the same names and transcript. Pick Shorter, Longer, English or Italiano, or type your own words ("only Marco's tasks"). The request is for that one rewrite and is never kept. Like Improve, the note as it was goes to the Trash first. Debug: `-testRecap <note.md> -testInstruction "shorter"`.
