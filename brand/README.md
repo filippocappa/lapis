@@ -8,7 +8,7 @@ Ready-made images for GitHub, posts and slides. All of them are drawn by [`rende
 |---|---|
 | [`promo/social-preview.png`](promo/social-preview.png) | GitHub's social preview, 1280 × 640 (Settings → General → Social preview) |
 | [`promo/mac.png`](promo/mac.png) | Both halves of Lapis side by side: dictation (Style, and what you said against what got pasted) and meeting notes |
-| [`promo/iphone.png`](promo/iphone.png) | The iPhone app: a meeting, the list, recording in the room, another meeting, Ask |
+| [`promo/iphone.png`](promo/iphone.png) | The iPhone app: the keyboard listening and after, recording in the room, the meetings, a meeting |
 | [`screenshots/iphone/`](screenshots/iphone) | The iPhone screens the promos use |
 
 <p align="center"><img src="promo/mac.png" width="100%" alt="Lapis on the Mac"></p>
@@ -32,8 +32,11 @@ xcrun devicectl device process launch --device <id> --terminate-existing -- com.
 xcrun devicectl device capture screenshot --device <id> --destination launch.png
 ```
 
-`-openMeeting 3` is the Pricing review, `-demoRecording recording` the recording screen and `-demoAsk YES` Ask.
-Then `magick launch.png -resize 645x -quality 90 brand/screenshots/iphone/launch.webp`.
+`-demoRecording recording` is the recording screen. Then `magick launch.png -resize 645x -quality 90 brand/screenshots/iphone/launch.webp`.
+
+The keyboard phones are drawn: a plain chat, with the keyboard and the status bar cut from shots taken with
+`-keyboardPreview listening` and `-keyboardPreview words` (the keyboard starts 1885 px down on a 1290 × 2796 shot):
+`magick kb.png -crop 1290x911+0+1885 +repage -resize 645x -quality 90 brand/screenshots/iphone/keyboard-words.webp`.
 
 ## Colours
 

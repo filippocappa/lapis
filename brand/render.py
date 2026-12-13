@@ -43,6 +43,50 @@ def phone(name: str, width: float, tilt: float = 0, extra: str = "") -> str:
     )
 
 
+def screen_phone(inner: str, width: float, extra: str = "") -> str:
+    """A phone whose screen is drawn here rather than shot: `inner` gets the screen's width as --w."""
+    pad = width * 0.035
+    w = width - 2 * pad
+    return (
+        f'<div class="phone" style="width:{width}px;padding:{pad}px;border-radius:{width * 0.16}px;{extra}">'
+        f'<div style="position:relative;width:{w}px;height:{w * 2796 / 1290}px;border-radius:{width * 0.13}px;'
+        f'overflow:hidden;background:#000">{inner(w)}</div></div>'
+    )
+
+
+def keyboard_phone(state: str, width: float, sent: bool, extra: str = "") -> str:
+    """The Lapis keyboard under a chat. The keyboard and the status bar are shot on the iPhone
+    (-keyboardPreview listening|words); the chat above is drawn, a plain one that isn't any real app's."""
+    def inner(w: float) -> str:
+        u = w / 390                                   # the screen in points
+        kb = (IPHONE / f"keyboard-{state}.webp").as_uri()
+        bar = (IPHONE / "status-bar.webp").as_uri()
+        bubble = f"max-width:{250 * u}px;padding:{9 * u}px {13 * u}px;border-radius:{18 * u}px;font:400 {15.5 * u}px/1.3 {SANS}"
+        mine = (f'<div style="align-self:flex-end;{bubble};background:{LAPIS};color:#fff">Domani mattina ci vediamo alle 9.</div>'
+                if sent else "")
+        field = "" if sent else f'<span style="display:inline-block;width:{1.5 * u}px;height:{18 * u}px;background:{LAPIS};vertical-align:middle"></span>'
+        return f"""
+<img src="{bar}" style="position:absolute;top:0;left:0;width:100%">
+<div style="position:absolute;top:{58 * u}px;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:{5 * u}px">
+  <div style="width:{40 * u}px;height:{40 * u}px;border-radius:50%;background:#5B6B8F;color:#fff;
+       display:flex;align-items:center;justify-content:center;font:600 {17 * u}px/1 {SANS}">M</div>
+  <div style="font:500 {12 * u}px/1 {SANS};color:#fff">Marco</div>
+</div>
+<div style="position:absolute;left:{14 * u}px;right:{14 * u}px;bottom:{(911 / 1290 * 390 + 58) * u}px;display:flex;flex-direction:column;gap:{6 * u}px">
+  <div style="align-self:center;font:500 {11 * u}px/1 {SANS};color:rgba(255,255,255,.4);margin-bottom:{4 * u}px">Today 15:02</div>
+  <div style="align-self:flex-start;{bubble};background:#262629;color:#fff">Hai visto le slide nuove?</div>
+  <div style="align-self:flex-end;{bubble};background:{LAPIS};color:#fff">Sì, belle. Cambierei solo il titolo della terza.</div>
+  <div style="align-self:flex-start;{bubble};background:#262629;color:#fff">Ok, lo sistemo stasera</div>
+  <div style="align-self:flex-start;{bubble};background:#262629;color:#fff">Ci vediamo domani? A che ora?</div>
+  {mine}
+</div>
+<div style="position:absolute;left:{12 * u}px;right:{12 * u}px;bottom:{(911 / 1290 * 390 + 10) * u}px;height:{38 * u}px;
+     border-radius:{19 * u}px;box-shadow:0 0 0 1px rgba(255,255,255,.16) inset;padding:0 {14 * u}px;display:flex;align-items:center;
+     font:400 {15.5 * u}px/1 {SANS};color:rgba(255,255,255,.35)">{field}</div>
+<img src="{kb}" style="position:absolute;bottom:0;left:0;width:100%">"""
+    return screen_phone(inner, width, extra)
+
+
 def window(name: str, width: float, extra: str = "") -> str:
     return f'<img class="window" src="{(MAC / f"{name}.png").as_uri()}" style="width:{width}px;{extra}">'
 
@@ -159,15 +203,15 @@ def promo():
     yield "promo/iphone.png", 1600, 900, 2, f"""
 <div style="position:absolute;inset:0;{PAPER_BG}"></div>
 <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:28px;padding-top:10px">
-  {phone("pricing", 236, 0, "margin-top:120px")}
-  {phone("list", 262, 0, "margin-top:40px")}
+  {keyboard_phone("listening", 236, False, "margin-top:120px")}
+  {keyboard_phone("words", 262, True, "margin-top:40px")}
   {phone("recording", 290)}
-  {phone("launch", 262, 0, "margin-top:40px")}
-  {phone("ask", 236, 0, "margin-top:120px")}
+  {phone("list", 262, 0, "margin-top:40px")}
+  {phone("launch", 236, 0, "margin-top:120px")}
 </div>
 <div style="position:absolute;left:48px;bottom:40px">{lockup(40, INK)}</div>
 <p style="position:absolute;right:52px;bottom:48px;font:400 19px/1.4 {SANS};color:rgba(18,26,58,.55);text-align:right">
-  Notes in the room, the same notes as on the Mac.</p>
+  A keyboard to talk in any app, and notes in the room.</p>
 """
 
 

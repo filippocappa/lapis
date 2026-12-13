@@ -112,7 +112,7 @@ The screens use sample data. `make shots` makes them again, `make promo` the ima
 
 *Beta.* The iPhone app reads the same Lapis folder in iCloud Drive, so every meeting taken on the Mac is there, and the other way round.
 
-<img src="brand/promo/iphone.png" width="860" alt="Lapis on the iPhone: a meeting, the list, recording in the room, another meeting and Ask">
+<img src="brand/promo/iphone.png" width="860" alt="Lapis on the iPhone: the keyboard dictating in a chat, recording in the room, the meetings and a meeting's notes">
 
 - **Meetings, History, Stats and Settings** tabs, with the same meeting page as the Mac: recap, transcript, names, the recording, Ask.
 - **Take notes in the room.** Record a meeting with the phone on the table. The words show up as they're said, a new line each time the voice changes, in Italian and English at once. The newest line is on the Lock Screen and in the Dynamic Island, with Stop. A recording cut off by closing the app comes back on the next launch, to be written or thrown away.

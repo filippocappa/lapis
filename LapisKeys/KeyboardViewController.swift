@@ -191,9 +191,9 @@ final class KeyboardModel {
             m.state = .listening
             m.listenStart = Date().addingTimeInterval(-7)
             m.levels = (0..<32).map { i in Float(abs(sin(Double(i) * 0.7))) * (i > 12 ? 0.8 : 0.1) }
-        case "words": m.undoable = "Domani mattino ci vediamo alle 9."
+        case "words": m.undoable = "Domani mattina ci vediamo alle 9."
         case "fix":
-            m.undoable = "Domani mattino ci vediamo alle 9."
+            m.undoable = "Domani mattina ci vediamo alle 9."
             m.pick(1)
         case "accents":
             m.typing = true
