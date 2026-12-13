@@ -9,12 +9,21 @@ Newest first. Each entry says what changed and where to find it.
 - **Record answers at once on the iPhone.** Turning the mic on took about a fifth of a second on the main thread, longer with AirPods: the tap on Record stuck. Now the recording screen comes up straight away and the mic comes on while it slides in.
 - **Promo images.** `brand/promo` has a Mac picture with both halves of Lapis (what you said against what got pasted, and a meeting's notes), the iPhone app, and a social preview for GitHub. `make promo` draws them again from the screenshots. `make shots` now makes the sample data again, so "today" and the streak are about today, and uses sample tones and Groq for the run only.
 
+## 12 December 2026, join meetings, fix a word everywhere, notes after the meeting
+
+- **Join meetings into one.** A lesson or a call split in two or three parts can become one meeting. On the Mac, ⌘-click the cards or pick Select to Join in a card's menu; on the iPhone, hold a meeting. The transcripts follow one another, your notes go together, the recordings become one, the same person keeps one name across the parts (by their voice print), and the recap is written again. Recordings still in iCloud are downloaded first and joined before any note is touched: if one can't be read, nothing changes. The old notes go to the Trash.
+- **Fix a word everywhere.** Change a word in a transcript line and Lapis offers to change it in the whole note; a name or a term also goes in the Dictionary. A capital on the first word of a sentence is left alone.
+- **Notes after the meeting.** *Add What's Missing…* on a meeting's page (*Your Notes…* once there are some): type what the recording missed, said before it started or written on the board, and the recap is written again with it.
+- **Battery on the iPhone.** Settings → Battery shows how much a recording costs: battery points an hour, minutes with the phone locked, and heat.
+- **Voices with the phone locked.** On the iPhone the models that tell the voices apart now run on the Neural Engine and the CPU, not the GPU, which iOS blocks in the background.
+- **The Live Activity stops saying "Stopped".** It's refreshed every 30 seconds while recording; if Lapis stops refreshing it, after 10 minutes it says "Open Lapis to check" instead of claiming the recording stopped.
+
 ## 10 December 2026 (night), better recaps
 
 - **Recap Again, Your Way.** Under Improve on a meeting (on the iPhone, in the ⋯ menu): a new recap written as you ask, with the same names and transcript. Pick Shorter, Longer, English or Italiano, or type your own words ("only Marco's tasks"). The request is for that one rewrite and is never kept. Like Improve, the note as it was goes to the Trash first. Debug: `-testRecap <note.md> -testInstruction "shorter"`.
 - **Tighter recaps.** The recap now leaves out small talk, covers the end of the meeting as well as the start, copies numbers, amounts and dates as said (in their own currency), keeps a guess a guess, and never turns an abbreviation or a company into a person. "Decisions" only holds what someone clearly decided, and a line like "Nessuna decisione è stata presa" or "Here is the recap:" is taken out when a model writes it anyway.
-- **Company names spelled right.** The companies of the people invited, from their email addresses (anna@roen.com is Roen, not from Gmail, iCloud and the like), go to the speech model and the names check with the people's names.
-- **Fewer made-up lines.** Groq's Whisper says for each sentence how sure it is that nobody spoke. A sentence it thinks is silence and isn't sure of either is dropped, the rule Whisper itself uses. On a meeting, a line made only of the names it was told to listen for ("Roen, SaaS, Pia.") is dropped too: that's Whisper reading its hints back on a quiet stretch. One name alone stays. Debug: `-testFilters YES`.
+- **Company names spelled right.** The companies of the people invited, from their email addresses (anna@nordwind.com is Nordwind, not from Gmail, iCloud and the like), go to the speech model and the names check with the people's names.
+- **Fewer made-up lines.** Groq's Whisper says for each sentence how sure it is that nobody spoke. A sentence it thinks is silence and isn't sure of either is dropped, the rule Whisper itself uses. On a meeting, a line made only of the names it was told to listen for ("Nordwind, SaaS, Ines.") is dropped too: that's Whisper reading its hints back on a quiet stretch. One name alone stays. Debug: `-testFilters YES`.
 - **A word to the room on the iPhone.** For the first 15 seconds of a recording, the iPhone says "Let the others in the room know", as the Mac's pill already did.
 
 ## 10 December 2026 (evening), Ask cites the moment, phone calls ask first

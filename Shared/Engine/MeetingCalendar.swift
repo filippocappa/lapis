@@ -67,8 +67,8 @@ enum MeetingCalendar {
         return names
     }
 
-    /// The companies of the other people in the event that's on now, from their addresses ("anna@roen.com" is
-    /// "Roen"): spelled right, they help the speech model and the recap the way names do. Not from mail
+    /// The companies of the other people in the event that's on now, from their addresses ("anna@nordwind.com" is
+    /// "Nordwind"): spelled right, they help the speech model and the recap the way names do. Not from mail
     /// providers (Gmail, iCloud…) and never more than 5.
     static func companies(at date: Date = Date()) -> [String] {
         guard let event = event(at: date, people: true) else { return [] }
@@ -95,7 +95,7 @@ enum MeetingCalendar {
     /// The level under a country's own: "co.uk", "com.au".
     private static let secondLevels: Set<String> = ["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc", "gv", "or", "ne"]
 
-    /// "anna@mail.roen.com" → "Roen", "luca@acme-studio.co.uk" → "Acme Studio"; nil for a mail provider.
+    /// "anna@mail.nordwind.com" → "Nordwind", "luca@acme-studio.co.uk" → "Acme Studio"; nil for a mail provider.
     static func company(of email: String) -> String? {
         guard let at = email.lastIndex(of: "@") else { return nil }
         var labels = email[email.index(after: at)...].lowercased().split(separator: ".").map(String.init)

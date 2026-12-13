@@ -517,12 +517,12 @@ enum Demo {
         }
         // -testFilters YES: companies from addresses, and the made-up line checks, on fixed examples.
         if d.bool(forKey: "testFilters") {
-            for e in ["anna@roen.com", "luca@mail.acme-studio.co.uk", "x@gmail.com", "y@icloud.com", "z@bocconi.it",
-                      "p@studenti.unibocconi.it", "q@outlook.it", "r@calendar-resource.example.com", "s@123.com", "t@studio-legale-rossi.it"] {
+            for e in ["anna@nordwind.com", "luca@mail.acme-studio.co.uk", "x@gmail.com", "y@icloud.com", "z@polimi.it",
+                      "p@mail.polimi.it", "q@outlook.it", "r@calendar-resource.example.com", "s@123.com", "t@studio-legale-rossi.it"] {
                 print("company", e, "→", MeetingCalendar.company(of: e) ?? "nil")
             }
-            let words = ["Roen", "SaaS", "Pia", "Filippo Cappa", "Lanieri"]
-            for t in ["Roen, SaaS, Pia.", "SaaS.", "Filippo Cappa", "Roen is a SaaS for runners.", "Pìa, Roen!", "Ok, Pia."] {
+            let words = ["Nordwind", "SaaS", "Ines", "Marco Rossi", "Bellandi"]
+            for t in ["Nordwind, SaaS, Ines.", "SaaS.", "Marco Rossi", "Nordwind is a SaaS for runners.", "Ìnes, Nordwind!", "Ok, Ines."] {
                 print("echo", "\"\(t)\"", "→", Cleanup.isPromptEcho(t, words: words))
             }
             for (n, l) in [(0.9, -1.2), (0.9, -0.5), (0.3, -1.5), (0.61, -1.0)] {

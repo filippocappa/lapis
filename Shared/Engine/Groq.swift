@@ -476,8 +476,8 @@ nonisolated enum Cleanup {
     }
 
     /// On a stretch with little talk, Whisper reads back the words it was given to listen for: a line made only of
-    /// them, from two or more of them ("Roen, SaaS, Pia."), is that, not something anyone said. One name alone
-    /// ("Filippo Cappa.") can be someone saying who they are.
+    /// them, from two or more of them ("Nordwind, SaaS, Ines."), is that, not something anyone said. One name alone
+    /// ("Marco Rossi.") can be someone saying who they are.
     static func isPromptEcho(_ text: String, words: [String]) -> Bool {
         func tokens(_ s: String) -> [String] {
             s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)

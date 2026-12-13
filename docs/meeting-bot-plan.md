@@ -4,7 +4,7 @@ Scritto il 4 dicembre 2026, per riprendere in una nuova chat.
 
 ## Aggiornamento, 4 dicembre: prima il bot sul Mac
 
-Abbiamo cambiato strada: **il primo bot gira sul Mac, dentro Lapis, scritto da noi**. Niente Docker e niente server. Attendee su cappa resta l'opzione per quando il Mac è spento (sotto, il piano originale).
+Abbiamo cambiato strada: **il primo bot gira sul Mac, dentro Lapis, scritto da noi**. Niente Docker e niente server. Attendee su un server di casa resta l'opzione per quando il Mac è spento (sotto, il piano originale).
 
 - **Come funziona.** Lapis apre il Google Chrome installato, con un profilo suo (`~/Library/Application Support/Lapis/Bot Chrome`), e lo guida col Chrome DevTools Protocol (`Lapis/Engine/Bot/ChromeDevTools.swift`). Lo stesso schema di Vexa, screenapp e Attendee, ma senza Node né Playwright.
 - **L'audio** si prende dentro la pagina, agganciando `RTCPeerConnection`: un mix a 16 kHz che arriva a Swift a pezzi da 0,25 s (`Resources/Bot/bot-common.js`, `BotAudio.swift`). Il microfono e la videocamera della pagina sono finti e muti, così il Mac non apre i suoi.
@@ -57,7 +57,7 @@ Cosa ci serve davvero dal bot: **il file audio** e **chi parlava quando, con i t
 
 ## Decisioni prese
 
-- **Dove gira il bot:** sul **proprio server** (il nostro è cappa) oppure con **un clic su un hosting** (tipo PikaPods o Railway).
+- **Dove gira il bot:** sul **proprio server** (per esempio un computer di casa sempre acceso) oppure con **un clic su un hosting** (tipo PikaPods o Railway).
 - **Scartati:** "questo Mac" (il Mac dell'utente ha 8 GB e dovrebbe restare acceso) e **Recall.ai** (servizio a pagamento, non interessa).
 - **L'app è open source e non si monetizza:** dare più scelte a chi la usa, ognuno col suo server.
 - **Il motore è Attendee** ([attendee-labs/attendee](https://github.com/attendee-labs/attendee)): open source, licenza Elastic 2.0. Si può usare e modificare; è vietato solo rivenderlo come servizio.
@@ -77,7 +77,7 @@ Cosa ci serve davvero dal bot: **il file audio** e **chi parlava quando, con i t
 - **Audio separato per persona** in diretta, via websocket (`websocket_settings.per_participant_audio`, PCM a 16 kHz con `participant_uuid`). Per riceverlo serve un piccolo programma nostro sul server. Si fa più avanti.
 - **Uscita audio e immagine** (`output_audio`, `output_image`) e voice agent: serviranno per il bot attivo.
 - Nel repo ci sono `dev.docker-compose.yaml` e `heroku.yml`, utili come base per il "clic su un hosting".
-- Una copia scaricata è in `/private/tmp/claude-501/-Users-filippocappa-Developer-apps-Verbatim/84640d06-55fd-48c1-aad1-42ed0720fa04/scratchpad/dl/attendee` (cartella `docs/`). La scratchpad si può cancellare: se manca, riclonare.
+- La documentazione è nella cartella `docs/` del repo di Attendee.
 
 ## Limiti da sapere
 
@@ -99,11 +99,11 @@ Cosa ci serve davvero dal bot: **il file audio** e **chi parlava quando, con i t
   - `MeetingNotes.swift` e `Demo.swift` contengono anche il lavoro di stamattina, ancora da provare (OpenRouter speech, Shortcuts, brief, privacy manifest). Decidere se fare uno o due commit.
 - Chiudere #3 con un commento sui risultati e su ciò che resta: indovinare il numero di persone.
 
-### 1. Attendee su cappa
-**Chiedere prima di installare qualcosa su cappa.**
-- [ ] Docker compose su cappa con Attendee, Postgres, Redis e MinIO (bucket per le registrazioni). Partire da `dev.docker-compose.yaml`.
+### 1. Attendee su un server di casa
+**Chiedere prima di installare qualcosa sul server.**
+- [ ] Docker compose sul server con Attendee, Postgres, Redis e MinIO (bucket per le registrazioni). Partire da `dev.docker-compose.yaml`.
 - [ ] Creare l'account nella dashboard di Attendee e una chiave API.
-- [ ] Rendere il server raggiungibile da Mac e iPhone anche fuori casa: Tailscale o dominio con HTTPS. Verificare cosa c'è già su cappa.
+- [ ] Rendere il server raggiungibile da Mac e iPhone anche fuori casa: Tailscale o dominio con HTTPS. Verificare cosa c'è già sul server.
 - [ ] Trascrizione di Attendee spenta: non serve Deepgram, solo registrazione e eventi.
 - **Fatto quando:** `curl` crea un bot e la dashboard lo mostra.
 
@@ -148,7 +148,7 @@ Cosa ci serve davvero dal bot: **il file audio** e **chi parlava quando, con i t
 - [ ] **Bot attivo, fase 2:** a voce (`output_audio` e voice agent). Decidere quando parlare è la parte difficile. Costa di più: modello e voce sintetica.
 
 ## Domande aperte
-- Su cappa c'è già Tailscale o un dominio con HTTPS?
+- Sul server c'è già un modo per raggiungerlo da fuori (VPN o dominio con HTTPS)?
 - La nota di un bot "al posto mio" la scrive il Mac, l'iPhone, o il server stesso con un Parakeet suo?
 - Nome e immagine del bot di default.
 - Una nota con bot e senza bot nella stessa call (Filippo presente): unire le due o tenere solo quella del bot?

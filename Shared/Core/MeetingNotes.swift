@@ -311,7 +311,7 @@ final class MeetingNotes {
                 var t = try await CloudSpeech.transcribe(cloud.service, key: key, audio: up.data, filename: up.filename,
                                                          words: words, language: nil, timeout: timeout)
                 given = words
-                // Sometimes Whisper answers a whole piece with a few Dictionary words ("SaaS, Pia, Pia") and drops
+                // Sometimes Whisper answers a whole piece with a few Dictionary words ("SaaS, Ines, Ines") and drops
                 // the speech. Tested on real calls (Nov 2026): about 1 piece in 10. Far too few words for the talking
                 // means that happened, so ask again without the words and keep the fuller answer.
                 if cloud.service == .groq, !words.isEmpty, Double(t.text.split(separator: " ").count) < speech * 1.5,
