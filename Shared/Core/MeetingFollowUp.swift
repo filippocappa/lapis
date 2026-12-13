@@ -17,8 +17,9 @@ enum MeetingFollowUp {
     @MainActor
     static func recipients(_ m: MeetingFile) -> (event: String?, emails: [String]) {
         guard MeetingCalendar.allowed, Prefs.meetingCalendar,
-              let found = MeetingCalendar.invited(at: m.started.addingTimeInterval(60)) else { return (nil, []) }
-        return (found.event, found.emails)
+              let found = MeetingCalendar.meeting(at: m.started.addingTimeInterval(60),
+                                                  as: .of(bundleID: m.bundleID, service: m.service)) else { return (nil, []) }
+        return (found.title, found.emails)
     }
 
     #if os(macOS)

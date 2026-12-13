@@ -4,6 +4,7 @@ Newest first. Each entry says what changed and where to find it.
 
 ## 13 December 2026, voices on both devices, a quicker Record, new pictures
 
+- **A call takes its name only from its own event.** A call used to be named after whatever was in Calendar at the time, so a Zoom call during "Gym" became "Gym". Now a call uses an event only when the event has a link to join a call on the same service (a Zoom link for Zoom, a Meet link for Meet), and so do the people, the place and the follow-up email. In a room, where there's no link, an event counts when it has people invited or a real place: "Online" or "Zoom" isn't one. Debug: `-testMeetingAt "2026-12-15 18:05"`.
 - **Voice prints follow your notes.** A named voice is now kept next to the meetings, in iCloud when they are (`Voices/Voice Prints/`), so the iPhone knows the voices you named on the Mac and the other way round. The prints already on the Mac move there when iCloud is on. Joining meetings fetches their prints first.
 - **Your Notes: Done.** The sheet for what the recording missed now ends with Done, and the recap is written again by itself when you changed something. With unsaved notes it can't be swiped away by mistake.
 - **Record answers at once on the iPhone.** Turning the mic on took about a fifth of a second on the main thread, longer with AirPods: the tap on Record stuck. Now the recording screen comes up straight away and the mic comes on while it slides in.

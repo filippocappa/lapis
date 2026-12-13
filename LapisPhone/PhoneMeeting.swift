@@ -99,10 +99,11 @@ final class PhoneMeeting {
         self.recorder = recorder
         let now = Date()
         started = now
-        title = MeetingCalendar.title(at: now) ?? "In person"
-        place = MeetingCalendar.location(at: now)
+        let event = MeetingCalendar.meeting(at: now, as: .inPerson)
+        title = event?.title ?? "In person"
+        place = event?.location
         let notes = MeetingNotes(title: title, bundleID: "", service: MeetingNotes.inPersonService, started: now,
-                                 people: MeetingCalendar.attendees(at: now), companies: MeetingCalendar.companies(at: now),
+                                 people: event?.people ?? [], companies: event?.companies ?? [],
                                  location: place)
         self.notes = notes
         typed = ""

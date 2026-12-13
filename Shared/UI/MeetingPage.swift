@@ -488,7 +488,10 @@ struct MeetingDetail: View {
             #else
             recording = live ? nil : MeetingRecording.existing(for: meeting.started)
             #endif
-            if meeting.location == nil { foundLocation = MeetingCalendar.location(at: meeting.started.addingTimeInterval(60)) }
+            if meeting.location == nil {
+                foundLocation = MeetingCalendar.location(at: meeting.started.addingTimeInterval(60),
+                                                         as: .of(bundleID: meeting.bundleID, service: meeting.service))
+            }
         }
     }
 

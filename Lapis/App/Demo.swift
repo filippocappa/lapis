@@ -1058,6 +1058,24 @@ enum Demo {
             print("\nshown on Meetings:", MeetingCalendar.upcoming(days: 7).map(\.title))
             exit(0)
         }
+        // -testMeetingAt "2026-12-15 18:05": which event names a Zoom call, a Meet call, a FaceTime call and a
+        // meeting in person at that time.
+        if let at = d.string(forKey: "testMeetingAt") {
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd HH:mm"
+            guard let date = f.date(from: at) else { print("bad date"); exit(1) }
+            let kinds: [(String, MeetingCalendar.Kind)] = [
+                ("Zoom app", .of(bundleID: "us.zoom.xos", service: nil)),
+                ("Meet in Chrome", .of(bundleID: "com.google.Chrome", service: "meet.google.com")),
+                ("FaceTime", .of(bundleID: "com.apple.FaceTime", service: nil)),
+                ("in person", .inPerson),
+            ]
+            for (name, kind) in kinds {
+                let m = MeetingCalendar.meeting(at: date, as: kind)
+                print("\(name): \(m.map { "“\($0.title ?? "")” people=\($0.people.count) place=\($0.location ?? "-")" } ?? "no event, keeps its own name")")
+            }
+            exit(0)
+        }
         // -testBriefMe "cosa ho domani|brief me": how each is understood, and the brief it gets.
         if let phrases = d.string(forKey: "testBriefMe") {
             Task {

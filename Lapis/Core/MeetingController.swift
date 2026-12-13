@@ -166,15 +166,16 @@ final class MeetingController {
         driftReported = []
         let startDate = Date()
         state = .recording(call, started: startDate)
-        // The calendar event that's on names the notes ("Weekly with Marco", not "Zoom call"). Not a phone call:
-        // one that comes in during a meeting isn't that meeting.
+        // The calendar event of this call names the notes ("Weekly with Marco", not "Zoom call"): only an event
+        // with a link to a call on the same service, not whatever is on now. Not a phone call: one that comes in
+        // during a meeting isn't that meeting.
         let phone = call.app == MeetingWatcher.phone
-        let title = phone ? call.title : MeetingCalendar.title(at: startDate) ?? call.title
+        let event = phone ? nil : MeetingCalendar.meeting(at: startDate, as: .of(bundleID: call.app.bundleID, service: call.service))
+        let title = event?.title ?? call.title
         let notes = MeetingNotes(title: title,
                                  bundleID: call.app.bundleID, service: call.service, started: startDate,
-                                 people: phone ? [] : MeetingCalendar.attendees(at: startDate),
-                                 companies: phone ? [] : MeetingCalendar.companies(at: startDate),
-                                 location: phone ? nil : MeetingCalendar.location(at: startDate))
+                                 people: event?.people ?? [], companies: event?.companies ?? [],
+                                 location: event?.location)
         self.notes = notes
         typed = ""
         notes.liveVoice = { [theirsLive] in theirsLive.voice(from: $0, to: $1) }
@@ -251,12 +252,12 @@ final class MeetingController {
         inPerson = true
         let startDate = Date()
         state = .recording(call, started: startDate)
-        let title = MeetingCalendar.title(at: startDate) ?? "In person"
+        let event = MeetingCalendar.meeting(at: startDate, as: .inPerson)
+        let title = event?.title ?? "In person"
         let notes = MeetingNotes(title: title, bundleID: "",
                                  service: MeetingNotes.inPersonService, started: startDate,
-                                 people: MeetingCalendar.attendees(at: startDate),
-                                 companies: MeetingCalendar.companies(at: startDate),
-                                 location: MeetingCalendar.location(at: startDate))
+                                 people: event?.people ?? [], companies: event?.companies ?? [],
+                                 location: event?.location)
         self.notes = notes
         typed = ""
         notes.liveVoice = { [mineLive] in mineLive.voice(from: $0, to: $1) }

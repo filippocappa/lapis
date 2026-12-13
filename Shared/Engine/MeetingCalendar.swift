@@ -18,45 +18,108 @@ enum MeetingCalendar {
         }
     }
 
-    /// The event that's on now (or starts within 10 minutes); with `people`, only one with people invited.
+    /// The event that's on now (or starts within 10 minutes) with people invited in it, for a recording and
+    /// the name sheet; a meeting being taken uses `meeting(at:as:)`.
     /// Several at once: the one that started closest to now.
-    private static func event(at date: Date, people: Bool) -> EKEvent? {
+    private static func event(at date: Date) -> EKEvent? {
         guard Prefs.meetingCalendar, allowed else { return nil }
         let predicate = store.predicateForEvents(withStart: date.addingTimeInterval(-3 * 3600),
                                                  end: date.addingTimeInterval(600), calendars: nil)
         let events = store.events(matching: predicate).filter {
-            !$0.isAllDay && (!people || !others($0).isEmpty) && $0.startDate <= date.addingTimeInterval(600) && $0.endDate > date
+            !$0.isAllDay && !others($0).isEmpty && $0.startDate <= date.addingTimeInterval(600) && $0.endDate > date
         }
         return events.min(by: { abs($0.startDate.timeIntervalSince(date)) < abs($1.startDate.timeIntervalSince(date)) })
     }
 
-    /// The name of the event that's on now, for a meeting with no call window to take a title from.
-    static func title(at date: Date = Date()) -> String? {
-        guard let t = event(at: date, people: false)?.title?.trimmingCharacters(in: .whitespaces), !t.isEmpty else { return nil }
-        return t
+    /// What kind of meeting an event has to look like to be this one.
+    enum Kind: Equatable {
+        /// In a room: there's no link, so an event with people invited or a place.
+        case inPerson
+        /// A call: only an event with a link to join a call, on this service ("zoom.us") when it's known.
+        /// "Gym" or "Lunch with Anna" on at the same time isn't the call.
+        case call(service: String?)
+
+        /// From a note's app and service: the Zoom app is "zoom.us", Meet in Chrome is "meet.google.com".
+        static func of(bundleID: String?, service: String?) -> Kind {
+            if service == MeetingNotes.inPersonService { return .inPerson }
+            if let service, !service.isEmpty, service != MeetingNotes.recordingService { return .call(service: service) }
+            let app = bundleID ?? ""
+            if app.hasPrefix("us.zoom") { return .call(service: "zoom.us") }
+            if app.hasPrefix("com.microsoft.teams") { return .call(service: "teams.microsoft.com") }
+            if app.hasPrefix("Cisco-Systems.Spark") || app.hasPrefix("com.cisco.webex") { return .call(service: "webex.com") }
+            return app.isEmpty ? .inPerson : .call(service: nil)
+        }
     }
 
-    /// Where the event that's on now is, without any call link ("Via Roma 1, Torino"). nil when it's only a link.
-    static func location(at date: Date = Date()) -> String? {
-        event(at: date, people: false).flatMap(place)
+    /// The event on now that is this meeting, by `kind`. Several: the one that started closest to now.
+    private static func event(at date: Date, as kind: Kind) -> EKEvent? {
+        guard Prefs.meetingCalendar, allowed else { return nil }
+        let predicate = store.predicateForEvents(withStart: date.addingTimeInterval(-3 * 3600),
+                                                 end: date.addingTimeInterval(600), calendars: nil)
+        let events = store.events(matching: predicate).filter { e in
+            guard !e.isAllDay, e.startDate <= date.addingTimeInterval(600), e.endDate > date else { return false }
+            switch kind {
+            case .inPerson: return !others(e).isEmpty || place(e) != nil
+            case .call(let service):
+                guard let link = callLink(e) else { return false }
+                return service == nil || link.service == service
+            }
+        }
+        return events.min(by: { abs($0.startDate.timeIntervalSince(date)) < abs($1.startDate.timeIntervalSince(date)) })
     }
 
-    /// An event's location as a place: call links taken out.
+    /// What Calendar knows about the meeting on now: its name, the other people, their companies and the place.
+    struct Found {
+        let title: String?
+        let people: [String]
+        let companies: [String]
+        let location: String?
+        /// Their addresses, for the follow-up email.
+        let emails: [String]
+    }
+
+    /// The event this meeting is, by `kind`, or nil when nothing on now looks like it.
+    static func meeting(at date: Date = Date(), as kind: Kind) -> Found? {
+        guard let e = event(at: date, as: kind) else { return nil }
+        let title = e.title?.trimmingCharacters(in: .whitespaces)
+        var names: [String] = []
+        for p in others(e) {
+            if let n = p.name, !names.contains(n) { names.append(n) }
+        }
+        log.notice("calendar: the meeting is an event with \(names.count) people")
+        return Found(title: title?.isEmpty == false ? title : nil, people: names,
+                     companies: companies(of: others(e).compactMap(\.email)), location: place(e),
+                     emails: others(e).compactMap(\.email))
+    }
+
+    /// Where the meeting on now is, without any call link ("Via Roma 1, Torino"). nil when it's only a link.
+    static func location(at date: Date = Date(), as kind: Kind) -> String? {
+        event(at: date, as: kind).flatMap(place)
+    }
+
+    /// An event's location as a place: call links taken out, and nil for one that only says it's a call.
     fileprivate static func place(_ e: EKEvent) -> String? {
         guard var text = e.location, !text.isEmpty else { return nil }
-        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+        if let detector = linkFinder {
             for m in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
                 if let r = Range(m.range, in: text) { text.removeSubrange(r) }
             }
         }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;·-")))
-        return t.isEmpty ? nil : t
+        return t.isEmpty || notPlaces.contains(t.lowercased()) ? nil : t
     }
+
+    /// Locations that aren't somewhere you can be: "Online", "Zoom", "Microsoft Teams Meeting".
+    private static let notPlaces: Set<String> = [
+        "online", "on line", "virtual", "remote", "da remoto", "in remoto", "web", "call", "video call", "videocall",
+        "videochiamata", "zoom", "zoom meeting", "google meet", "meet", "teams", "microsoft teams",
+        "microsoft teams meeting", "webex", "facetime", "skype", "whereby", "jitsi", "tbd", "tba", "da definire",
+    ]
 
     /// Names of the other people in the event that's on now (or starts within 10 minutes), without you.
     /// Empty when it's off, not allowed, or there's no event with people in it.
     static func attendees(at date: Date = Date()) -> [String] {
-        guard let event = event(at: date, people: true) else { return [] }
+        guard let event = event(at: date) else { return [] }
         var names: [String] = []
         for p in (event.attendees ?? []) + [event.organizer].compactMap({ $0 }) where !p.isCurrentUser {
             guard let name = p.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty,
@@ -70,11 +133,6 @@ enum MeetingCalendar {
     /// The companies of the other people in the event that's on now, from their addresses ("anna@nordwind.com" is
     /// "Nordwind"): spelled right, they help the speech model and the recap the way names do. Not from mail
     /// providers (Gmail, iCloud…) and never more than 5.
-    static func companies(at date: Date = Date()) -> [String] {
-        guard let event = event(at: date, people: true) else { return [] }
-        return companies(of: others(event).compactMap(\.email))
-    }
-
     static func companies(of emails: [String]) -> [String] {
         var out: [String] = []
         for e in emails {
@@ -109,14 +167,8 @@ enum MeetingCalendar {
 
     /// Email addresses of the other people in the event at that time, for a follow-up email.
     static func emails(at date: Date) -> [String] {
-        guard let event = event(at: date, people: true) else { return [] }
+        guard let event = event(at: date) else { return [] }
         return others(event).compactMap(\.email)
-    }
-
-    /// The Calendar event at that time and the addresses of the people invited to it, for the follow-up email.
-    static func invited(at date: Date) -> (event: String, emails: [String])? {
-        guard let event = event(at: date, people: true) else { return nil }
-        return (event.title ?? "", others(event).compactMap(\.email))
     }
 
     /// Everyone in an event but you, with their name and address when Calendar has them.
